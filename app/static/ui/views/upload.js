@@ -470,38 +470,38 @@ function conn(ok) {
 addEventListener("pagehide", () => {
   conn.leaving = true;
 });
+// one row per card of a PDF or sheet, named after the file (and folder) it came from
+function childRows(row, list) {
+  const dir = row.file.includes("/") ? row.file.slice(0, row.file.lastIndexOf("/") + 1) : "";
+  return list.map(x => {
+    let state = "rej";
+    if (x.job) state = "queued";
+    else if (x.status === 409) state = "dup";
+    return {
+      key: Math.random().toString(36).slice(2),
+      file: dir + x.file,
+      state,
+      job: x.job,
+      msg: x.job ? "" : x.error,
+      dupOf: x.duplicate_of,
+      src: row.file,
+    };
+  });
+}
 function addKids(row, job) {
   // round 20: cards of a PDF appear as each page is read
   row.kids = row.kids || 0;
-  const dir = row.file.includes("/") ? row.file.slice(0, row.file.lastIndexOf("/") + 1) : "";
   const fresh = (job.children || []).slice(row.kids);
   if (!fresh.length) return;
   row.kids += fresh.length;
-  const rows = fresh.map(x => ({
-    key: Math.random().toString(36).slice(2),
-    file: dir + x.file,
-    state: x.job ? "queued" : x.status === 409 ? "dup" : "rej",
-    job: x.job,
-    msg: x.job ? "" : x.error,
-    dupOf: x.duplicate_of,
-    src: row.file,
-  }));
+  const rows = childRows(row, fresh);
   const at = S.B.rows.indexOf(row);
   S.B.rows.splice(at, 0, ...rows);
 }
 function splitRow(row, j, bb = S.B) {
   // one row per card, named after the file and page it came from ("cards.pdf (page 2 of 5, card 3 of 8)")
   if (j.batch && j.batch !== bb.id) bb.id = j.batch;
-  const dir = row.file.includes("/") ? row.file.slice(0, row.file.lastIndexOf("/") + 1) : "";
-  const rows = j.jobs.map(x => ({
-    key: Math.random().toString(36).slice(2),
-    file: dir + x.file,
-    state: x.job ? "queued" : x.status === 409 ? "dup" : "rej",
-    job: x.job,
-    msg: x.job ? "" : x.error,
-    dupOf: x.duplicate_of,
-    src: row.file,
-  }));
+  const rows = childRows(row, j.jobs);
   bb.rows.splice(bb.rows.indexOf(row), 1, ...rows);
   dropThumb(row);
   toast(
@@ -580,12 +580,11 @@ async function poll() {
     const fin = S.B.rows.filter(r => ["done", "err"].includes(r.state) && r.job).length;
     if (!S.B.t0) S.B.t0 = Date.now() / 1000;
     S.B.ahead = j.queue_ahead || 0;
-    S.B.avg = fin
-      ? (Date.now() / 1000 - S.B.t0) / fin
-      : j.avg_seconds
-        ? (j.avg_seconds * Math.max(1, S.B.rows.filter(r => r.state === "queued").length)) /
-          Math.max(1, S.B.rows.length)
-        : null;
+    if (fin) S.B.avg = (Date.now() / 1000 - S.B.t0) / fin;
+    else if (j.avg_seconds)
+      S.B.avg =
+        (j.avg_seconds * Math.max(1, S.B.rows.filter(r => r.state === "queued").length)) / Math.max(1, S.B.rows.length);
+    else S.B.avg = null;
     saveB();
     renderBatch();
     if (j.jobs.some(x => x.state === "done" || x.state === "error")) {
@@ -609,6 +608,13 @@ const ST = {
   err: "Failed",
   cancel: "Cancelled",
 };
+function cardBadge(card) {
+  if (card.status && card.status !== "pending")
+    return `<span class="pill ${esc(card.status)}">${esc(card.status)}</span>`;
+  if (card.blocked) return `<span class="flag bad">Blocked</span>`;
+  if (card.att.length) return `<span class="flag low" title="${esc(card.att.join("; "))}">Needs a look</span>`;
+  return `<span class="flag ok">Looks good</span>`;
+}
 function rowHTML(r) {
   const pct = {
     splitting: 20,
@@ -622,18 +628,10 @@ function rowHTML(r) {
     err: 100,
     cancel: 100,
   }[r.state];
-  let st = esc(ST[r.state]),
-    cls = {done: "done", rej: "err", dup: "err", err: "err", cancel: "err"}[r.state] || "work";
+  let st = esc(ST[r.state]);
+  const cls = {done: "done", rej: "err", dup: "err", err: "err", cancel: "err"}[r.state] || "work";
   if (r.state === "done")
-    st =
-      `<a href="#review/${r.card.id}">✓ ${esc(r.card.name)} (#${r.card.id})</a> ` +
-      (r.card.status && r.card.status !== "pending"
-        ? `<span class="pill ${esc(r.card.status)}">${esc(r.card.status)}</span>`
-        : r.card.blocked
-          ? `<span class="flag bad">Blocked</span>`
-          : r.card.att.length
-            ? `<span class="flag low" title="${esc(r.card.att.join("; "))}">Needs a look</span>`
-            : `<span class="flag ok">Looks good</span>`);
+    st = `<a href="#review/${r.card.id}">✓ ${esc(r.card.name)} (#${r.card.id})</a> ` + cardBadge(r.card);
   if (r.state === "splitting" && r.pages) st = esc(`Reading PDF: page ${r.page || 1} of ${r.pages}…`);
   if (r.state === "queued" && r.pdf) st = "PDF in line to be read";
   if (r.msg) st += `<span class="why">${esc(r.msg)}</span>`;
@@ -714,14 +712,11 @@ function renderBatch() {
   const etaS = (left + qa) * (S.B.avg || 0),
     etaTxt = etaS < 60 ? "less than a minute left" : `about ${Math.round(etaS / 60)} min left`; // round 15 (part-timer r14): no "1 min left (≈1 s per card)"
   // round 22: when other people's cards are in line, say how many are ahead instead of a time guess
-  $("#batchEta").textContent =
-    left && qa
-      ? `Reading… ${qa} ahead of you.`
-      : left && S.B.avg
-        ? `Reading… ${etaTxt}.`
-        : left
-          ? "Reading photos…"
-          : "";
+  let eta = "";
+  if (left && qa) eta = `Reading… ${qa} ahead of you.`;
+  else if (left && S.B.avg) eta = `Reading… ${etaTxt}.`;
+  else if (left) eta = "Reading photos…";
+  $("#batchEta").textContent = eta;
   $("#toQueue").hidden = !ok;
   $("#toQueue").href = `#queue?batch=${encodeURIComponent(S.B.id)}&s=pending`;
   $("#clearBatch").hidden = fin !== n;
