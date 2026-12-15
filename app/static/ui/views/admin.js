@@ -16,6 +16,15 @@ $$("#adminTabs button").forEach(
     }),
 );
 const ADMV = {}; // round 15: versions of the shared admin state as shown on this page
+function fileForm(e, ver) {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return null;
+  const fd = new FormData();
+  fd.append("image", f);
+  fd.append("expected_version", ver || "");
+  return fd;
+}
 async function loadAdmin() {
   if (!S.ME) return; // route() runs again once the signed-in user is known
   if (S.ME.role !== "admin") {
@@ -115,26 +124,18 @@ async function loadAdmin() {
     call("/api/admin/mctrade-template")
       .then(t => {
         ADMV.tpl = t.version;
-        return t;
+        $("#sTpl").innerHTML =
+          (t.present
+            ? `<span class="chip ok">GAC template</span> ${t.columns.filter(Boolean).length} columns${t.unknown.length ? " · left blank: " + esc(t.unknown.join(", ")) : ""}`
+            : `<span class="chip low">Default columns</span> Upload GAC's template before the first real import.`) +
+          ` <span title="Version ${esc(t.version)}">` +
+          (t.last_change ? `· changed by ${esc(t.last_change.by)}, ${esc(t.last_change.at)}` : "") +
+          "</span>";
       })
-      .then(
-        t =>
-          ($("#sTpl").innerHTML =
-            (t.present
-              ? `<span class="chip ok">GAC template</span> ${t.columns.filter(Boolean).length} columns${t.unknown.length ? " · left blank: " + esc(t.unknown.join(", ")) : ""}`
-              : `<span class="chip low">Default columns</span> Upload GAC's template before the first real import.`) +
-            ` <span title="Version ${esc(t.version)}">` +
-            (t.last_change ? `· changed by ${esc(t.last_change.by)}, ${esc(t.last_change.at)}` : "") +
-            "</span>"),
-      )
       .catch(() => {});
     $("#sTplFile").onchange = async e => {
-      const f = e.target.files[0];
-      e.target.value = "";
-      if (!f) return;
-      const fd = new FormData();
-      fd.append("image", f);
-      fd.append("expected_version", ADMV.tpl || "");
+      const fd = fileForm(e, ADMV.tpl);
+      if (!fd) return;
       try {
         const r = await call("/api/admin/mctrade-template", {method: "POST", body: fd});
         loadAdmin();
@@ -204,12 +205,8 @@ async function loadAdmin() {
       })
       .catch(() => {});
     $("#sCrmFile").onchange = async e => {
-      const f = e.target.files[0];
-      e.target.value = "";
-      if (!f) return;
-      const fd = new FormData();
-      fd.append("image", f);
-      fd.append("expected_version", ADMV.crm || "");
+      const fd = fileForm(e, ADMV.crm);
+      if (!fd) return;
       try {
         const r = await call("/api/admin/mctrade-contacts", {method: "POST", body: fd});
         toast(
@@ -374,18 +371,18 @@ async function aiHelperRefresh() {
   box.hidden = !(s.desktop || s.installed) || !s.supported;
   const busyNow = s.phase === "downloading" || s.phase === "verifying";
   const pct = s.total ? Math.floor((100 * s.done) / s.total) : 0;
-  $("#aiHelperMsg").textContent =
-    s.phase === "error"
-      ? "Download failed: " + s.error
-      : busyNow
-        ? (s.phase === "verifying" ? "Checking " : "Downloading ") +
-          (s.file || "") +
-          (s.total ? ` (${pct}%, ${(s.done / 1e9).toFixed(2)} of ${(s.total / 1e9).toFixed(2)} GB)` : "…")
-        : s.installed
-          ? s.running
-            ? "AI helper installed and running (it can take a minute to load)."
-            : "AI helper installed but stopped."
-          : `Optional: download the local AI helper (about ${s.size_gb} GB, runs only on this computer). Scanning works without it.`;
+  let msg;
+  if (s.phase === "error") msg = "Download failed: " + s.error;
+  else if (busyNow)
+    msg =
+      (s.phase === "verifying" ? "Checking " : "Downloading ") +
+      (s.file || "") +
+      (s.total ? ` (${pct}%, ${(s.done / 1e9).toFixed(2)} of ${(s.total / 1e9).toFixed(2)} GB)` : "…");
+  else if (s.installed && s.running) msg = "AI helper installed and running (it can take a minute to load).";
+  else if (s.installed) msg = "AI helper installed but stopped.";
+  else
+    msg = `Optional: download the local AI helper (about ${s.size_gb} GB, runs only on this computer). Scanning works without it.`;
+  $("#aiHelperMsg").textContent = msg;
   $("#aiHelperBar").hidden = !busyNow;
   $("#aiHelperBar").value = pct;
   $("#aiHelperDl").hidden = s.installed || busyNow;
