@@ -117,7 +117,7 @@ def read_export(path):
                 ex = extra.get(fl + (low(r.get("IndEmail")),))
                 if ex is None:   # no email match: only use a name match when it is unambiguous (never guess a card number)
                     cand = extra.get(fl) or []; ex = cand[0] if len(cand) == 1 else {}
-                for k in ("ScanCardID", "AllPhones", "AllEmails", "ReviewedBy", "Batch", "MCTradeAction", "NeedsAttention"): r.setdefault(k, ex.get(k, ""))
+                for k in ("ScanCardID", "AllPhones", "AllEmails", "ReviewedBy", "Batch", "MCTradeAction", "Check", "NeedsAttention"): r.setdefault(k, ex.get(k, ""))
                 r["IndPhone"] = r.get("IndWorkPhone", ""); r["WebAddress"] = r.get("Website") or ex.get("Website", "")
                 tail = " ".join(x for x in (r.get("IndState") or "", r.get("IndZip") or "") if x)
                 r["Address"] = ", ".join(x for x in (r.get("IndAddress1"), r.get("IndAddress2"), r.get("IndCity"), tail) if x)
@@ -130,7 +130,7 @@ def read_export(path):
             rows.append({"card_id": r.get("ScanCardID", ""), "first_name": r.get("IndFirstName", ""), "last_name": r.get("IndLastName", ""),
                          "title": r.get("IndTitle", ""), "company": r.get("OrgName", ""), "emails": emails, "phones": phones,
                          "website": r.get("WebAddress", ""), "address": r.get("Address", ""), "reviewed_by": r.get("ReviewedBy", ""),
-                         "batch": r.get("Batch", ""), "action": low(r.get("MCTradeAction")), "flag": r.get("NeedsAttention", ""),
+                         "batch": r.get("Batch", ""), "action": low(r.get("MCTradeAction")), "flag": r.get("Check") or r.get("NeedsAttention", ""),   # the export calls it "Check" since v0.3.0
                          "status": "approved"})   # the Excel export holds approved cards unless an admin exported 'all'
     else:
         with open(path, newline="", encoding="utf-8-sig") as fh:
