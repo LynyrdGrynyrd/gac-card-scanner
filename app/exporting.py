@@ -16,6 +16,11 @@ FILTERS = {
 }
 
 
+def _in_batch(m, batch):
+    """The card (by its meta) is in this batch; no batch given = every batch. Cards without a batch are '__none__'."""
+    return not batch or ((m or {}).get("batch") or "__none__") == batch
+
+
 def _export_set(status, batch=""):
     cs, metas = U._active()
     mm = lambda c: metas.get(c["id"]) or {}
@@ -26,27 +31,23 @@ def _export_set(status, batch=""):
     else:
         sel = [c for c in cs if status == "all" or c["status"] == status]
     if batch:
-        sel = [c for c in sel if (mm(c).get("batch") or "__none__") == batch]
+        sel = [c for c in sel if _in_batch(mm(c), batch)]
     probs = []
     # a batch export is only blocked by look-alikes inside the same batch; other people's batches don't block it
     if batch:
-        inb = {c["id"] for c in cs if (mm(c).get("batch") or "__none__") == batch}
+        inb = {c["id"] for c in cs if _in_batch(mm(c), batch)}
     for c in sel:  # all batches: look-alikes anywhere in the active queue (pending ones too)
         d = U.dupes(c, cs, metas)
         if batch:
             d["open"] = [x for x in d["open"] if x["card_id"] in inb]
         # round 15 (reviewer r14): rejected look-alikes stay as review hints but never block an export
-        clash = [x["card_id"] for x in d["open"] if (store.get(x["card_id"]) or {}).get("status") != "rejected"]
+        clash = [x for x in d["open"] if (store.get(x["card_id"]) or {}).get("status") != "rejected"]
         if clash:
             probs.append(
                 {
                     "id": c["id"],
-                    "with": clash,
-                    "strong": [
-                        x["card_id"]
-                        for x in d["open"]
-                        if x.get("strong") and (store.get(x["card_id"]) or {}).get("status") != "rejected"
-                    ],
+                    "with": [x["card_id"] for x in clash],
+                    "strong": [x["card_id"] for x in clash if x.get("strong")],
                     "batch": mm(c).get("batch_label") or mm(c).get("batch") or "",
                 }
             )
@@ -174,19 +175,20 @@ def ids3(ids, k=3):
 def same_names(sel, contacts_from=None):
     """Round 15 (mctrade r14 M1): rows of one export that share a first + last name with another row of the export or with
     an MC Trade contact (real export only). MC Trade's import may treat same first+last as one duplicate: review first."""
-    by = {}
-    for c in sel:
-        n = U._nm(c["fields"])
-        if n and " " in n:
-            by.setdefault(n, []).append(c["id"])
-    out = [{"name": n.title(), "cards": ids, "with": "export"} for n, ids in by.items() if len(ids) > 1]
-    # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
-    if contacts_from is not None:
+
+    def by_name(cards):
         by = {}
-        for c in contacts_from:
+        for c in cards:
             n = U._nm(c["fields"])
             if n and " " in n:
                 by.setdefault(n, []).append(c["id"])
+        return by
+
+    by = by_name(sel)
+    out = [{"name": n.title(), "cards": ids, "with": "export"} for n, ids in by.items() if len(ids) > 1]
+    # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
+    if contacts_from is not None:
+        by = by_name(contacts_from)
     rows = crm_source.real()
     if rows:
         have = {}
@@ -234,24 +236,21 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
             "name": f"{c['fields'].get('first_name', '')} {c['fields'].get('last_name', '')}".strip() or "(no name)",
         }
         for c in cs_
-        if c["status"] == "pending" and (not batch or ((metas_.get(c["id"]) or {}).get("batch") or "__none__") == batch)
+        if c["status"] == "pending" and _in_batch(metas_.get(c["id"]), batch)
     ]
     # v0.4.9 #1: a batch whose approved cards all went out already says so (not "Approve some cards first")
     sent_before = 0
     if not sel and status == "approved_new":
         sid_ = sent_ids()
         sent_before = sum(
-            1
-            for c in cs_
-            if c["status"] == "approved"
-            and c["id"] in sid_
-            and (not batch or ((metas_.get(c["id"]) or {}).get("batch") or "__none__") == batch)
+            1 for c in cs_ if c["status"] == "approved" and c["id"] in sid_ and _in_batch(metas_.get(c["id"]), batch)
         )
-    why_ = (
-        (f"{plural(sent_before, 'card')} already exported. Nothing new to import.")
-        if sent_before
-        else (why_line(sc_, len(sel)) if sc_ or not sel else "")
-    )
+    if sent_before:
+        why_ = f"{plural(sent_before, 'card')} already exported. Nothing new to import."
+    elif sc_ or not sel:
+        why_ = why_line(sc_, len(sel))
+    else:
+        why_ = ""
     return {
         "count": len(sel),
         "rows": rows_,
@@ -299,10 +298,9 @@ def crm_look(c, existing=None):
         return {}
     f = c["fields"]
     nm = mctrade_sync.name_key(f"{f.get('first_name', '')} {f.get('last_name', '')}")
-    byid = U._crm_index(existing).byid
-    cem = {e.strip().lower() for e in f.get("emails") or [] if (e or "").strip()}
+    ix = U._crm_index(existing)
     email, strong, name = [], [], []
-    for m_ in U._crm_index(existing).match(f):
+    for m_ in ix.match(f):
         pid = str(m_["profile_id"])
         exact = bool(nm) and mctrade_sync.name_key(m_["name"]) == nm
         if "email exact" in m_["why"]:
@@ -314,7 +312,7 @@ def crm_look(c, existing=None):
             name.append(pid)
     email, strong, name = (list(dict.fromkeys(x)) for x in (email, strong, name))
     sure = None if len(email) > 1 else strict_profile_id(c, existing)
-    pe = ((byid.get(str(sure)) or {}).get("email") or "").strip().lower() if sure else ""
+    pe = ((ix.byid.get(str(sure)) or {}).get("email") or "").strip().lower() if sure else ""
     return {
         "email": email,
         "strong": strong,
@@ -523,13 +521,11 @@ def when_where(ex, user=None):
     t = datetime.datetime.fromtimestamp(ex["ts"]) if ex and ex.get("ts") else None
     d = f"{t:%b} {t.day}" if t else ""  # no "%-d": it is glibc-only and raises on Windows
     own = bool(user and ex and (ex.get("user") or "") == (user.get("username") if isinstance(user, dict) else user))
-    return (
-        f"in {ex['file']} ({d})"
-        if own and ex.get("file")
-        else f"in an earlier export ({d})"
-        if d
-        else "in an earlier export"
-    )
+    if own and ex.get("file"):
+        return f"in {ex['file']} ({d})"
+    if d:
+        return f"in an earlier export ({d})"
+    return "in an earlier export"
 
 
 def build_export(
@@ -570,14 +566,10 @@ def build_export(
                 oth = []
             # v0.4.2 #3 (data-manager): look-alikes later answered 'Different' are not a double-import risk
             kp_ = set(U._kept(m))
-            oth = [o for o in oth if o not in kp_ and c["id"] not in set(U._kept(metas.get(o) or {}))] if oth else oth
-            lst_ = _oth_list(c["id"], oth) if oth else ""
-            if xb_ok(c, oth):
-                out.append(
-                    "Also in another batch: approved over a look-alike"
-                    + (f" ({lst_})" if oth else "")
-                    + ": check for a double import"
-                )
+            oth = [o for o in oth if o not in kp_ and c["id"] not in set(U._kept(metas.get(o) or {}))]
+            if oth or not (U._kept(m) or m.get("dup_resolution") == "keep_both"):
+                lst_ = f" ({_oth_list(c['id'], oth)})" if oth else ""
+                out.append("Also in another batch: approved over a look-alike" + lst_ + ": check for a double import")
         return " | ".join(out)
 
     def _oth_list(cid, oth):  # v0.4.8 #4: a reviewer sees only same-batch numbers, the rest as a count
@@ -589,12 +581,6 @@ def build_export(
         return ", ".join(
             ["#" + str(o) for o in sh_] + ([f"{nh_} card{'s' if nh_ != 1 else ''} {U._ob(nh_)}"] if nh_ else [])
         )
-
-    def xb_ok(c, oth):
-        m = metas.get(c["id"]) or {}
-        if oth:
-            return True
-        return not (U._kept(m) or m.get("dup_resolution") == "keep_both")
 
     def aud(c):
         m = metas.get(c["id"]) or {}
@@ -641,7 +627,6 @@ def build_export(
         )
         for c in sel:
             r = export._flat(c)
-            r["social"] = r["social"]
             a = aud(c)
             w.writerow([safe_cell(x) for x in [r[k] for k in export.COLS] + more(c) + a[1:]])
         # BOM: Excel opens UTF-8 correctly
