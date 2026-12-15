@@ -83,12 +83,9 @@ const nextUrl = () => {
       m.className = "alert";
       m.setAttribute("role", "status");
       m.id = "outMsg";
-      m.textContent =
-        out === "idle"
-          ? "You were signed out after " + (im || 30) + " minutes with no use."
-          : out === "expired"
-            ? "Your sign-in ended. Sign in again."
-            : "You are signed out.";
+      if (out === "idle") m.textContent = "You were signed out after " + (im || 30) + " minutes with no use.";
+      else if (out === "expired") m.textContent = "Your sign-in ended. Sign in again.";
+      else m.textContent = "You are signed out.";
       $("#f").before(m);
     }
   }
@@ -116,8 +113,8 @@ const nextUrl = () => {
     b.textContent = s.needs_setup ? "Creating…" : "Signing in…";
     $("#err").setAttribute("role", "status");
     try {
-      let url = "/api/auth/login",
-        body = {username: $("#username").value, password: $("#password").value};
+      let url = "/api/auth/login";
+      const body = {username: $("#username").value, password: $("#password").value};
       if (s.needs_setup) {
         if ($("#password").value !== $("#password2").value) {
           throw new Error("Passwords do not match.");
