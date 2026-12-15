@@ -512,6 +512,12 @@ $("#qEmpty").addEventListener("click", e => {
   const a = e.target.closest("a[data-export-from]");
   if (a) SS.exportFrom = a.dataset.exportFrom;
 });
+function tickRows() {
+  $$("#qBody tr").forEach(tr => {
+    const x = tr.querySelector(".sel");
+    if (x) x.checked = Q.sel.has(+tr.dataset.id);
+  });
+}
 // round 8 (newcomer r8 N1): the header box selects YOUR cards (cards in batches you scanned); other people's cards only on request
 $("#selAll").onchange = e => {
   const rows = filtered().filter(c => inBatch(c, Q.batch)),
@@ -519,20 +525,14 @@ $("#selAll").onchange = e => {
     others = rows.filter(c => !MINE.has(c.batch));
   Q.sel.clear();
   if (e.target.checked) mine.forEach(c => Q.sel.add(c.id));
-  $$("#qBody tr").forEach(tr => {
-    const x = tr.querySelector(".sel");
-    if (x) x.checked = Q.sel.has(+tr.dataset.id);
-  });
+  tickRows();
   const n = $("#selNote");
   if (e.target.checked && others.length) {
     n.hidden = false;
     n.innerHTML = `Selected <b>${mine.length}</b> of <b>your</b> cards. ${others.length} from other people were <b>not</b> selected. <button type="button" class="link" id="selOthers">Select theirs too</button>`;
     $("#selOthers").onclick = () => {
       others.forEach(c => Q.sel.add(c.id));
-      $$("#qBody tr").forEach(tr => {
-        const x = tr.querySelector(".sel");
-        if (x) x.checked = Q.sel.has(+tr.dataset.id);
-      });
+      tickRows();
       n.textContent = `Selected ${plural(Q.sel.size, "card")}, including ${others.length} from other people's batches.`;
       syncSel();
     };
