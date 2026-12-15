@@ -41,7 +41,7 @@ def parse(path):
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             people, orgs, pick, is_sample = dr.read_crm(path)
-    except SystemExit as e:  # manager-r8 L-r8-4: no temp path, no developer advice
+    except SystemExit:  # manager-r8 L-r8-4: no temp path, no developer advice
         raise ValueError(HEADER_MSG) from None
     if not dr_has_first(path, dr):
         raise ValueError(HEADER_MSG)
@@ -138,9 +138,8 @@ def secure_delete(p):
     if not os.path.isfile(p):
         return False
     try:
-        n = os.path.getsize(p)
+        left = os.path.getsize(p)
         with open(p, "r+b") as fh:
-            left = n
             while left > 0:
                 k = min(left, 1 << 20)
                 fh.write(b"\0" * k)
@@ -165,11 +164,9 @@ def real():
                 rows, is_sample, _ = parse(p)
             except Exception:
                 rows, is_sample = None, True
-            if rows is not None and not is_sample and looks_like_sample(rows):
+            if not is_sample and looks_like_sample(rows):
                 is_sample = True
-            if rows is not None and not is_sample:
-                rows = skip_sample_rows(rows)[0]
-            _cache.update(key=key, rows=None if is_sample else rows)
+            _cache.update(key=key, rows=None if is_sample else skip_sample_rows(rows)[0])
         return _cache["rows"]
 
 
@@ -213,16 +210,18 @@ def info():
     p = uploaded_path()
     r = real()
     ld = loader() if r is not None else ""
+    if r is None:
+        source = "Test data (5 fake contacts): no real MC Trade contacts file, so no Profile IDs"
+    elif ld:
+        source = f"GAC's MC Trade contacts export ({os.path.basename(p)}, {len(r)} people, {ld})"
+    else:
+        source = f"GAC's MC Trade contacts export ({os.path.basename(p)}, {len(r)} people)"
     return {
         "real": r is not None,
         "file": os.path.basename(p) if p else "",
         "people": len(r) if r is not None else 0,
         "loaded": ld,
-        "source": (
-            f"GAC's MC Trade contacts export ({os.path.basename(p)}, {len(r)} people{', ' + ld if ld else ''})"
-            if r is not None
-            else "Test data (5 fake contacts): no real MC Trade contacts file, so no Profile IDs"
-        ),
+        "source": source,
     }
 
 
