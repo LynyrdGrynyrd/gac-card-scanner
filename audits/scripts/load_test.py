@@ -3,7 +3,7 @@
    python audits/scripts/load_test.py crash <user> <pw> [N=20]     (kills and restarts the copy server itself)
 Env: GAC_BASE (default http://127.0.0.1:8775), GAC_DIR (copy dir, for restart), OUT"""
 
-import os, sys, io, json, time, glob, subprocess, statistics, urllib.request, http.cookiejar, uuid
+import os, sys, io, json, time, glob, random, subprocess, threading, statistics, urllib.request, http.cookiejar, uuid
 from concurrent.futures import ThreadPoolExecutor
 
 B = os.environ.get("GAC_BASE", "http://127.0.0.1:8775")
