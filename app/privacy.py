@@ -108,7 +108,7 @@ def _hard_delete(cid, user):
         x.execute("INSERT INTO auth_log(ts,username,event,ip) VALUES(?,?,?,?)", (time.time(), user["username"],
                   f"deleted card #{cid} on request (photo, details; history kept without personal data; {removed_exports} stored export file(s))", None))
     _add_tombstone(cid, c.get("created"))
-    exporting._IDX_CACHE.update(sig=None, val=None); exporting._PEOPLE_CACHE.clear()   # they held the person's keys
+    exporting.forget_people()
     for ph in photos: U.remove_photo(ph)   # F08: front and back, with their thumbnails
     for q in export_files:
         try: os.remove(q)
@@ -234,7 +234,7 @@ def prune_memory(now=None):
         reader.CANCELLED.intersection_update(set(U.JOBS) | set(reader.RUNNING))
     for cid in [c for c in list(U.AI_RETRIES) if c not in U.AI_WAIT]: U.AI_RETRIES.pop(cid, None)
     auth.prune_fails(now)
-    for ip in [ip for ip, ts in list(phone._BAD.items()) if not ts or max(ts) < now - 60]: phone._BAD.pop(ip, None)
+    phone.prune_bad(now)
     return n
 
 def _retention_loop():

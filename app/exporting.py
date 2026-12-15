@@ -203,6 +203,9 @@ def card_keys(c):
     f = c["fields"]; return person_keys(f.get("first_name"), f.get("last_name"), f.get("company"), f.get("emails") or [])
 _PEOPLE_CACHE = {}
 _IDX_CACHE = {"sig": None, "val": None}
+def forget_people():
+    """Delete on request (privacy.hard_delete): the cached person keys hold the deleted person's name and emails."""
+    _IDX_CACHE.update(sig=None, val=None); _PEOPLE_CACHE.clear()
 def _file_people(path):
     """Person keys of the rows of an earlier import file (older exports didn't store them)."""
     from openpyxl import load_workbook

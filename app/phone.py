@@ -106,6 +106,10 @@ def _bad(ip):
     now = time.time(); xs = [x for x in _BAD.get(ip, []) if now - x < 60]; xs.append(now); _BAD[ip] = xs
     return len(xs) > BAD_PER_MIN
 def _blocked(ip): return len([x for x in _BAD.get(ip, []) if time.time() - x < 60]) > BAD_PER_MIN
+def prune_bad(now=None):
+    """Memory pruning (privacy.prune_memory): forget addresses with no bad request in the last minute."""
+    now = now or time.time()
+    for ip in [ip for ip, ts in list(_BAD.items()) if not ts or max(ts) < now - 60]: _BAD.pop(ip, None)
 
 # ---------------------------------------------------------------- LAN server lifecycle
 _SRV_LOCK = threading.Lock()

@@ -61,3 +61,23 @@ def test_browser_core_imports_no_page():
     bad = [(os.path.basename(p), m) for p in glob.glob(os.path.join(core, "*.js"))
            for m in re.findall(r'^import .* from "([^"]+)"', open(p, encoding="utf-8").read(), re.M) if not m.startswith("./")]
     assert not bad, bad
+
+
+def test_privacy_clears_export_and_phone_state_through_their_owners(env):
+    """Knot 11: privacy.py cleared exporting's person-key caches and pruned phone's throttle table by reaching into them;
+    each module now does its own (exporting.forget_people, phone.prune_bad). A delete on request must still empty the
+    caches that hold the person's keys, and memory pruning must still drop old throttle entries only."""
+    import time
+    from test_app import mk
+    from app import exporting, phone
+    ui, st, adm = env["ui"], env["store"], env["adm"]
+    cid = mk(ui, st, first_name="Knot", last_name="Eleven", emails=["k11@knot11.example"])
+    exporting._PEOPLE_CACHE[-11] = {"e:k11@knot11.example"}; exporting._IDX_CACHE.update(sig=("k11",), val=([], []))
+    assert adm.post(f"/api/admin/cards/{cid}/delete", json={"confirm": cid}).status_code == 200
+    assert -11 not in exporting._PEOPLE_CACHE and exporting._IDX_CACHE["sig"] is None
+    now = time.time(); phone._BAD.update({"10.11.0.1": [now - 120], "10.11.0.2": [now - 5]})
+    try:
+        ui.prune_memory(now)
+        assert "10.11.0.1" not in phone._BAD and "10.11.0.2" in phone._BAD
+    finally:
+        for ip in ("10.11.0.1", "10.11.0.2"): phone._BAD.pop(ip, None)
