@@ -4214,16 +4214,6 @@ def counts(request: Request, batch: str = ""):
     )
     out = {"mine_pending": 0, "everyone_pending": 0, "batch": {"pending": 0, "approved": 0, "rejected": 0, "all": 0}}
     nob = _no_batch_mine(u_) if sc_ else None
-    # pending, not archived, among your own cards with no batch
-    nob_pending = (
-        sum(
-            1
-            for c_ in (store.get(i) for i in nob)
-            if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
-        )
-        if nob
-        else 0
-    )
     for r in rows:
         if r["s"] == "pending":
             out["everyone_pending"] += r["n"]
@@ -4237,6 +4227,16 @@ def counts(request: Request, batch: str = ""):
             if c_ and not (meta(c_["id"]) or {}).get("archived"):
                 out["batch"][c_["status"]] = out["batch"].get(c_["status"], 0) + 1
                 out["batch"]["all"] += 1
+    # pending, not archived, among your own cards with no batch
+    nob_pending = (
+        sum(
+            1
+            for c_ in (store.get(i) for i in nob)
+            if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
+        )
+        if nob
+        else 0
+    )
     # v0.4.7 #8: the badge = the pending cards in the batch list (your batches + your cards with no batch)
     if sc_ and nob:
         out["mine_pending"] += nob_pending
@@ -6037,9 +6037,10 @@ def _undo_pick(user, batch, aid=None, peek=False):
         (aid,) if aid is not None else ()
     )
     for r in db().execute(q, args).fetchall():
-        bs = _undo_batches(r)
-        if allow is not None and not (bs and bs <= allow):
-            continue
+        if allow is not None:
+            bs = _undo_batches(r)
+            if not (bs and bs <= allow):
+                continue
         if _undo_exported(r):
             if peek:
                 continue  # peeking never writes; the button never promises an undo that will be refused

@@ -197,10 +197,10 @@ def content_problems(f):
     )
     for k, v in vals:
         v = str(v or "")
-        if k in out or not v:
-            continue
         dec = decoded(v)
         nm = k.replace("_", " ").rstrip("s") if k in LIST_KEYS + ("phones",) else k.replace("_", " ")
+        if k in out or not v:
+            continue
         if TAG.search(dec) or (dec != v and re.search(r"[<>]", dec)):
             out[k] = f"{nm} contains HTML code ({v[:30]})"
         elif k not in ("social", "note") and (looks_formula(v) or looks_formula(dec)):
