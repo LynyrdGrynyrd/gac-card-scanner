@@ -524,6 +524,9 @@ function xeLine(xe) {
   const who_ = x.this_card || x.hidden || !x.card_id ? "" : ` as #${x.card_id}${x.name ? " " + x.name : ""}`;
   return `Exported ${w || "before"}${x.last_file ? " in " + x.last_file : ""}${who_}.`;
 }
+function dirtyNames() {
+  return [...dirtyIds].map(i => LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "")).join(", ");
+}
 function formSnap() {
   const o = {};
   $$("#rForm input[id], #rForm textarea[id]").forEach(el => {
@@ -644,7 +647,7 @@ $("#bDiscard") &&
     if (!S.cur) return;
     const r = await ask({
       title: "Discard your edits?",
-      html: `<p>The form goes back to the saved card #${S.cur.id}. Your typed changes (${esc([...dirtyIds].map(i => LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "")).join(", "))}) are thrown away.</p>`,
+      html: `<p>The form goes back to the saved card #${S.cur.id}. Your typed changes (${esc(dirtyNames())}) are thrown away.</p>`,
       buttons: [
         {label: "Discard my edits", cls: "danger", value: 1},
         {label: "Cancel", value: null, primary: true, focus: true},
@@ -774,14 +777,14 @@ function renderAI(d) {
   const diff = x.diff || {},
     dec = x.decided || {},
     open = Object.keys(diff).filter(k => !dec[k]);
+  const v = val =>
+    esc(
+      Array.isArray(val)
+        ? val.map(p => (typeof p === "object" ? `${p.type}: ${p.number}` : p)).join(", ")
+        : (val ?? ""),
+    );
   if (x.applied && s === "checked" && open.length) {
     // AIFILL: the AI filled these in; to change one, edit it. The earlier value is shown as plain text.
-    const v = val =>
-      esc(
-        Array.isArray(val)
-          ? val.map(p => (typeof p === "object" ? `${p.type}: ${p.number}` : p)).join(", ")
-          : (val ?? ""),
-      );
     h +=
       `<table class="aidiff"><thead><tr><th scope="col">Field</th><th scope="col">Earlier value</th><th scope="col">AI value</th></tr></thead><tbody>` +
       open
@@ -792,12 +795,6 @@ function renderAI(d) {
         .join("") +
       "</tbody></table>";
   } else if (open.length && (s === "suggested" || s === "checked")) {
-    const v = val =>
-      esc(
-        Array.isArray(val)
-          ? val.map(p => (typeof p === "object" ? `${p.type}: ${p.number}` : p)).join(", ")
-          : (val ?? ""),
-      );
     h +=
       `<table class="aidiff"><thead><tr><th scope="col">Field</th><th scope="col">${x.applied ? "Before AI" : "Now"}</th><th scope="col">${x.applied ? "AI changed it to" : "AI suggests"}</th><th scope="col">Choice</th></tr></thead><tbody>` +
       open
@@ -810,7 +807,7 @@ function renderAI(d) {
   }
   if (h && S.dirty && dirtyIds.size)
     h =
-      `<p class="flag bad">Not saved yet: ${esc([...dirtyIds].map(i => LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "")).join(", "))}. AI checks the saved card. Save, then check again.</p>` +
+      `<p class="flag bad">Not saved yet: ${esc(dirtyNames())}. AI checks the saved card. Save, then check again.</p>` +
       h; // reviewer r7
   // round 11 (reviewer r10 blocker 1): the AI is labelled plainly. It is a spelling/typo double-check, advisory only.
   if (h) h += `<p class="small aiNote">AI suggestions can be wrong. Check the photo.</p>`;
@@ -1056,6 +1053,9 @@ const CONF_ADMIN = [
   "website",
   "emails",
 ]; // v0.4.5 #2: every field
+function fieldLabel(k) {
+  return LABEL[k === "name" ? "first_name" : k] || k;
+}
 function confirmBtn(ov, sid, hardNow) {
   if (!$("#rErr") || $("#rErr").hidden || $("#rErr .conf")) return;
   const adm = S.ME && S.ME.role === "admin",
@@ -1063,12 +1063,15 @@ function confirmBtn(ov, sid, hardNow) {
   const mine = all.filter(k => adm || !((S.cur && S.cur.admin_override) || CONF_ADMIN).includes(k));
   // v0.4.5 #7: the "ask an admin" line is now on each problem (showErrors)
   if (!mine.length) return;
-  const lab = k => LABEL[k === "name" ? "first_name" : k] || k;
   $("#rErr").insertAdjacentHTML(
     "beforeend",
-    `<p class="small conf">Photo agrees? ${mine.map((k, i) => `<button type="button" class="btn small" data-confirm="${esc(k)}"${i ? "" : ' id="bConfirmOk"'}>Confirm ${esc(lab(k))}</button>`).join(" ")}</p>`,
+    `<p class="small conf">Photo agrees? ${mine.map((k, i) => `<button type="button" class="btn small" data-confirm="${esc(k)}"${i ? "" : ' id="bConfirmOk"'}>Confirm ${esc(fieldLabel(k))}</button>`).join(" ")}</p>`,
   );
   $$("#rErr [data-confirm]").forEach(b => (b.onclick = () => doConfirm(b.dataset.confirm, sid)));
+}
+function focusFirstError() {
+  const first = $("#fields .f.err input, #fields .f.err textarea");
+  first && first.focus();
 }
 async function flagNeedsAdmin(id) {
   // v0.4.6 #3: one click; the reason is the red list (an admin sees it as a badge and a filter)
@@ -1094,7 +1097,6 @@ async function flagNeedsAdmin(id) {
   }
 }
 async function doConfirm(k, sid) {
-  const lab = k_ => LABEL[k_ === "name" ? "first_name" : k_] || k_;
   if (recomputeDirty()) {
     toast("Save first, then confirm the saved value.", 4000);
     return;
@@ -1103,7 +1105,7 @@ async function doConfirm(k, sid) {
     v = S.cur.card.fields[fk],
     vs = Array.isArray(v) ? v.join(", ") : v || "";
   const r = await ask({
-    title: `Confirm ${lab(k)}?`,
+    title: `Confirm ${fieldLabel(k)}?`,
     html: `<p><b>${esc(vs)}</b></p>`,
     input: {
       label: "Why is it correct? (at least 3 letters)",
@@ -1135,11 +1137,14 @@ async function doConfirm(k, sid) {
       reason: r.input,
     });
     S.cur.version = r1.version || S.cur.version;
-    toast(`${lab(k)} confirmed.`, 3000, true);
+    toast(`${fieldLabel(k)} confirmed.`, 3000, true);
     openCard(sid, {keep: true});
   } catch (x) {
     toast("Not changed: " + x.message, 5000);
   }
+}
+function cardLink(id) {
+  return `<a href="#review/${id}" aria-label="Open card #${id}">#${id}</a>`;
 }
 // round 14 (parttimer r6): a long look-alike list shows the first 3 and a count you can expand
 const capList = (items, n = 3) =>
@@ -1224,15 +1229,15 @@ function renderDupes(d) {
     const head = !bestQ
       ? ""
       : canSame
-        ? `<b>Same person?</b> <a href="#review/${bestQ.card_id}" aria-label="Open card #${bestQ.card_id}">#${bestQ.card_id}</a>`
-        : `<b>Looks like</b> <a href="#review/${bestQ.card_id}" aria-label="Open card #${bestQ.card_id}">#${bestQ.card_id}</a> <span class="small">(${bestQ.same_batch ? "someone else's card" : "in another batch"})</span>`; // v0.4.7 #1
+        ? `<b>Same person?</b> ${cardLink(bestQ.card_id)}`
+        : `<b>Looks like</b> ${cardLink(bestQ.card_id)} <span class="small">(${bestQ.same_batch ? "someone else's card" : "in another batch"})</span>`; // v0.4.7 #1
     $("#rDupQ").innerHTML =
       res === "keep_both"
         ? d.status !== "pending" && !d.dup_decided
           ? `<b>Looks like</b> ${plural(all.length, "other card")}.`
           : kept.length > 3
             ? "Marked different."
-            : `Marked different: ${kept.map(x => `<a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id}</a>`).join(", ")}.`
+            : `Marked different: ${kept.map(x => cardLink(x.card_id)).join(", ")}.`
         : // round 8 (newcomer r8 N5): ONE decision per card instead of two buttons per look-alike (18 buttons for 9 look-alikes)
           // round 20 (reviewer r19): ONE 'Seen before' box: the best match, Same / Different person buttons, the rest under More
           // v0.4 #7: side by side, "Same person?", Same / Different; differences highlighted (Same = the existing merge, Different = keep both)
@@ -1261,7 +1266,7 @@ function renderDupes(d) {
           `</select> <button type="button" class="btn small" id="dApply" disabled>Save decision</button></div></details>` +
           // v0.4.5 #10 (newcomer): no second helper line; the Same button says it (tooltip and name)
           (kept.length
-            ? `<p class="small">Marked different: ${kept.map(x => `<a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id}</a>`).join(", ")}.</p>`
+            ? `<p class="small">Marked different: ${kept.map(x => cardLink(x.card_id)).join(", ")}.</p>`
             : "") +
           (hid && res !== "keep_both"
             ? `<p class="small">${hid} more in ${hid === 1 ? "another batch" : "other batches"}.</p>`
@@ -1625,6 +1630,9 @@ function mergeAsk(o) {
   );
   return pr;
 }
+function cardSig(card) {
+  return JSON.stringify([card.fields, card.status, card.note || ""]);
+}
 const dlgStopped = r => {
   if (r && r.cancelled) toast("Not saved: the question closed first. Your edits are still on the form.", 8000);
 }; // round 14
@@ -1707,14 +1715,7 @@ async function decide_(status, btn) {
       fr0 = await call("/api/cards/" + sid);
     } catch {}
   }
-  if (
-    fr0 &&
-    S.cur &&
-    S.cur.id === sid &&
-    JSON.stringify([fr0.card.fields, fr0.card.status, fr0.card.note || ""]) ===
-      JSON.stringify([S.cur.card.fields, S.cur.card.status, S.cur.card.note || ""])
-  )
-    body.version = fr0.version;
+  if (fr0 && S.cur && S.cur.id === sid && cardSig(fr0.card) === cardSig(S.cur.card)) body.version = fr0.version;
   // round 16 (reviewer r15 N1/#7): check the form FIRST, so nobody confirms the "already exported?" dialog only to be refused;
   // the refusal lists every problem at once
   let soft0 = {}; // round 22: soft problems known up front, so the reason is asked in the SAME dialog (at most one dialog)
@@ -1733,8 +1734,7 @@ async function decide_(status, btn) {
         // v0.4.6 #3: Approve is never silent: a reviewer is told an admin has to confirm it
         // v0.4.6 #4: when the blocker is a misread (Morg4n), the toast names it
         toast(blockedMsg(hard_, v_.admin_can || ov), 5000);
-        const first = $("#fields .f.err input, #fields .f.err textarea");
-        first && first.focus();
+        focusFirstError();
         return;
       }
     } catch {}
@@ -1857,11 +1857,7 @@ async function decide_(status, btn) {
     clearTimeout(rPoll);
     try {
       const fr = await call("/api/cards/" + sid);
-      if (
-        JSON.stringify([fr.card.fields, fr.card.status, fr.card.note || ""]) ===
-        JSON.stringify([S.cur.card.fields, S.cur.card.status, S.cur.card.note || ""])
-      )
-        body.version = fr.version;
+      if (cardSig(fr.card) === cardSig(S.cur.card)) body.version = fr.version;
     } catch {}
   }
   clearTimeout(rPoll);
@@ -1891,8 +1887,7 @@ async function decide_(status, btn) {
             }
             const saved = await post("/api/cards/" + sid, body);
             if (saved && saved.version && S.cur && S.cur.id === sid) S.cur.version = saved.version; // round 14: the next quick save uses the new version at once
-            if (saved && saved.card)
-              LASTOK[sid] = JSON.stringify([saved.card.fields, saved.card.status, saved.card.note || ""]);
+            if (saved && saved.card) LASTOK[sid] = cardSig(saved.card);
             clearTimeout(keepDraft.t);
             delete SS.draft;
             markSaved(sid, sentNow || sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
@@ -2007,10 +2002,8 @@ async function decide_(status, btn) {
               if (Object.keys(sp).length) {
                 showErrors(sp, true);
                 if (S.cur && S.cur.id === sid) confirmBtn(S.cur.overridable, sid, S.cur.hard);
-                /* v0.4.1 #8: the Confirm buttons stay after Save */ const first = $(
-                  "#fields .f.err input, #fields .f.err textarea",
-                );
-                first && first.focus();
+                // v0.4.1 #8: the Confirm buttons stay after Save
+                focusFirstError();
               } // reviewer r7
             }
             return;
@@ -2037,10 +2030,7 @@ async function decide_(status, btn) {
               // round 14: stale only because of OUR OWN previous save -> send again, no dialog
               try {
                 const fr = await call("/api/cards/" + sid);
-                if (
-                  LASTOK[sid] &&
-                  LASTOK[sid] === JSON.stringify([fr.card.fields, fr.card.status, fr.card.note || ""])
-                ) {
+                if (LASTOK[sid] && LASTOK[sid] === cardSig(fr.card)) {
                   body.version = fr.version;
                   body._selfRetry = 1;
                   continue;
@@ -2061,9 +2051,7 @@ async function decide_(status, btn) {
                 title: "Same person already approved in another batch?",
                 html:
                   `<p>${esc(e.message)}</p>` +
-                  ((e.data.others || []).length > 1
-                    ? `<p>Open: ${e.data.others.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}</p>`
-                    : "") +
+                  ((e.data.others || []).length > 1 ? `<p>Open: ${e.data.others.map(cardLink).join(", ")}</p>` : "") +
                   `<p class="small">“Approve this one too” doesn't change the other cards.</p>`,
                 // v0.4.6 #1: no "Open" for cards in someone else's batch (the server sends no id for them)
                 buttons: [
@@ -2120,8 +2108,7 @@ async function decide_(status, btn) {
                 buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
               });
               recomputeDirty();
-              const first = $("#fields .f.err input, #fields .f.err textarea");
-              first && first.focus();
+              focusFirstError();
               return;
             }
             if (need === "fix") {
@@ -2139,8 +2126,7 @@ async function decide_(status, btn) {
                   )}</ul><p>Fix them, then approve. A card needs a first name, a full email (like name@company.com) and phones with 7+ digits.</p>`,
                 buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
               });
-              const first = $("#fields .f.err input, #fields .f.err textarea");
-              first && first.focus();
+              focusFirstError();
               return;
             }
             if (need === "fix_or_override") {
@@ -2162,8 +2148,7 @@ async function decide_(status, btn) {
                 },
               });
               if (r.value !== "override") {
-                const first = $("#fields .f.err input, #fields .f.err textarea");
-                first && first.focus();
+                focusFirstError();
                 return;
               }
               body.override_reason = r.input;
