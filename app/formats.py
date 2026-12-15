@@ -17,9 +17,8 @@ import io
 
 MAX_PDF_PAGES = 200
 PDF_DPI = 200  # round 20: was 300 (a 300-dpi wide page was 11 MP and OCR on it used >1.6 GB)
-PAGE_MAX_PIXELS = (
-    12_000_000  # round 20 (skeptic C1): was 40 MP; a 14400x14400 pt page rendered at 40 MP OOM-killed the server
-)
+# round 20 (skeptic C1): was 40 MP; a 14400x14400 pt page rendered at 40 MP OOM-killed the server
+PAGE_MAX_PIXELS = 12_000_000
 PAGE_MAX_SIDE = 5000
 PHOTO_MAX_PIXELS = 16_000_000  # round 20: photos above this are downscaled before they are queued (phones are 12 MP)
 MAX_CARDS_PER_PAGE = 16
@@ -161,15 +160,8 @@ def shrink(im, max_pixels=PHOTO_MAX_PIXELS):
     return im.resize((max(1, int(w * s)), max(1, int(h * s))), 1)  # LANCZOS
 
 
-RASTER = [
-    "JPEG",
-    "PNG",
-    "WEBP",
-    "GIF",
-    "BMP",
-    "TIFF",
-    "MPO",
-]  # same allowlist as ui.FORMATS (no EPS & co., which shell out)
+# same allowlist as ui.FORMATS (no EPS & co., which shell out)
+RASTER = ["JPEG", "PNG", "WEBP", "GIF", "BMP", "TIFF", "MPO"]
 DECODE_MAX_PIXELS = 60_000_000  # same cap as ui.MAX_PIXELS
 
 
@@ -334,9 +326,8 @@ def expand(data: bytes, fname: str, split_photos=True):
         return out
     if is_heif(data):
         jpg = heif_to_jpeg(data)
-        return _split_photo(jpg, stem, split_photos) or [
-            (jpg, base + ".jpg")
-        ]  # round 22: 'card.heic.jpg' -> caption 'From: card.heic'
+        # round 22: 'card.heic.jpg' -> caption 'From: card.heic'
+        return _split_photo(jpg, stem, split_photos) or [(jpg, base + ".jpg")]
     if split_photos:
         return _split_photo(data, stem, True)
     return None

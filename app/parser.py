@@ -522,9 +522,8 @@ def parse(text: str, meta=None) -> dict:
         return 0
 
     kinds = [addr_kind(i) if i not in used else 0 for i in range(n)]
-    for i in range(
-        n
-    ):  # lines used only for a phone may still hold an address ("100 Main St. Akron, OH 44308 330/555-0100")
+    # lines used only for a phone may still hold an address ("100 Main St. Akron, OH 44308 330/555-0100")
+    for i in range(n):
         if (
             kinds[i] == 0
             and i in used
@@ -539,9 +538,8 @@ def parse(text: str, meta=None) -> dict:
             if p["number"] in l:
                 l = l[: l.index(p["number"])]
         l = re.sub(r"\b(tel|phone|fax)\b.*$", "", l, flags=re.I)
-        l = re.sub(
-            r"\b((?i:st|street|rd|road|blvd|dr|drive|ln|lane|way|pkwy|ct|pl|hwy)\.?)\s+[TFMPCO]\.?$", r"\1", l
-        )  # audit 2026-10: '50 S Main St T' (label leak)
+        # audit 2026-10: '50 S Main St T' (label leak)
+        l = re.sub(r"\b((?i:st|street|rd|road|blvd|dr|drive|ln|lane|way|pkwy|ct|pl|hwy)\.?)\s+[TFMPCO]\.?$", r"\1", l)
         z = US_ZIP.search(l)
         if z:
             l = l[: z.end()] + re.sub(
@@ -693,9 +691,8 @@ def parse(text: str, meta=None) -> dict:
         # round 22 (datamanager r21): 'Elena lbarra' is Elena Ibarra (l/I misread): fill it, with a low confidence so it is flagged
         if len(w) >= 2 and w[0][:1].isupper():
             w = [("I" + x[1:]) if k > 0 and re.fullmatch(r"l[a-z]{3,}", x) else x for k, x in enumerate(w)]
-        prt = [
-            0 < k < len(w) - 1 and x in PARTICLES for k, x in enumerate(w)
-        ]  # audit 2026-10: 'de la Cruz' no longer drops the name
+        # audit 2026-10: 'de la Cruz' no longer drops the name
+        prt = [0 < k < len(w) - 1 and x in PARTICLES for k, x in enumerate(w)]
         if not (2 <= len(w) - sum(prt) <= 4) or not all(
             re.fullmatch(r"[A-Za-z\u00C0-\u017F][\w\u00C0-\u017F'.-]*", x) for x in w
         ):
@@ -759,9 +756,8 @@ def parse(text: str, meta=None) -> dict:
             if f["last_name"][:1] == "I" and re.search(r"\bl" + re.escape(f["last_name"][1:]), name_line):
                 conf["name"] = 0.5  # l/I fixed: flag it
             if bi in multi:
-                conf["name"] = min(
-                    conf["name"], 0.5
-                )  # audit 2026-10: two people on one card ('John & Jane Smith'): flag it
+                # audit 2026-10: two people on one card ('John & Jane Smith'): flag it
+                conf["name"] = min(conf["name"], 0.5)
             name_i = bi + (1 if sj else 0)
             name_title = inline_t.get(bi, "")
 

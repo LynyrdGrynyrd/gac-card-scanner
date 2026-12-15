@@ -287,9 +287,8 @@ def _swaps(w):
     )
 
 
-TITLE_VARIANTS = (
-    set()
-)  # v0.4.9 #9: these block in a job title only; in a company name ('Managr Inc') they are a suggestion
+# v0.4.9 #9: these block in a job title only; in a company name ('Managr Inc') they are a suggestion
+TITLE_VARIANTS = set()
 for _w in _LA_TITLE:
     for _v in _title_variants(_w) | _swaps(_w):
         if _v not in _REALW and _v not in LOOKALIKE and _v not in _LA_TITLE:
@@ -781,9 +780,8 @@ def check(f):
             full = {fn + ln, fn[0] + ln, ln + fn[0], ln + fn}
             if la not in pats:
                 for p in full:
-                    if (
-                        len(p) >= 5 and len(la) == len(p) and _lev(la, p) == 1
-                    ):  # substitution/transposition only (middle initials are insertions)
+                    # substitution/transposition only (middle initials are insertions)
+                    if len(p) >= 5 and len(la) == len(p) and _lev(la, p) == 1:
                         out.append(
                             _sug(
                                 "email_name",
@@ -899,10 +897,8 @@ def check(f):
     # round 7 (reviewer r7): OCR look-alike letters in common words ('Rnbber' -> 'Rubber', 'Mian St' -> 'Main St')
     for k, label in (("company", "Company"), ("title", "Title"), ("address", "Address")):
         v = f.get(k) or ""
-        fixed, words = (
-            v,
-            [],
-        )  # round 11 (reviewer r10): every misread word is listed ("Mian St, Akrn" -> both), in one hint
+        # round 11 (reviewer r10): every misread word is listed ("Mian St, Akrn" -> both), in one hint
+        fixed, words = (v, [])
         for w in re.findall(r"[A-Za-z]{3,}", v):
             fix = LOOKALIKE.get(w.lower())
             if fix:

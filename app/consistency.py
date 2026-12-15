@@ -194,9 +194,8 @@ def address_state(addr):
     return None
 
 
-@functools.lru_cache(
-    maxsize=8192
-)  # audit 2026-10 P1: pure lookup, ran for every phone of every card on every list request
+# audit 2026-10 P1: pure lookup, ran for every phone of every card on every list request
+@functools.lru_cache(maxsize=8192)
 def phone_state(number):
     try:
         import phonenumbers
