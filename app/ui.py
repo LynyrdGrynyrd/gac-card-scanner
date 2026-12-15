@@ -1350,11 +1350,7 @@ def _dupes(c, others, metas, crm):
     )
     # round 15 (reviewer r14): a pending card still shows rejected look-alikes as hints (never blocking). Before, bulk-rejecting
     # one twin dropped "May be the same person as #N" from the other card.
-    rows = [
-        _as_row(o)
-        for o in others
-        if o["id"] != c["id"] and not _gone(o) and not (metas.get(o["id"]) or {}).get("archived")
-    ]
+    rows = [_as_row(o) for o in others if o["id"] != c["id"] and not _gone(o)]
     # round 7 (coordinator r1 #3): a very similar name + the same company counts too (the email/phone may be misread or missing)
     q = [
         d | {"card_id": int(d["profile_id"].split(":")[1])}
@@ -1391,10 +1387,7 @@ def _dupes(c, others, metas, crm):
         same = [
             o["id"]
             for o in others
-            if o["id"] != c["id"]
-            and (metas.get(o["id"]) or {}).get("sha256") == h
-            and not (metas.get(o["id"]) or {}).get("archived")
-            and not _gone(o)
+            if o["id"] != c["id"] and (metas.get(o["id"]) or {}).get("sha256") == h and not _gone(o)
         ]
         for sid in same:
             hit = next((d for d in q if d["card_id"] == sid), None)
@@ -1608,23 +1601,24 @@ def is_true_duplicate(x, m, om):
     same_batch = bool(m.get("batch")) and m.get("batch") == om.get("batch")
     if "same photo" in x.get("why", []):
         return same_batch  # a deliberate "Scan it anyway" in another batch can be kept apart
-    return (
-        same_batch
-        and m.get("batch") == om.get("batch")
-        and any(w in ("email exact", "phone exact") for w in x.get("why", []))
-    )
+    return same_batch and any(w in ("email exact", "phone exact") for w in x.get("why", []))
 
 
 WHY = {"email exact": "same email", "phone exact": "same phone", "same photo": "same photo uploaded"}
 
 
+def _why_text(w):
+    if w in WHY:
+        return WHY[w]
+    if w.startswith("name"):
+        return "similar name"
+    if w.startswith("org"):
+        return "similar company"
+    return w
+
+
 def _why(ws):  # round 16 (reviewer r15 #4): each reason once ('same email, same phone', never twice)
-    return ", ".join(
-        dict.fromkeys(
-            WHY.get(w, "similar name" if w.startswith("name") else "similar company" if w.startswith("org") else w)
-            for w in ws or []
-        )
-    )
+    return ", ".join(dict.fromkeys(_why_text(w) for w in ws or []))
 
 
 LABEL = {
@@ -1675,9 +1669,8 @@ def attention(c, d, cards=None, names=None):
     # round 13 (reviewer r11): decided cards keep their checks and hints (a rejected card no longer turns "Looks good")
     # re-checked live, so a fix by the reviewer clears it
     from . import consistency
-    import copy as _cp
 
-    for fl in consistency.check(_cp.deepcopy(f))[1]:
+    for fl in consistency.check(copy.deepcopy(f))[1]:
         r.append({"code": "consistency", "field": fl["fields"][0], "text": fl["text"]})
     try:
         from . import plausibility
@@ -1711,12 +1704,18 @@ def attention(c, d, cards=None, names=None):
         ["Missing: " + ", ".join(miss)] if miss else []
     )
     if parts_:
+        if lows_:
+            first_ = lows_[0]
+        elif "Company" in miss:
+            first_ = "company"
+        elif "Email" in miss:
+            first_ = "emails"
+        else:
+            first_ = "website"
         r.append(
             {
                 "code": "low" if lows_ else "missing",
-                "field": lows_[0]
-                if lows_
-                else ("company" if "Company" in miss else "emails" if "Email" in miss else "website"),
+                "field": first_,
                 "fields": lows_,
                 "text": " · ".join(parts_) + ". Check the photo.",
             }
@@ -1765,56 +1764,40 @@ def attention(c, d, cards=None, names=None):
         hid_ = []
     if hid_ and not d["unresolved_queue"]:
         r.append({"code": "dup_other", "text": f"Looks like {plural(len(hid_), 'card')} {_ob(len(hid_))}"})
+    # only a decided card gets here: a pending card's other-batch look-alikes were summed up above
     if not d["unresolved_queue"] and ob_:
-        op = ob_
-        rej_all = all(x.get("other_status") == "rejected" for x in op)
+        rej_all = all(x.get("other_status") == "rejected" for x in ob_)
         tag = ", ".join(t for t in ("rejected" if rej_all else "", "another batch") if t)
         # round 22 (part-timer r21): a decided card shows a count, not 28 card numbers
-        if c["status"] != "pending" and len(op) > 3:
-            r.append({"code": "dup_other", "text": f"Looks like {plural(len(op), 'other card')} ({tag})"})
+        if len(ob_) > 3:
+            r.append({"code": "dup_other", "text": f"Looks like {plural(len(ob_), 'other card')} ({tag})"})
         else:
+            tail = ": a hint only, it doesn't block" if rej_all and c["status"] != "rejected" else ""
             r.append(
                 {
                     "code": "dup_other",
                     "text": ("May be the same person as card " if rej_all else "Looks like card ")
-                    + _ids10(x["card_id"] for x in op)
+                    + _ids10(x["card_id"] for x in ob_)
                     + f" ({tag})"
-                    + (
-                        ": a hint only, it doesn't block"
-                        if rej_all and c["status"] != "rejected"
-                        else ""
-                        if c["status"] != "pending"
-                        else ": check before approving"
-                    ),
+                    + tail,
                 }
             )
     if d["crm"] and not d["crm_action"]:
         r.append({"code": "dup_crm", "text": f"May already be in MC Trade: {d['crm'][0]['name']}"})
     elif d["crm"] and "email exact" not in (d["crm"][0].get("why") or []) and c["status"] == "pending":
+        chose = "update that contact" if d["crm_action"] == "update_existing" else "add as new"
+        r.append({"code": "dup_crm", "text": f"Similar to MC Trade contact {d['crm'][0]['name']} (you chose: {chose})"})
+    # newcomer r8 N6: still an MC Trade email match after 'add as new'
+    elif d["crm"] and "email exact" in (d["crm"][0].get("why") or []):
+        # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
+        same_ = "same email; practice contacts only" if crm_source.real() is None else "same email"
         r.append(
             {
                 "code": "dup_crm",
-                "text": f"Similar to MC Trade contact {d['crm'][0]['name']} (you chose: {'update that contact' if d['crm_action'] == 'update_existing' else 'add as new'})",
+                "field": "emails",
+                "text": f"May already be in MC Trade: {d['crm'][0]['name']} ({same_}). The export lists it under To check.",
             }
         )
-    # newcomer r8 N6: still an MC Trade email match after 'add as new'
-    elif d["crm"] and "email exact" in (d["crm"][0].get("why") or []):
-        if crm_source.real() is None:  # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
-            r.append(
-                {
-                    "code": "dup_crm",
-                    "field": "emails",
-                    "text": f"May already be in MC Trade: {d['crm'][0]['name']} (same email; practice contacts only). The export lists it under To check.",
-                }
-            )
-        else:
-            r.append(
-                {
-                    "code": "dup_crm",
-                    "field": "emails",
-                    "text": f"May already be in MC Trade: {d['crm'][0]['name']} (same email). The export lists it under To check.",
-                }
-            )
     m = d.get("meta") or {}
     if m.get("ai_rejected"):  # reviewer r8: 'Keep current' over an AI suggestion is not 'Looks good'
         # round 16 (coordinator r15 #3): a field the person has since set to the AI's value themselves is no longer "kept"
@@ -1852,28 +1835,28 @@ def attention(c, d, cards=None, names=None):
     nm = _nm(f)
     if nm and " " in nm and c["status"] in ("pending", "approved"):
         _la = {x["card_id"] for x in d.get("queue") or []}
-        pool = (names or {}).get(nm) if names is not None else [x for x in (cards or []) if _nm(x.get("fields")) == nm]
+        hidden_ = {y["card_id"] for y in d.get("_hidden") or []}
+        pool = names.get(nm) if names is not None else [x for x in (cards or []) if _nm(x.get("fields")) == nm]
         twins = [
             x
             for x in (pool or [])
-            if x["id"] != c["id"]
-            and x["id"] not in _la
-            and x["id"] not in {y["card_id"] for y in d.get("_hidden") or []}
-            and x["status"] != "rejected"
+            if x["id"] != c["id"] and x["id"] not in _la and x["id"] not in hidden_ and x["status"] != "rejected"
         ]
         vis_ = d.get("_vis")  # v0.4.6 #1: a reviewer gets a count for other people's cards
         tv = [x for x in twins if vis_ is None or x["id"] in vis_]
         th = len(twins) - len(tv)
         if twins:
+            who = []
+            if tv:
+                who.append("card " + ", ".join("#" + str(x["id"]) for x in tv[:5]))
+            if th:
+                who.append(plural(th, "card") + " " + _ob(th))
             r.append(
                 {
                     "code": "same_name",
                     "field": "name",
                     "text": "Same first and last name as "
-                    + ", ".join(
-                        ["card " + ", ".join("#" + str(x["id"]) for x in tv[:5])] * bool(tv)
-                        + [plural(th, "card") + " " + _ob(th)] * bool(th)
-                    )
+                    + ", ".join(who)
                     + ": MC Trade may merge them. Check they are different people.",
                 }
             )
