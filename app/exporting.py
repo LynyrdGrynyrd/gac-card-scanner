@@ -1386,6 +1386,8 @@ def summary_counts(sel, metas, status, include_changed=False, waiting=None):
         chk = set(sm.get("check_ids") or [])
         out["ready"] = sm.get("ready")
         rd = sm.get("ready") or {}
+        held = sm.get("held_files") or {}
+        changed = sm.get("changed_ids") or []
         inf = set(sm.get("in_file_ids") or [])
         # v0.4.9 #1: 'to check' = rows IN the file to check (the Ready line's number); cards to decide are counted apart
         out |= {
@@ -1396,14 +1398,11 @@ def summary_counts(sel, metas, status, include_changed=False, waiting=None):
             "need_decision": rd.get("outside", 0),
             "check_ids": sorted(i for i in set(sm.get("to_check_ids") or []) if i in inf),
             "decide_ids": sorted(rv),
-            "changed_ids": sm.get("changed_ids") or [],
+            "changed_ids": changed,
             "repeat_ids": sm.get("repeat_ids") or [],
-            "held_files": sm.get("held_files") or {},
-            "rows": (sm.get("ready") or {}).get("rows", 0),
-            "changed_file": next(
-                (x for x in ((sm.get("held_files") or {}).get(str(i)) for i in (sm.get("changed_ids") or [])[:5]) if x),
-                "",
-            ),
+            "held_files": held,
+            "rows": rd.get("rows", 0),
+            "changed_file": next((x for x in (held.get(str(i)) for i in changed[:5]) if x), ""),
         }
     return out
 
@@ -1454,13 +1453,12 @@ def why_line(sc, count):
     r = (sc or {}).get("ready") or {}
     if not count:
         return "Nothing to export yet. Approve some cards first."
+    p = notin_parts(r)
     if r.get("rows"):
-        p = notin_parts(r)
         return ("Not in the file: " + ", ".join(p) + ". See the Left-out list in the Save dialog.") if p else ""
     held = (r.get("changed") or 0) + (r.get("repeat") or 0)
     if held and held == count:
         return f"{plural(held, 'card')} already exported. Nothing new to import."
-    p = notin_parts(r)
     return (
         ("Nothing new to import: " + ", ".join(p) + ". Open those cards to fix or decide them.")
         if p
