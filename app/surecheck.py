@@ -118,8 +118,6 @@ def _strip_web(text):
 
 def name_ok(f, text, lines):
     fn, ln = (f.get("first_name") or "").strip(), (f.get("last_name") or "").strip()
-    if not fn and not ln:
-        return True
     if not ln:
         return True  # single-word names are already handled by the rules' own confidence
     # printed somewhere other than inside an email address or website

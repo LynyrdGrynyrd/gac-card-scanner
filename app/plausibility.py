@@ -287,9 +287,8 @@ def _swaps(w):
     )
 
 
-TITLE_VARIANTS = (
-    set()
-)  # v0.4.9 #9: these block in a job title only; in a company name ('Managr Inc') they are a suggestion
+# v0.4.9 #9: these block in a job title only; in a company name ('Managr Inc') they are a suggestion
+TITLE_VARIANTS = set()
 for _w in _LA_TITLE:
     for _v in _title_variants(_w) | _swaps(_w):
         if _v not in _REALW and _v not in LOOKALIKE and _v not in _LA_TITLE:
@@ -612,6 +611,11 @@ def _digit_reading(w):
     if m and len(m.group(0)) >= 2:
         run = m.group(0).translate(str.maketrans("OoIlS", "00115"))
         return w[: m.start()] + run + w[m.end() :]
+    return _letter_reading(w)
+
+
+def _letter_reading(w):
+    """Every 1 or 0 that touches a letter read as I or O ('R1O' -> 'RIO')."""
     return re.sub(r"(?<=[A-Za-z])0|0(?=[A-Za-z])", "O", re.sub(r"(?<=[A-Za-z])1|1(?=[A-Za-z])", "I", w))
 
 
@@ -776,9 +780,8 @@ def check(f):
             full = {fn + ln, fn[0] + ln, ln + fn[0], ln + fn}
             if la not in pats:
                 for p in full:
-                    if (
-                        len(p) >= 5 and len(la) == len(p) and _lev(la, p) == 1
-                    ):  # substitution/transposition only (middle initials are insertions)
+                    # substitution/transposition only (middle initials are insertions)
+                    if len(p) >= 5 and len(la) == len(p) and _lev(la, p) == 1:
                         out.append(
                             _sug(
                                 "email_name",
@@ -894,10 +897,8 @@ def check(f):
     # round 7 (reviewer r7): OCR look-alike letters in common words ('Rnbber' -> 'Rubber', 'Mian St' -> 'Main St')
     for k, label in (("company", "Company"), ("title", "Title"), ("address", "Address")):
         v = f.get(k) or ""
-        fixed, words = (
-            v,
-            [],
-        )  # round 11 (reviewer r10): every misread word is listed ("Mian St, Akrn" -> both), in one hint
+        # round 11 (reviewer r10): every misread word is listed ("Mian St, Akrn" -> both), in one hint
+        fixed, words = (v, [])
         for w in re.findall(r"[A-Za-z]{3,}", v):
             fix = LOOKALIKE.get(w.lower())
             if fix:
@@ -944,18 +945,19 @@ def check(f):
             )
         ):
             fx = _digit_reading(w_)
-            alt = re.sub(r"(?<=[A-Za-z])0|0(?=[A-Za-z])", "O", re.sub(r"(?<=[A-Za-z])1|1(?=[A-Za-z])", "I", w_))
-            both = [x for x in dict.fromkeys([fx, alt]) if x != w_]
+            both = [x for x in dict.fromkeys([fx, _letter_reading(w_)]) if x != w_]
+            if len(both) > 1:
+                may_read = f" (it may read “{both[0]}” or “{both[1]}”)"
+            elif both:
+                may_read = f" (it may read “{both[0]}”)"
+            else:
+                may_read = ""
             out.append(
                 _sug(
                     "company_digits",
                     "company",
                     f"Company word “{w_}” mixes digits and letters (0/O, 1/I/l, 5/S): check it against the photo"
-                    + (
-                        f" (it may read “{both[0]}”" + (f" or “{both[1]}”" if len(both) > 1 else "") + ")"
-                        if both
-                        else ""
-                    ),
+                    + may_read,
                     c.replace(w_, fx) if fx != w_ else None,
                 )
             )
@@ -980,20 +982,11 @@ def check(f):
     if c and not any(x["field"] == "company" and x["code"] in ("company_gibberish", "ocr_lookalike") for x in out):
         w_ = company_spelling(c)
         if w_:
-            out.append(
-                _sug(
-                    "company_spelling",
-                    "company",
-                    f"Company “{c}”: check spelling (“{w_}”)",
-                    re.sub(
-                        r"\b" + re.escape(w_) + r"\b",
-                        CO_TYPOS[w_.lower()].capitalize() if w_[0].isupper() else CO_TYPOS[w_.lower()],
-                        c,
-                    )
-                    if w_.lower() in CO_TYPOS
-                    else None,
-                )
-            )
+            respelled = None
+            if w_.lower() in CO_TYPOS:
+                good = CO_TYPOS[w_.lower()]
+                respelled = re.sub(r"\b" + re.escape(w_) + r"\b", good.capitalize() if w_[0].isupper() else good, c)
+            out.append(_sug("company_spelling", "company", f"Company “{c}”: check spelling (“{w_}”)", respelled))
     if not any(x["field"] == "website" and x["code"] == "email_web" for x in out):
         out += website_check(f)
     seen, uniq = set(), []  # round 11 (reviewer r10): each hint once

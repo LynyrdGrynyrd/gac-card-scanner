@@ -56,9 +56,8 @@ def mark_read_changes(f, text):
     if ems and "emails" not in af and not all(present(e) for e in ems):
         af["emails"] = [_closest(e, lines) or e for e in ems]
     ph = f.get("phones") or []
-    rawd = [
-        re.sub(r"\D", "", l) for l in lines
-    ]  # phones: the digits must be printed in that order (the format may change)
+    # phones: the digits must be printed in that order (the format may change)
+    rawd = [re.sub(r"\D", "", l) for l in lines]
     changed = [
         p
         for p in ph
@@ -106,9 +105,8 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
                 if not f.get(k) and f2.get(k):
                     f[k] = f2[k]
             seen = {ln.strip().lower() for ln in r["text"].splitlines()}
-            extra = [
-                ln for ln in r2["text"].splitlines() if ln.strip() and ln.strip().lower() not in seen
-            ]  # don't show the front twice
+            # don't show the front twice
+            extra = [ln for ln in r2["text"].splitlines() if ln.strip() and ln.strip().lower() not in seen]
             r = dict(r, text=r["text"] + ("\n\n" + "\n".join(extra) if extra else ""))
     f["ocr_conf"] = r.get("ocr_conf")
     f["fallback_reason"] = r.get("fallback_reason")
@@ -160,9 +158,8 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         consistency.apply(f)
         plausibility.apply(f)
     mark_read_changes(f, r["text"])
-    if (
-        os.getenv("SURE_CHECK", "1") == "1"
-    ):  # v0.4.15: fields the card does not back up are not "sure" (values untouched)
+    # v0.4.15: fields the card does not back up are not "sure" (values untouched)
+    if os.getenv("SURE_CHECK", "1") == "1":
         from . import surecheck
 
         surecheck.apply(f, r["text"])

@@ -17,17 +17,14 @@ def preprocess(img: Image.Image) -> Image.Image:
         img = img.resize((int(w * s), int(h * s)), Image.LANCZOS)
     img = ImageOps.autocontrast(img)
     # invert dark-background cards
-    if sum(img.histogram()[:128]) > sum(img.histogram()[128:]):
+    hist = img.histogram()
+    if sum(hist[:128]) > sum(hist[128:]):
         img = ImageOps.invert(img)
     return img.filter(ImageFilter.SHARPEN)
 
 
 def _wordscore(t):
     return sum(len(w) for w in re.findall(r"[A-Za-z]+", t) if re.fullmatch(r"[A-Z][a-z]{2,}|[A-Z]{3,}|[a-z]{3,}", w))
-
-
-def _alpha(s):
-    return sum(c.isalnum() for c in s) / max(len(s), 1)
 
 
 def layout_lines(img):
@@ -447,9 +444,8 @@ def hybrid_ocr(data: bytes, crop=False):
         if not found:
             return None
     T = int(os.getenv("OCR_TARGET", "1200"))
-    mp = (
-        float(os.getenv("OCR_MAX_MP", "4")) * 1e6
-    )  # round 20: text detection memory grows with pixels (11 MP used >1.6 GB; 4 MP keeps the server under ~1.2 GB, same accuracy on 12 MP phone-size photos)
+    # round 20: text detection memory grows with pixels (11 MP used >1.6 GB; 4 MP keeps the server under ~1.2 GB, same accuracy on 12 MP phone-size photos)
+    mp = float(os.getenv("OCR_MAX_MP", "4")) * 1e6
     if img.width * img.height > mp:
         s = (mp / (img.width * img.height)) ** 0.5
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
@@ -465,23 +461,8 @@ def hybrid_ocr(data: bytes, crop=False):
 
 def tesseract_ocr(data: bytes):
     img = preprocess(Image.open(io.BytesIO(data)))
-    lines = layout_lines(img)
-    real = [l for l in lines if not l.get("blank")]
-    text = "\n".join(l["text"] for l in lines)
-    conf = sum(l["conf"] for l in real) / len(real) / 100 if real else 0.0
-    hs = sorted(l["h"] for l in real)
-    hmed = hs[len(hs) // 2] if hs else 1
-    meta = [
-        dict(
-            text=l["text"],
-            rel_h=round(l["h"] / hmed, 2),
-            top=round(l["y"] / img.size[1], 2),
-            col=l["col"],
-            box=_box(l, img),
-        )
-        for l in real
-    ]
-    return {"engine": "tesseract-layout", "text": text, "lines": meta, "ocr_conf": round(conf, 2)}
+    # layout lines carry no alt/tess/reread readings, so _finish adds none
+    return _finish(img, layout_lines(img), "tesseract-layout")
 
 
 VLM_PROMPT = (

@@ -194,9 +194,8 @@ def address_state(addr):
     return None
 
 
-@functools.lru_cache(
-    maxsize=8192
-)  # audit 2026-10 P1: pure lookup, ran for every phone of every card on every list request
+# audit 2026-10 P1: pure lookup, ran for every phone of every card on every list request
+@functools.lru_cache(maxsize=8192)
 def phone_state(number):
     try:
         import phonenumbers
@@ -220,11 +219,11 @@ def _adj(conf, k, delta, cap=0.97, floor=None):
         return
     if delta > 0 and v < 0.6:
         return  # agreement never un-flags a field the reader already found hard to read
-    conf[k] = (
-        round(min(cap, v + delta), 2)
-        if delta > 0
-        else round(max(floor if floor is not None else 0.0, min(v, v + delta)), 2)
-    )
+    if delta > 0:
+        conf[k] = round(min(cap, v + delta), 2)
+    else:
+        lowest = floor if floor is not None else 0.0
+        conf[k] = round(max(lowest, min(v, v + delta)), 2)
 
 
 def check(f):
@@ -263,10 +262,9 @@ def check(f):
             _adj(conf, "website", +0.1)
             notes["email_web"] = "match"
         elif s >= 0.75:
-            _adj(conf, "emails", -1, floor=0.45)
-            conf["emails"] = min(conf.get("emails") or 0.45, 0.45) if conf.get("emails") is not None else None
-            _adj(conf, "website", -1, floor=0.45)
-            conf["website"] = min(conf.get("website") or 0.45, 0.45) if conf.get("website") is not None else None
+            for k in ("emails", "website"):
+                _adj(conf, k, -1, floor=0.45)
+                conf[k] = min(conf.get(k) or 0.45, 0.45) if conf.get(k) is not None else None
             flags.append(
                 {
                     "code": "email_web_typo",

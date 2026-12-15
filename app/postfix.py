@@ -4,12 +4,31 @@ Each rule only fires on a narrow, verifiable pattern. Env REALCARD_POSTFIX=0 dis
 import re
 
 
+# rule 7: single known OCR confusions in an email local part
+PAIRS = [
+    ("i", "l"),
+    ("l", "i"),
+    ("cl", "d"),
+    ("d", "cl"),
+    ("rn", "m"),
+    ("m", "rn"),
+    ("0", "o"),
+    ("1", "l"),
+    ("vv", "w"),
+]
+
+
 def _n(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
 
 def _d(s):
     return re.sub(r"\D", "", s or "")
+
+
+def _no_ext(num):
+    """The digits of a phone number without its extension."""
+    return _d(re.split(r"(?i)\b(ext|x)\b", num)[0])
 
 
 def _ed(a, b):
@@ -22,6 +41,17 @@ def _ed(a, b):
             q.append(min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (ca != cb)))
         p = q
     return p[-1]
+
+
+def _lookalike_fix(lo, pats):
+    """The first single look-alike swap in the email local part lo that turns it into one of the name patterns, or None."""
+    for a_, b_ in PAIRS:
+        for m in re.finditer(re.escape(a_), lo):
+            i = m.start()
+            c = lo[:i] + b_ + lo[i + len(a_) :]
+            if c in pats:
+                return c
+    return None
 
 
 def _dom(s):
@@ -41,11 +71,9 @@ def apply(f: dict) -> dict:
     # 2. the same number twice, once with an extension: keep the one with the extension
     out = []
     for p in phones:
-        d = _d(re.split(r"(?i)\b(ext|x)\b", p.get("number", ""))[0])
+        d = _no_ext(p.get("number", ""))
         if any(
-            q is not p
-            and _d(re.split(r"(?i)\b(ext|x)\b", q.get("number", ""))[0]) == d
-            and len(_d(q["number"])) > len(_d(p["number"]))
+            q is not p and _no_ext(q.get("number", "")) == d and len(_d(q["number"])) > len(_d(p["number"]))
             for q in phones
         ):
             continue
@@ -105,31 +133,11 @@ def apply(f: dict) -> dict:
     if fn and ln and fn.isascii() and ln.isascii():
         F, L = re.sub(r"[^a-z]", "", fn.lower()), re.sub(r"[^a-z]", "", ln.lower())
         pats = {F[:1] + L, F + L, L + F[:1], F + "." + L, F[:1] + "." + L, F + "_" + L, L}
-        PAIRS = [
-            ("i", "l"),
-            ("l", "i"),
-            ("cl", "d"),
-            ("d", "cl"),
-            ("rn", "m"),
-            ("m", "rn"),
-            ("0", "o"),
-            ("1", "l"),
-            ("vv", "w"),
-        ]
         em = []
         for e in f.get("emails") or []:
             loc, _, dom = e.partition("@")
             if dom and loc.lower() not in pats:
-                lo = loc.lower()
-                hit = None
-                for a_, b_ in PAIRS:
-                    for i in [m.start() for m in re.finditer(re.escape(a_), lo)]:
-                        c = lo[:i] + b_ + lo[i + len(a_) :]
-                        if c in pats:
-                            hit = c
-                            break
-                    if hit:
-                        break
+                hit = _lookalike_fix(loc.lower(), pats)
                 if hit:
                     e = hit + "@" + dom
             em.append(e)

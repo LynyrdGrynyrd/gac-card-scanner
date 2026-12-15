@@ -16,9 +16,8 @@ def decode(data: bytes):
     big = g.resize((g.width * 2, g.height * 2), Image.LANCZOS)
     # 2026-11: the QR family only (QR, Micro QR, rMQR). With every barcode type on, a 12 MP photo with no code spent 0.8-2.8 s here (more than the OCR).
     # shortcut: Data Matrix / Aztec / PDF417 and 1D codes are not read, add a format here if a real card carries one.
-    fmts = zxingcpp.barcode_formats_from_str(
-        "QRCode,MicroQRCode,RMQRCode"
-    )  # rMQR by name: zxing-cpp 2.x does not count it under QRCode
+    # rMQR by name: zxing-cpp 2.x does not count it under QRCode
+    fmts = zxingcpp.barcode_formats_from_str("QRCode,MicroQRCode,RMQRCode")
     for im in (img, g, big, big.point(lambda v: 255 if v > 140 else 0), big.point(lambda v: 255 if v > 100 else 0)):
         for r in zxingcpp.read_barcodes(im, formats=fmts):
             if r.text and r.text not in out:
@@ -57,16 +56,13 @@ def _decode(v, params):
     cs = (re.search(r"CHARSET=([\w.:-]+)", params, re.I) or [None, "utf-8"])[1]
     enc = (re.search(r"ENCODING=([\w-]+)", params, re.I) or [None, ""])[1].upper()
     try:
-        raw = (
-            quopri.decodestring(v.encode())
-            if enc in ("QUOTED-PRINTABLE", "QP")
-            else base64.b64decode(v)
-            if enc in ("B", "BASE64")
-            else None
-        )
+        if enc in ("QUOTED-PRINTABLE", "QP"):
+            raw = quopri.decodestring(v.encode())
+        elif enc in ("B", "BASE64"):
+            raw = base64.b64decode(v)
+        else:
+            return v
     except Exception:
-        return v
-    if raw is None:
         return v
     try:
         return raw.decode(cs)
@@ -83,6 +79,16 @@ def _adr(p):
     rz = f"{region} {code}".strip()
     parts = [street, ext, box, city, rz] + ([country] if re.sub(r"[^a-z]", "", country.lower()) not in US else [])
     return ", ".join(x.strip(" ,") for x in parts if x.strip(" ,"))
+
+
+def _tel_type(K):
+    if "FAX" in K:
+        return "fax"
+    if "CELL" in K or "MOBILE" in K:
+        return "mobile"
+    if "HOME" in K:
+        return "home"
+    return "work"
 
 
 def parse_vcard(t: str):
@@ -154,10 +160,7 @@ def parse_vcard(t: str):
         elif key == "URL":
             f["website"] = _un(v)
         elif key == "TEL":
-            t_ = (
-                "fax" if "FAX" in K else "mobile" if "CELL" in K or "MOBILE" in K else "home" if "HOME" in K else "work"
-            )
-            f["phones"].append({"type": t_, "number": re.sub(r"(?i)^tel:", "", _un(v))})
+            f["phones"].append({"type": _tel_type(K), "number": re.sub(r"(?i)^tel:", "", _un(v))})
         elif key == "ADR" and (not f["address"] or ("WORK" in K and not adr_work)):
             f["address"] = _adr(_split(v))
             adr_work = "WORK" in K

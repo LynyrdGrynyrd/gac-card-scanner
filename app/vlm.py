@@ -155,9 +155,8 @@ def extract(
     data: bytes, ocr_text: str = "", max_side=None, timeout=int(os.getenv("VLM_TIMEOUT", "240")), keys=None, hints=""
 ):
     LAST.clear()
-    img = _prep(
-        data, max_side or MAX_SIDE, os.getenv("VLM_CROP", "1") == "1"
-    )  # audit 2026-10: card crop by default (VLM_CROP=0: whole photo)
+    # audit 2026-10: card crop by default (VLM_CROP=0: whole photo)
+    img = _prep(data, max_side or MAX_SIDE, os.getenv("VLM_CROP", "1") == "1")
     b = io.BytesIO()
     img.save(b, "JPEG", quality=90)
     prompt = _prompt_for(keys, ocr_text, hints)
