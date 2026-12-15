@@ -365,14 +365,8 @@ async function openCard(id, opts = {}) {
   renderDupes(d);
   {
     const kids = ["#rExported", "#rDupQ", "#rDupC"].map(q => $(q));
-    if (!kids[1].hidden && !kids[0].hidden) {
-      kids[0].hidden = true;
-      const sb = $("#rDupQ b");
-      const qs = new Set((d.dupes.queue || []).map(x => x.card_id)),
-        nx = (d.exported_elsewhere || []).filter(x => qs.has(x.card_id)).length; // round 22: counted from the same list as '+N'
-      void sb;
-      void nx;
-    } // v0.4.3 #8 (newcomer): the headline has no counts; Approve says "exported before" once
+    // v0.4.3 #8 (newcomer): the headline has no counts; Approve says "exported before" once
+    if (!kids[1].hidden && !kids[0].hidden) kids[0].hidden = true;
     $("#rDupBox").hidden = kids.every(k => k.hidden);
     // v0.4.2 #8: once the question is answered the box is no longer orange (a plain note)
     const ans =
@@ -400,10 +394,11 @@ async function openCard(id, opts = {}) {
       const ld = JSON.parse(localStorage.getItem(draftKey(c.id)) || "null") || d.my_draft || null; // v0.4.4 #10: or your server-side draft
       // reviewer r8: a draft whose values equal the saved card (e.g. saved just before) is a ghost: drop it, say nothing
       // coordinator r3 #2: compare the way the server stores values (spacing, separators, email/website case), so a save the server tidied isn't "unsaved"
-      const nv = normV;
       const real =
         ld && ld.vals
-          ? Object.fromEntries(Object.entries(ld.vals).filter(([i, v]) => i in ORIG && nv(i, ORIG[i]) !== nv(i, v)))
+          ? Object.fromEntries(
+              Object.entries(ld.vals).filter(([i, v]) => i in ORIG && normV(i, ORIG[i]) !== normV(i, v)),
+            )
           : {};
       if (ld && !Object.keys(real).length) dropDraft(c.id);
       if (Object.keys(real).length) {
@@ -735,11 +730,6 @@ function renderAI(d) {
     const p = d.ai_progress || {},
       t0 = s === "checking" ? x.started : x.queued_at,
       secs = t0 ? Math.max(0, Math.round(Date.now() / 1000 - t0)) : 0;
-    const typ = p.busy
-      ? "the AI is busy, so this may take a while"
-      : p.typical_seconds
-        ? `recent checks took about ${p.typical_seconds} s each`
-        : "about a minute per card";
     // round 21 (all r20 bots): ONE plain sentence
     h =
       `<b>${p.eta_seconds ? `AI check in ~${fmtEta(p.eta_seconds)}` : s === "checking" ? "AI check running…" : "AI check soon"}.</b> Keep working.` +
@@ -1014,15 +1004,7 @@ function histText(h) {
   return h.action;
 }
 function showErrors(errs, loud, ovNow) {
-  ["name", "emails", "phones"].forEach(k => {
-    $("#e_" + k).textContent = (errs && errs[k]) || "";
-  });
   $$("#fields .f").forEach(b => b.classList.remove("err"));
-  if (errs) {
-    if (errs.name) $("#first_name").closest(".f").classList.add("err");
-    if (errs.emails) $("#emails").closest(".f").classList.add("err");
-    if (errs.phones) $("#phones").closest(".f").classList.add("err");
-  }
   if (errs)
     Object.keys(errs).forEach(k => {
       const el = document.getElementById(k === "name" ? "first_name" : k) || $(`[data-extra="${k}"]`);
@@ -1079,12 +1061,12 @@ function confirmBtn(ov, sid, hardNow) {
   const adm = S.ME && S.ME.role === "admin",
     all = (ov || []).filter(k => k !== "phones");
   const mine = all.filter(k => adm || !((S.cur && S.cur.admin_override) || CONF_ADMIN).includes(k));
-  const askAdm = false; // v0.4.5 #7: the "ask an admin" line is now on each problem (showErrors)
-  if (!mine.length && !askAdm) return;
+  // v0.4.5 #7: the "ask an admin" line is now on each problem (showErrors)
+  if (!mine.length) return;
   const lab = k => LABEL[k === "name" ? "first_name" : k] || k;
   $("#rErr").insertAdjacentHTML(
     "beforeend",
-    `<p class="small conf">${mine.length ? "Photo agrees? " + mine.map((k, i) => `<button type="button" class="btn small" data-confirm="${esc(k)}"${i ? "" : ' id="bConfirmOk"'}>Confirm ${esc(lab(k))}</button>`).join(" ") : ""}${askAdm ? `${mine.length ? " " : ""}<span id="askAdmin">An admin needs to confirm this.</span>` : ""}</p>`,
+    `<p class="small conf">Photo agrees? ${mine.map((k, i) => `<button type="button" class="btn small" data-confirm="${esc(k)}"${i ? "" : ' id="bConfirmOk"'}>Confirm ${esc(lab(k))}</button>`).join(" ")}</p>`,
   );
   $$("#rErr [data-confirm]").forEach(b => (b.onclick = () => doConfirm(b.dataset.confirm, sid)));
 }
@@ -1737,7 +1719,6 @@ async function decide_(status, btn) {
   // the refusal lists every problem at once
   let soft0 = {}; // round 22: soft problems known up front, so the reason is asked in the SAME dialog (at most one dialog)
   if (status === "approved") {
-    let goOn = false;
     try {
       const v_ = await post("/api/validate", {fields: collect(), card_id: sid}),
         hard_ = v_.hard || {};
@@ -1746,23 +1727,15 @@ async function decide_(status, btn) {
         const all_ = {...(v_.errors || {}), ...hard_};
         showErrors(all_, true, v_.admin_can || v_.overridable);
         // round 21 (mctrade-admin r20): a 'looks misread' check can be wrong. When every blocker is that kind and the form is saved, the reviewer may confirm it
-        const ov = v_.overridable || [],
-          canOv = ov.length && Object.keys(hard_).every(k => ov.includes(k)) && !recomputeDirty();
+        const ov = v_.overridable || [];
         // round 22: the refusal shows once (inline + one summary line), no dialog; 'This is correct' sends field + exact value + version
         if (!recomputeDirty()) confirmBtn(ov, sid, hard_); // the button covers the overridable blocks; others still need fixing
         // v0.4.6 #3: Approve is never silent: a reviewer is told an admin has to confirm it
         // v0.4.6 #4: when the blocker is a misread (Morg4n), the toast names it
         toast(blockedMsg(hard_, v_.admin_can || ov), 5000);
-        {
-          const first = $("#fields .f.err input, #fields .f.err textarea");
-          first && first.focus();
-          return;
-        }
-        try {
-          const fr_ = await call("/api/cards/" + sid);
-          body.version = fr_.version;
-          S.cur.version = fr_.version;
-        } catch {}
+        const first = $("#fields .f.err input, #fields .f.err textarea");
+        first && first.focus();
+        return;
       }
     } catch {}
   }
@@ -1783,7 +1756,6 @@ async function decide_(status, btn) {
     if (S.cur.dupes.crm_action) body.crm_action = S.cur.dupes.crm_action;
     else if ((S.cur.dupes.crm || []).length && !S.cur.dupes.updates_enabled) body.crm_action = "create_new";
   }
-  const crm0 = [];
   const aiBusy =
     (status === "approved" || status === "rejected") &&
     ["queued", "checking"].includes(aiWas) &&
@@ -1806,7 +1778,7 @@ async function decide_(status, btn) {
     }
     if (!S.cur || S.cur.id !== sid) return;
   }
-  if (aiBusy || (status === "approved" && (xe0.length || crm0.length) && !body.confirm_cross_batch)) {
+  if (aiBusy || (status === "approved" && xe0.length && !body.confirm_cross_batch)) {
     const bits = [];
     // v0.4.3 #8 (newcomer): ONE wording for the AI not being finished
     if (aiBusy)
@@ -1814,8 +1786,6 @@ async function decide_(status, btn) {
         `<p>AI check not finished.${aiWas === "queued" ? " Deciding now <b>cancels</b> it." : " Its suggestions appear later."}</p>`,
       );
     if (status === "approved" && xe0.length) bits.push(`<p>${esc(xeLine(xe0))} ${LEFT_OUT}</p>`); // round 23 (datamanager/reviewer r22): asked even while the AI is checking
-    if (crm0.length)
-      bits.push(`<p>May already be in MC Trade: <b>${esc(crm0[0].name)}</b>. It will be added as a new contact.</p>`);
     const needWhy = status === "approved" && Object.keys(soft0).length > 0;
     if (needWhy)
       bits.push(
@@ -1823,28 +1793,18 @@ async function decide_(status, btn) {
           .map(m => `<li>${esc(m)}</li>`)
           .join("")}</ul><p>Fix them on the form, or approve anyway and say why.</p>`,
       );
-    const warn0 = xe0.length || crm0.length;
-    const t0 =
-      status === "rejected"
-        ? "Reject before the AI check?"
-        : aiBusy && warn0
-          ? "Approve anyway?"
-          : aiBusy
-            ? "AI check not finished"
-            : xe0.length
-              ? "Exported before"
-              : "May already be in MC Trade";
-    // v0.4.7 #9 (data-manager L1): the title is not said again in the body
-    if (t0 === "May already be in MC Trade")
-      bits.forEach((b_, i_) => {
-        if (b_.startsWith("<p>May already be in MC Trade: ")) bits[i_] = b_.replace("May already be in MC Trade: ", "");
-      });
+    const warn0 = xe0.length;
+    let t0;
+    if (status === "rejected") t0 = "Reject before the AI check?";
+    else if (aiBusy && warn0) t0 = "Approve anyway?";
+    else if (aiBusy) t0 = "AI check not finished";
+    else t0 = "Exported before"; // not rejecting and no AI wait: this dialog is here because of xe0
     if (aiBusy && t0 === "AI check not finished") bits[0] = bits[0].replace("AI check not finished. ", ""); // v0.4.5 UX: the title already says it
     // v0.4.8 #12 (newcomer: stacked AI + Exported-before messages): one short message when both apply
     if (aiBusy && warn0 && status === "approved" && !needWhy) {
       bits.length = 0;
       bits.push(
-        `<p>${esc(xe0.length ? xeLine(xe0) : "May already be in MC Trade: " + crm0[0].name + ".")} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}.${xe0.length ? " " + LEFT_OUT : ""}</p>`,
+        `<p>${esc(xeLine(xe0))} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}. ${LEFT_OUT}</p>`,
       );
     }
     const r0 = await ask({
@@ -1863,7 +1823,7 @@ async function decide_(status, btn) {
       buttons:
         warn0 && status === "approved"
           ? [
-              {label: xe0.length ? "Approve anyway" : "Add as new contact", value: 1},
+              {label: "Approve anyway", value: 1},
               ...(aiBusy ? [{label: "Wait for the AI", value: "wait"}] : []),
               {label: "Cancel", cls: "primary", value: null, primary: true, focus: true},
             ]
@@ -1890,7 +1850,7 @@ async function decide_(status, btn) {
       body.override_reason = r0.input;
     }
     if (warn0 && status === "approved") {
-      if (xe0.length) body.confirm_cross_batch = true;
+      body.confirm_cross_batch = true;
       if ((S.cur.dupes.crm || []).length && !S.cur.dupes.updates_enabled && !body.crm_action)
         body.crm_action = "create_new";
     } // v0.4.1 #5: no second "Already in MC Trade?" question
