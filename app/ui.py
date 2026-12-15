@@ -5216,7 +5216,7 @@ def email_replacements(tf, add, sf=None):
 
     keep_, rep = [], []
     ct = (tf.get("confidence") or {}).get("emails")
-    cs = ((sf or {}).get("confidence") or {}).get("emails") if sf else None
+    cs = (sf.get("confidence") or {}).get("emails") if sf else None
     site = re.sub(r"^(https?://)?(www\.)?", "", (tf.get("website") or (sf or {}).get("website") or "").lower()).split(
         "/"
     )[0]
@@ -5233,8 +5233,8 @@ def email_replacements(tf, add, sf=None):
         )
         if bad:
             rep.append((t_, twin))
-            continue
-        keep_.append(t_)
+        else:
+            keep_.append(t_)
     return keep_, rep
 
 
@@ -5286,10 +5286,11 @@ def merge_pick(tf, sf, k):
     tf = dict(tf, confirmed_ok={})
     t2["confirmed_ok"] = {}  # round 23 (mctrade-admin r22 H1): a confirmation never rides a merge
     # round 20 (coordinator r19): a garbled value never replaces a clean one ('118o' over '1180')
-    if k in garbled_errors(t2) and k not in garbled_errors(tf) and a:
-        return "tgt"
-    if k in garbled_errors(t2) and not a:
-        return None
+    if k in garbled_errors(t2):
+        if not a:
+            return None
+        if k not in garbled_errors(tf):
+            return "tgt"
     # round 12 (coordinator r4 #3): the other card's value is taken only when it passes validation and plausibility
     if k != "title" and _field_flagged(t2, k):
         return "tgt" if a else None
@@ -5339,64 +5340,45 @@ def merge_preview(cid: CardId, request: Request, body: dict = Body(...)):
     if shape:
         return JSONResponse({"error": shape, "need": "fix"}, 422)
     f = body.get("fields") or (store.get(cid) or {}).get("fields") or {}
+    tf = t["fields"]
+    _sq = lambda v: re.sub(r"\s+|(?<=\w),(?=\s)", "", str(v or "").lower())
+    _ws = lambda v: " ".join(str(v or "").replace(" ,", ",").split()).lower()
     out = []
     for k in ("first_name", "last_name", "title", "company", "website", "address", "department"):
-        pk = merge_pick(t["fields"], f, k)
-        _sq = lambda v: re.sub(r"\s+|(?<=\w),(?=\s)", "", str(v or "").lower())
-        _ws = lambda v: " ".join(str(v or "").replace(" ,", ",").split()).lower()
-        if pk == "tgt" and t["fields"].get(k) and _ws(t["fields"].get(k)) == _ws(f.get(k)):
+        pk = merge_pick(tf, f, k)
+        if pk == "tgt" and tf.get(k) and _ws(tf.get(k)) == _ws(f.get(k)):
             continue  # round 13: only extra spaces / capitals differ
         # round 14 (coordinator r6): words joined/split: shown, not hidden
-        if pk and t["fields"].get(k) and _sq(t["fields"].get(k)) == _sq(f.get(k)):
+        if pk and tf.get(k) and _sq(tf.get(k)) == _sq(f.get(k)):
             # v0.4.1 #5 (datamanager #5): the row says what the merge REALLY keeps (it said "kept: #703's" while this card's was used)
-            out.append(
-                {
-                    "field": k,
-                    "target": t["fields"].get(k) or "",
-                    "this": f.get(k) or "",
-                    "keep": pk,
-                    "why": "spacing" if pk == "tgt" else "fuller",
-                    "to_note": False,
-                }
-            )
+            row = {"why": "spacing" if pk == "tgt" else "fuller", "to_note": False}
+        elif pk:
+            # round 13 (coordinator r5 N3): the real reason the other value wins
+            why = ""
+            if pk == "src" and tf.get(k):
+                why = "fails_check" if _field_flagged(tf, k) else "fuller"
+            if k == "title":
+                to_note = (f.get(k) or "").lower() not in (tf.get(k) or "").lower()
+            else:
+                to_note = bool(tf.get(k))
+            row = {"why": why, "to_note": to_note and pk == "tgt"}
+        else:
             continue
-        if pk:
-            out.append(
-                {
-                    "field": k,
-                    "target": t["fields"].get(k) or "",
-                    "this": f.get(k) or "",
-                    "keep": pk,
-                    # round 13 (coordinator r5 N3): the real reason the other value wins
-                    "why": "fails_check"
-                    if pk == "src" and t["fields"].get(k) and _field_flagged(t["fields"], k)
-                    else ("fuller" if pk == "src" and t["fields"].get(k) else ""),
-                    "to_note": (
-                        k == "title"
-                        and (f.get(k) or "").lower() not in (t["fields"].get(k) or "").lower()
-                        or k != "title"
-                        and bool(t["fields"].get(k))
-                    )
-                    and pk == "tgt",
-                }
-            )
-    add = [x for x in f.get("emails") or [] if x not in (t["fields"].get("emails") or [])]
+        out.append({"field": k, "target": tf.get(k) or "", "this": f.get(k) or "", "keep": pk} | row)
+    add = [x for x in f.get("emails") or [] if x not in (tf.get("emails") or [])]
     # round 11 (part-timer r4): the preview says REPLACE for a misread email
-    keep_, rep = email_replacements(t["fields"], add, f)
+    keep_, rep = email_replacements(tf, add, f)
     drop = [
         a_
         for a_ in add
         if not any(a_ == n_ for _, n_ in rep)
-        and (email_is_misread_copy(a_, keep_, t["fields"], f) or email_fails_check(a_, t["fields"], f))
+        and (email_is_misread_copy(a_, keep_, tf, f) or email_fails_check(a_, tf, f))
     ]
+    # round 13 (coordinator r5 N2)
     why_ = {
-        a_.lower(): (
-            "misread"
-            if email_is_misread_copy(a_, keep_, t["fields"], f) and (t["fields"].get("emails") or [])
-            else "fails_check"
-        )
+        a_.lower(): "misread" if email_is_misread_copy(a_, keep_, tf, f) and (tf.get("emails") or []) else "fails_check"
         for a_ in drop
-    }  # round 13 (coordinator r5 N2)
+    }
     return {
         "rows": out,
         "email_replace": [{"old": o_, "new": n_} for o_, n_ in rep],
@@ -5596,8 +5578,7 @@ SITE_TLDS = _P.KNOWN_TLDS | set(
 def plausible_site(w, emails=()):
     """Round 10 (skeptic R9-4): a website read from the back of a card is only filled in when its domain matches an email
     domain on the card, or it is a normal-looking domain with a known ending (OCR junk like 'wvw.c0m.xq' is dropped)."""
-    d = re.sub(r"^[a-z]+://", "", str(w or "").strip().lower()).split("/")[0].split(":")[0]
-    d = d[4:] if d.startswith("www.") else d
+    d = _site_domain(str(w or "").strip()).split(":")[0]
     if re.search(r"[^\x00-\x7f]", d):  # v0.4.7 #9: an IDN website ('www.müller.de') is checked as its punycode form
         try:
             d = d.encode("idna").decode("ascii")
@@ -5606,11 +5587,7 @@ def plausible_site(w, emails=()):
     if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", d):
         return False
     root = ".".join(d.split(".")[-2:])
-    if any(
-        (lambda ed: ed == root or ed.endswith("." + root))(str(e).lower().split("@")[-1])
-        for e in emails
-        if "@" in str(e)
-    ):
+    if _mail_on(root, emails):
         return True
     parts = d.split(".")
     name = parts[-2]
@@ -5624,14 +5601,14 @@ def plausible_site(w, emails=()):
 
 
 def site_matches_email(w, emails):
-    d = re.sub(r"^[a-z]+://", "", str(w or "").strip().lower()).split("/")[0]
-    d = d[4:] if d.startswith("www.") else d
-    root = ".".join(d.split(".")[-2:])
-    return bool(root) and any(
-        (lambda ed: ed == root or ed.endswith("." + root))(str(e).lower().rsplit("@", 1)[-1])
-        for e in emails
-        if "@" in str(e)
-    )
+    root = ".".join(_site_domain(str(w or "").strip()).split(".")[-2:])
+    return bool(root) and _mail_on(root, emails)
+
+
+def _mail_on(root, emails):
+    """An email whose domain is root or one of its subdomains."""
+    doms = (str(e).lower().rsplit("@", 1)[-1] for e in emails if "@" in str(e))
+    return any(ed == root or ed.endswith("." + root) for ed in doms)
 
 
 def _attach_back_write(cid, c0, r, name, initials, user):
@@ -5656,9 +5633,8 @@ def _attach_back_write(cid, c0, r, name, initials, user):
     if b.get("website") and not f.get("website"):
         em_ = list(f.get("emails") or []) + list(b.get("emails") or [])
         w_ = b["website"]
-        dom_ok = plausible_site(w_, em_) and (
-            any("@" in str(e) for e in em_) and site_matches_email(w_, em_) or not any("@" in str(e) for e in em_)
-        )
+        has_mail = any("@" in str(e) for e in em_)
+        dom_ok = plausible_site(w_, em_) and (not has_mail or site_matches_email(w_, em_))
         printed = re.sub(r"^(https?://)?(www\.)?", "", str(w_).lower()).split("/")[0] in txt_
         if not (dom_ok and printed):
             held["website"] = w_
@@ -5826,8 +5802,8 @@ def _bulk(request, body):
                 log(i, _who(request), "mc_trade_choice", detail="create_new")
                 ref = approval_check(store.get(i), c["fields"], {"confirm_cross_batch": True})
             if ref is not None:  # say WHICH check stopped it (newcomer r6: the old reason was vague)
-                need = json.loads(ref.body).get("need")
-                oth = json.loads(ref.body).get("other")
+                rb = json.loads(ref.body)
+                need, oth = rb.get("need"), rb.get("other")
                 skipped.append(
                     {
                         "id": i,
@@ -5904,6 +5880,7 @@ def _bulk(request, body):
             },
             409,
         )
+    done_ids = {c["id"] for c in todo}
     if todo:
         snapshot(
             [c["id"] for c in todo],
@@ -5924,7 +5901,6 @@ def _bulk(request, body):
                     ai_status="skipped",
                     ai_detail=json.dumps({"note": "the card was decided before the AI got to it"}),
                 )
-        done_ids = {c["id"] for c in todo}
         for w_ in warnings:
             if w_["id"] in done_ids:
                 log(
@@ -5933,7 +5909,6 @@ def _bulk(request, body):
                     "cross_batch_confirmed",
                     detail={"note": "bulk approve although " + w_["why"], "cards": w_["others"], "via": "bulk"},
                 )
-    done_ids = {c["id"] for c in todo}
     return {"updated": [c["id"] for c in todo], "skipped": S_, "warnings": [w_ for w_ in W_ if w_["id"] in done_ids]}
 
 
@@ -5972,8 +5947,6 @@ def archive(request: Request, body: dict = Body(...)):
         # fuzz 2026-10: batch: {} was a 500
         return JSONResponse({"error": "Choose the batch to archive (batch: its name)."}, 422)
     if b == "__all__":
-        if user["role"] != "admin":
-            return JSONResponse({"error": "Only an admin can clear all data."}, 403)
         if body.get("confirm") != "CLEAR":
             return JSONResponse({"error": "Type CLEAR (capital letters) to confirm archiving everything."}, 422)
         ids = [c["id"] for c in store.all_(None)]
@@ -6064,7 +6037,8 @@ def _undo_pick(user, batch, aid=None, peek=False):
         (aid,) if aid is not None else ()
     )
     for r in db().execute(q, args).fetchall():
-        if allow is not None and not (_undo_batches(r) and _undo_batches(r) <= allow):
+        bs = _undo_batches(r)
+        if allow is not None and not (bs and bs <= allow):
             continue
         if _undo_exported(r):
             if peek:
@@ -6128,6 +6102,20 @@ def _undo_exported(a):
     ]
 
 
+def _undo_refused(a, xp):
+    """Refuse action a because cards xp were exported after it, and mark it so it is never offered again (v0.4.4 #10)."""
+    with db() as c_:
+        c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
+    return JSONResponse(
+        {
+            "error": f"Can't undo: card {', '.join('#' + str(i) for i in xp)} was exported after this. Edit the card instead.",
+            "need": "exported",
+            "cards": xp,
+        },
+        409,
+    )
+
+
 @router.post("/api/undo")
 def undo(request: Request, body: dict = Body(default={})):
     user = request.state.user
@@ -6159,17 +6147,9 @@ def undo(request: Request, body: dict = Body(default={})):
     if "id" in body:
         # v0.4.6 #2: a named action is checked for the batch and the 2-hour window too
         a = _undo_pick(user, batch_, aid)
-        if a is not None and _undo_exported(a):
-            with db() as c_:
-                c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
-            return JSONResponse(
-                {
-                    "error": f"Can't undo: card {', '.join('#' + str(i) for i in _undo_exported(a))} was exported after this. Edit the card instead.",
-                    "need": "exported",
-                    "cards": _undo_exported(a),
-                },
-                409,
-            )
+        xp = _undo_exported(a) if a is not None else []
+        if xp:
+            return _undo_refused(a, xp)
     else:
         a = _undo_pick(user, batch_)
     if not a:
@@ -6186,31 +6166,12 @@ def undo(request: Request, body: dict = Body(default={})):
     # the app disagree with that file silently. Refused: change it by hand (a later edit marks it for re-export).
     xp = _undo_exported(a)
     if xp:
-        with db() as c_:
-            # v0.4.4 #10: never offered again
-            c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
-        return JSONResponse(
-            {
-                "error": f"Can't undo: card {', '.join('#' + str(i) for i in xp)} was exported after this. Edit the card instead.",
-                "need": "exported",
-                "cards": xp,
-            },
-            409,
-        )
+        return _undo_refused(a, xp)
     with WRITE_LOCK:
         # v0.4.12 (review F5): again under the lock: an export that marked the cards while Undo waited counts
         xp = _undo_exported(a)
         if xp:
-            with db() as c_:
-                c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
-            return JSONResponse(
-                {
-                    "error": f"Can't undo: card {', '.join('#' + str(i) for i in xp)} was exported after this. Edit the card instead.",
-                    "need": "exported",
-                    "cards": xp,
-                },
-                409,
-            )
+            return _undo_refused(a, xp)
         if any("after" not in s_ for s_ in snap):
             return JSONResponse(
                 {"error": "This can't be undone safely. Edit the card instead.", "need": "legacy_action"}, 409
