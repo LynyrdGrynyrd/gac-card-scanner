@@ -28,7 +28,9 @@ function applyQueueState(q) {
   // card of another batch, its ↩ Queue link or a look-alike link no longer changes what the top-bar "Review queue" shows.
   const remembered =
     SS.batchChosen !== undefined && S.ME && SS.batchChosenUid === String(S.ME.id) ? SS.batchChosen : null;
-  Q.batch = q.has("batch") ? (q.get("batch") === "all" ? "" : q.get("batch")) : remembered;
+  if (!q.has("batch")) Q.batch = remembered;
+  else if (q.get("batch") === "all") Q.batch = "";
+  else Q.batch = q.get("batch");
   Q.batchFromMemory = !q.has("batch") && remembered !== null; // round 24 (newcomer/datamanager r23): the queue always opens on your newest batch
   Q.att = q.get("att") === "1";
   Q.na = q.get("na") === "1";
@@ -107,7 +109,6 @@ $("#fText").oninput = e => {
 };
 // round 21 (part-timer/reviewer r20): ~130 batches in the drop-down. Recent ones (and the one in use) are listed; old and test batches behind "Show all"
 let SHOWALLB = false;
-const TESTB = /\b(qa|test|demo|e2e|skeptic|r\d{1,2})\b/i;
 function trimB(list, keep) {
   if (SHOWALLB) return list; // round 23 (r22 coordinator/skeptic): only the current batch until "More batches…"
   return list.filter(b => b.batch === keep);
@@ -183,12 +184,9 @@ async function loadQueue(force) {
   $("#qLoading").hidden = false;
   $("#qEmpty").hidden = true;
   if (Q.cardsFor !== target) {
-    const lab =
-      reading && target === reading
-        ? (myB.label || "Newest batch") + " (being read…)"
-        : target
-          ? "Loading this batch…"
-          : "Loading…";
+    let lab = "Loading…";
+    if (reading && target === reading) lab = (myB.label || "Newest batch") + " (being read…)";
+    else if (target) lab = "Loading this batch…";
     $("#fBatch").innerHTML = `<option value="${esc(target || "")}">${esc(lab)}</option>`;
     $("#fBatch").disabled = true;
     qBlank(
@@ -221,8 +219,7 @@ async function loadQueue(force) {
     }; // round 16 (coordinator r15 #1); round 21: old/test batches behind "Show all"
     S.BATCHES = batches;
     MINE = new Set(batches.filter(b => b.mine).map(b => b.batch));
-    const byNew = (a, b) => (b.started || 0) - (a.started || 0);
-    const newest = batches.filter(b => b.own).sort(byNew)[0] || batches.filter(b => b.mine).sort(byNew)[0];
+    const newest = batches.filter(b => b.own).sort(bNew)[0] || batches.filter(b => b.mine).sort(bNew)[0];
     Q.reading = reading;
     if (Q.reading && (Q.batch === null || Q.batchFromMemory || Q.batch === "") && Q.batch !== Q.reading)
       Q.batch = Q.reading;
@@ -364,17 +361,26 @@ function filtered() {
 function confBar(v, blocked) {
   if (blocked) return `<span class="chip bad" title="Fix before approving">Blocked</span>`;
   if (v == null) return "–";
-  const p = Math.round(v * 100),
-    col = v < 0.6 ? "#e8a33a" : v < 0.8 ? "#388a9c" : "#1e7a3c";
-  const w = v < 0.6 ? ["low", "Unclear"] : v < 0.8 ? ["mid", "OK"] : ["ok", "Clear"];
-  return `<span class="chip ${w[0]}" title="${p}%">${w[1]}</span>`;
+  const p = Math.round(v * 100);
+  if (v < 0.6) return `<span class="chip low" title="${p}%">Unclear</span>`;
+  if (v < 0.8) return `<span class="chip mid" title="${p}%">OK</span>`;
+  return `<span class="chip ok" title="${p}%">Clear</span>`;
+}
+function flagCls(code) {
+  if (code.startsWith("dup")) return "dup";
+  if (code === "invalid") return "bad";
+  return "low";
 }
 function aiBadge(c) {
   const s = c.ai_status,
     d = c.ai_detail || {};
   if (s === "queued" || s === "checking") return ' <span class="pill ai busy">AI checking…</span>';
-  if (s === "checked")
-    return ` <span class="pill ai" title="${d.changed && d.changed.length ? "AI corrected: " + esc(d.changed.map(k => LABEL[k] || k).join(", ")) : Object.keys(d.diff || {}).length ? "AI made suggestions; all were decided" : "AI found nothing to change"}">AI-checked${d.changed && d.changed.length ? " ✎" + d.changed.length : ""}</span>`;
+  if (s === "checked") {
+    let title = "AI found nothing to change";
+    if (d.changed && d.changed.length) title = "AI corrected: " + esc(d.changed.map(k => LABEL[k] || k).join(", "));
+    else if (Object.keys(d.diff || {}).length) title = "AI made suggestions; all were decided";
+    return ` <span class="pill ai" title="${title}">AI-checked${d.changed && d.changed.length ? " ✎" + d.changed.length : ""}</span>`;
+  }
   if (s === "suggested") return ' <span class="pill ai">AI suggestions</span>';
   return "";
 }
@@ -427,7 +433,7 @@ function renderQueue() {
     <td><img src="/img/${esc(c.image)}?w=160" alt="" loading="lazy" decoding="async"></td>
     <td><a href="#review/${c.id}">${esc(c.name) || "<em>(no name)</em>"}</a><div class="sub">#${c.id}${c.qr ? ' <span class="src qr">QR</span>' : ""}${c.batch_label ? " · " + esc(c.batch_label) : ""}</div></td>
     <td>${esc(c.company)}</td><td class="em">${esc(c.email)}</td><td>${confBar(c.conf, c.blocked)}</td>
-    <td class="att">${c.attention.length ? `<ul class="reasons">${c.attention.map(a => `<li><span class="flag ${a.code.startsWith("dup") ? "dup" : a.code === "invalid" ? "bad" : "low"}">${esc(a.text)}</span></li>`).join("")}</ul>` : `<span class="flag ok">Looks good</span>`}</td>
+    <td class="att">${c.attention.length ? `<ul class="reasons">${c.attention.map(a => `<li><span class="flag ${flagCls(a.code)}">${esc(a.text)}</span></li>`).join("")}</ul>` : `<span class="flag ok">Looks good</span>`}</td>
     <td class="st"><span class="pill ${c.status}">${c.status}</span>${c.archived ? ' <span class="pill archived">archived</span>' : ""}${c.needs_admin && c.status === "pending" ? ` <span class="pill needsadm" title="${esc("Needs admin: " + (c.needs_admin.reason || "") + (c.needs_admin.by ? " (" + c.needs_admin.by + ")" : ""))}">needs admin</span>` : ""}${c.exported ? ` <span class="pill archived" title="First exported ${esc(when(c.exported))}">exported</span>` : ""}${aiBadge(c)}${c.reviewer ? `<div class="sub">by ${esc(c.reviewer)}</div>` : ""}</td></tr>`,
     )
     .join("");
@@ -438,12 +444,12 @@ function renderQueue() {
   }
   const anyFilter = Q.na || Q.att || Q.nx || Q.dup || Q.text || Q.batch;
   $("#qEmpty").hidden = rows.length > 0;
-  $("#qEmpty").textContent = Q.cards.length
-    ? anyFilter
-      ? "No cards match. Clear the filters or search."
-      : `No ${{pending: "pending", approved: "approved", rejected: "rejected"}[Q.s] || ""} cards in this batch. ` +
-        (Q.s === "pending" ? "See “All”, or go to Export." : "See “Pending” or “All”.")
-    : "No cards yet. Go to “Scan cards” to add some.";
+  if (!Q.cards.length) $("#qEmpty").textContent = "No cards yet. Go to “Scan cards” to add some.";
+  else if (anyFilter) $("#qEmpty").textContent = "No cards match. Clear the filters or search.";
+  else
+    $("#qEmpty").textContent =
+      `No ${{pending: "pending", approved: "approved", rejected: "rejected"}[Q.s] || ""} cards in this batch. ` +
+      (Q.s === "pending" ? "See “All”, or go to Export." : "See “Pending” or “All”.");
   if (
     !rows.length &&
     Q.batch &&
@@ -474,21 +480,19 @@ function renderQueue() {
     if (!Q.sel.size) $("#selNote").hidden = true;
     syncSel();
   }
-  syncSel();
   scheduleQueuePoll(); // newcomer r9 N3: the header box, the note and the button count always agree; audit 2026-10: a Set, not O(n²) (a shown card always has the shown status)
   const inB = Q.cardsFor === Q.batch ? Q.cards.filter(c => inBatch(c, Q.batch)) : [],
     cnt = {pending: 0, approved: 0, rejected: 0, "": inB.length};
   inB.forEach(c => cnt[c.status]++);
   // audit 2026-10: a paged All batches list only knows the total of the status shown (X-Total)
   const paged = Q.batch === "" && Q.cardsFor === "" && Q.total != null;
-  $$("#statusTabs button").forEach(
-    b =>
-      (b.querySelector("span").textContent = paged
-        ? b.dataset.s === Q.s
-          ? `(${Q.total})`
-          : ""
-        : `(${cnt[b.dataset.s]})`),
-  );
+  $$("#statusTabs button").forEach(b => {
+    let n;
+    if (!paged) n = `(${cnt[b.dataset.s]})`;
+    else if (b.dataset.s === Q.s) n = `(${Q.total})`;
+    else n = "";
+    b.querySelector("span").textContent = n;
+  });
   $("#qMore").hidden = !(paged && Q.total > Q.cards.length);
   if (!$("#qMore").hidden) $("#qMoreBtn").textContent = `Load more (${Q.cards.length} of ${Q.total} shown)`;
 }
@@ -569,7 +573,7 @@ async function bulk(status, btn) {
   }
 }
 // round 17 (newcomer r16 #2): "Approve all 1" read oddly: natural wording for 1 and 2
-const allN17 = (n, tail) => `Approve ${n}`; // round 21 (newcomer r20): one approve label
+const allN17 = n => `Approve ${n}`; // round 21 (newcomer r20): one approve label
 const cap17 = (xs, f, n = 10) =>
   xs.slice(0, n).map(f).join("") +
   (xs.length > n ? `<li>…and ${xs.length - n} more (open the cards from the queue)</li>` : "");
@@ -669,7 +673,7 @@ async function bulk_(status, btn, ids) {
             ...(restN
               ? [{label: `Approve the other ${restN}, leave the look-alikes pending`, cls: "ok", value: "rest"}]
               : []),
-            {label: allN17(goN, "the look-alikes too"), value: "goxb"},
+            {label: allN17(goN), value: "goxb"},
           ]
         : goN
           ? [{label: `${verb} ${goN}`, cls: status === "approved" ? "ok" : "danger", value: "go"}]
@@ -730,7 +734,7 @@ async function bulk_(status, btn, ids) {
         ...(rest.length
           ? [{label: `Approve the other ${rest.length}, leave these pending`, cls: "ok", value: "rest"}]
           : []),
-        {label: allN17(ids_.length, "these too"), value: "all"},
+        {label: allN17(ids_.length), value: "all"},
         {label: "Cancel (nothing changes)", value: null, primary: true, focus: true},
       ],
     });
