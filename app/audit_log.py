@@ -126,7 +126,7 @@ def _audit_text(action, frm, to, d):
             else "chose: add as new MC Trade contact"
         )
     if action == "duplicate_kept_both":
-        ids = (d or {}).get("cards") if isinstance(d, dict) else None
+        ids = d.get("cards") if isinstance(d, dict) else None
         return (
             "marked as a different person from " + ", ".join(f"#{i}" for i in ids) + " (keep both)"
             if ids
@@ -153,20 +153,13 @@ def _audit_text(action, frm, to, d):
                 + ", ".join(U.LABEL.get(k, k) for k in d["suggested"])
                 + f" ({d.get('seconds')} s)"
             )
-        return (
-            "double-check: "
-            + (
-                (
-                    "changed "
-                    + ", ".join(
-                        f"{U.LABEL.get(k, k)} “{_fmtv(v.get('from'))}” → “{_fmtv(v.get('to'))}”" for k, v in ch.items()
-                    )
-                )
-                if ch
-                else "no changes needed"
+        if ch:
+            what = "changed " + ", ".join(
+                f"{U.LABEL.get(k, k)} “{_fmtv(v.get('from'))}” → “{_fmtv(v.get('to'))}”" for k, v in ch.items()
             )
-            + f" ({d.get('seconds')} s)"
-        )
+        else:
+            what = "no changes needed"
+        return "double-check: " + what + f" ({d.get('seconds')} s)"
     if action == "reexport_needed":
         return U.EDITED_AFTER  # v0.4.9 #6: one wording everywhere
     if action == "ai_suggestion":
@@ -193,10 +186,10 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
     rows = []
     want = limit
     # round 15 (manager r14 L-r14-2): WHO is always the username (initials are mapped back); the initials stay in their own column
-    _ini = {}
+    _ini, _u2i = {}, {}
     for u_ in auth.db().execute("SELECT username, initials FROM users"):
         _ini.setdefault(u_["initials"], []).append(u_["username"])
-    _u2i = {u_["username"]: u_["initials"] for u_ in auth.db().execute("SELECT username, initials FROM users")}
+        _u2i[u_["username"]] = u_["initials"]
 
     def _w(x):
         if not x or x == "system":
@@ -222,27 +215,25 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
     for r in U.db().execute("SELECT * FROM auth_log ORDER BY id DESC LIMIT ?", (limit,)):
         ev = r["event"] or ""
         # round 17 (manager r16 L-1): refused rows are filed under what was refused, not 'account'
-        kind = (
-            (
-                "export"
-                if ev.startswith("refused export")
-                else "template"
-                if "of the MC Trade template" in ev
-                else "contacts"
-                if "of the MC Trade contacts" in ev
-                else "settings"
-            )
-            if ev.startswith("refused")
-            else "settings"
-            if ev.startswith("settings")
-            else "export"
-            if ev.startswith(
-                ("re-downloaded", "downloaded the", "dry run", "ran the MC Trade dry-run", "viewed the PREVIEW")
-            )
-            else "card"
-            if ev.startswith(("deleted card", "Clear all test data", "confirmed as correct on card"))
-            else "account"
-        )
+        if ev.startswith("refused export"):
+            kind = "export"
+        elif ev.startswith("refused"):
+            if "of the MC Trade template" in ev:
+                kind = "template"
+            elif "of the MC Trade contacts" in ev:
+                kind = "contacts"
+            else:
+                kind = "settings"
+        elif ev.startswith("settings"):
+            kind = "settings"
+        elif ev.startswith(
+            ("re-downloaded", "downloaded the", "dry run", "ran the MC Trade dry-run", "viewed the PREVIEW")
+        ):
+            kind = "export"
+        elif ev.startswith(("deleted card", "Clear all test data", "confirmed as correct on card")):
+            kind = "card"
+        else:
+            kind = "account"
         if not ev.startswith("refused export") and re.search(r"(?:^|\bon )card #\d+|^#\d+ ", ev):
             kind = "card"  # v0.4.7 #9 (mctrade-admin N5): card rows are 'card' and carry the id
         ids_ = (
