@@ -82,17 +82,17 @@ def legacy_sync(cid: str = ""):
 
 @U.router.get("/export.csv")
 def legacy_csv(status: str = "approved"):
-    return RedirectResponse(f"/ui#export", 307)
+    return RedirectResponse("/ui#export", 307)
 
 
 @U.router.get("/export.vcf")
 def legacy_vcf(status: str = "approved"):
-    return RedirectResponse(f"/ui#export", 307)
+    return RedirectResponse("/ui#export", 307)
 
 
 @U.router.get("/export.xlsx")
 def legacy_xlsx(status: str = "approved"):
-    return RedirectResponse(f"/ui#export", 307)
+    return RedirectResponse("/ui#export", 307)
 
 
 @U.router.get("/help")

@@ -32,9 +32,8 @@ def _digits(s):
     return re.sub(r"\D", "", s or "")[-10:]
 
 
-@lru_cache(
-    maxsize=65536
-)  # round 13 (reviewer r11): pure string helpers are cached; the queue list called them ~100k times
+# round 13 (reviewer r11): pure string helpers are cached; the queue list called them ~100k times
+@lru_cache(maxsize=65536)
 def fold(s):
     """Round 11 (mctrade-r7 F3): accents are folded before names are compared ('María Délgado' = 'Maria Delgado')."""
     import unicodedata
@@ -114,7 +113,8 @@ def match(fields, existing=None, near_names=False):
         if emails & {norm_email(x) for x in (r.get("emails") or [r.get("email")]) if x}:
             score += 0.6
             why.append("email exact")
-        if _digits(r["phone"]) and _digits(r["phone"]) in phones:
+        d = _digits(r["phone"])
+        if d and d in phones:
             score += 0.25
             why.append("phone exact")
         ns = _name_ratio(name, name_key(r["first_name"] + " " + r["last_name"])) if name else 0

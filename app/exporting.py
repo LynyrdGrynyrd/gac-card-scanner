@@ -16,6 +16,11 @@ FILTERS = {
 }
 
 
+def _in_batch(m, batch):
+    """The card (by its meta) is in this batch; no batch given = every batch. Cards without a batch are '__none__'."""
+    return not batch or ((m or {}).get("batch") or "__none__") == batch
+
+
 def _export_set(status, batch=""):
     cs, metas = U._active()
     mm = lambda c: metas.get(c["id"]) or {}
@@ -26,28 +31,23 @@ def _export_set(status, batch=""):
     else:
         sel = [c for c in cs if status == "all" or c["status"] == status]
     if batch:
-        sel = [c for c in sel if (mm(c).get("batch") or "__none__") == batch]
+        sel = [c for c in sel if _in_batch(mm(c), batch)]
     probs = []
-    if (
-        batch
-    ):  # a batch export is only blocked by look-alikes inside the same batch; other people's batches don't block it
-        inb = {c["id"] for c in cs if (mm(c).get("batch") or "__none__") == batch}
+    # a batch export is only blocked by look-alikes inside the same batch; other people's batches don't block it
+    if batch:
+        inb = {c["id"] for c in cs if _in_batch(mm(c), batch)}
     for c in sel:  # all batches: look-alikes anywhere in the active queue (pending ones too)
         d = U.dupes(c, cs, metas)
         if batch:
             d["open"] = [x for x in d["open"] if x["card_id"] in inb]
         # round 15 (reviewer r14): rejected look-alikes stay as review hints but never block an export
-        clash = [x["card_id"] for x in d["open"] if (store.get(x["card_id"]) or {}).get("status") != "rejected"]
+        clash = [x for x in d["open"] if (store.get(x["card_id"]) or {}).get("status") != "rejected"]
         if clash:
             probs.append(
                 {
                     "id": c["id"],
-                    "with": clash,
-                    "strong": [
-                        x["card_id"]
-                        for x in d["open"]
-                        if x.get("strong") and (store.get(x["card_id"]) or {}).get("status") != "rejected"
-                    ],
+                    "with": [x["card_id"] for x in clash],
+                    "strong": [x["card_id"] for x in clash if x.get("strong")],
                     "batch": mm(c).get("batch_label") or mm(c).get("batch") or "",
                 }
             )
@@ -175,20 +175,20 @@ def ids3(ids, k=3):
 def same_names(sel, contacts_from=None):
     """Round 15 (mctrade r14 M1): rows of one export that share a first + last name with another row of the export or with
     an MC Trade contact (real export only). MC Trade's import may treat same first+last as one duplicate: review first."""
-    by = {}
-    for c in sel:
-        n = U._nm(c["fields"])
-        if n and " " in n:
-            by.setdefault(n, []).append(c["id"])
-    out = [{"name": n.title(), "cards": ids, "with": "export"} for n, ids in by.items() if len(ids) > 1]
-    if (
-        contacts_from is not None
-    ):  # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
+
+    def by_name(cards):
         by = {}
-        for c in contacts_from:
+        for c in cards:
             n = U._nm(c["fields"])
             if n and " " in n:
                 by.setdefault(n, []).append(c["id"])
+        return by
+
+    by = by_name(sel)
+    out = [{"name": n.title(), "cards": ids, "with": "export"} for n, ids in by.items() if len(ids) > 1]
+    # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
+    if contacts_from is not None:
+        by = by_name(contacts_from)
     rows = crm_source.real()
     if rows:
         have = {}
@@ -236,24 +236,21 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
             "name": f"{c['fields'].get('first_name', '')} {c['fields'].get('last_name', '')}".strip() or "(no name)",
         }
         for c in cs_
-        if c["status"] == "pending" and (not batch or ((metas_.get(c["id"]) or {}).get("batch") or "__none__") == batch)
+        if c["status"] == "pending" and _in_batch(metas_.get(c["id"]), batch)
     ]
     # v0.4.9 #1: a batch whose approved cards all went out already says so (not "Approve some cards first")
     sent_before = 0
     if not sel and status == "approved_new":
         sid_ = sent_ids()
         sent_before = sum(
-            1
-            for c in cs_
-            if c["status"] == "approved"
-            and c["id"] in sid_
-            and (not batch or ((metas_.get(c["id"]) or {}).get("batch") or "__none__") == batch)
+            1 for c in cs_ if c["status"] == "approved" and c["id"] in sid_ and _in_batch(metas_.get(c["id"]), batch)
         )
-    why_ = (
-        (f"{plural(sent_before, 'card')} already exported. Nothing new to import.")
-        if sent_before
-        else (why_line(sc_, len(sel)) if sc_ or not sel else "")
-    )
+    if sent_before:
+        why_ = f"{plural(sent_before, 'card')} already exported. Nothing new to import."
+    elif sc_ or not sel:
+        why_ = why_line(sc_, len(sel))
+    else:
+        why_ = ""
     return {
         "count": len(sel),
         "rows": rows_,
@@ -301,10 +298,9 @@ def crm_look(c, existing=None):
         return {}
     f = c["fields"]
     nm = mctrade_sync.name_key(f"{f.get('first_name', '')} {f.get('last_name', '')}")
-    byid = U._crm_index(existing).byid
-    cem = {e.strip().lower() for e in f.get("emails") or [] if (e or "").strip()}
+    ix = U._crm_index(existing)
     email, strong, name = [], [], []
-    for m_ in U._crm_index(existing).match(f):
+    for m_ in ix.match(f):
         pid = str(m_["profile_id"])
         exact = bool(nm) and mctrade_sync.name_key(m_["name"]) == nm
         if "email exact" in m_["why"]:
@@ -316,7 +312,7 @@ def crm_look(c, existing=None):
             name.append(pid)
     email, strong, name = (list(dict.fromkeys(x)) for x in (email, strong, name))
     sure = None if len(email) > 1 else strict_profile_id(c, existing)
-    pe = ((byid.get(str(sure)) or {}).get("email") or "").strip().lower() if sure else ""
+    pe = ((ix.byid.get(str(sure)) or {}).get("email") or "").strip().lower() if sure else ""
     return {
         "email": email,
         "strong": strong,
@@ -463,9 +459,8 @@ def import_index():
                 _PEOPLE_CACHE[r["id"]] = fk
             # knot 5: the stored file gives today's keys, so a name an older version's key cut short ('Łukasz' -> 'ukasz') is found
             keys = (keys or set()) | (_PEOPLE_CACHE[r["id"]] or set())
-        if (
-            not r["people"] and keys
-        ):  # before v0.4.8 card_ids also listed cards left out of the file: keep only the people in it
+        # before v0.4.8 card_ids also listed cards left out of the file: keep only the people in it
+        if not r["people"] and keys:
             if cs is None:
                 cs = {c["id"]: c for c in store.all_()}
             ids = [i for i in ids if i not in cs or not card_keys(cs[i]) or card_keys(cs[i]) & keys]
@@ -526,13 +521,11 @@ def when_where(ex, user=None):
     t = datetime.datetime.fromtimestamp(ex["ts"]) if ex and ex.get("ts") else None
     d = f"{t:%b} {t.day}" if t else ""  # no "%-d": it is glibc-only and raises on Windows
     own = bool(user and ex and (ex.get("user") or "") == (user.get("username") if isinstance(user, dict) else user))
-    return (
-        f"in {ex['file']} ({d})"
-        if own and ex.get("file")
-        else f"in an earlier export ({d})"
-        if d
-        else "in an earlier export"
-    )
+    if own and ex.get("file"):
+        return f"in {ex['file']} ({d})"
+    if d:
+        return f"in an earlier export ({d})"
+    return "in an earlier export"
 
 
 def build_export(
@@ -573,14 +566,10 @@ def build_export(
                 oth = []
             # v0.4.2 #3 (data-manager): look-alikes later answered 'Different' are not a double-import risk
             kp_ = set(U._kept(m))
-            oth = [o for o in oth if o not in kp_ and c["id"] not in set(U._kept(metas.get(o) or {}))] if oth else oth
-            lst_ = _oth_list(c["id"], oth) if oth else ""
-            if xb_ok(c, oth):
-                out.append(
-                    "Also in another batch: approved over a look-alike"
-                    + (f" ({lst_})" if oth else "")
-                    + ": check for a double import"
-                )
+            oth = [o for o in oth if o not in kp_ and c["id"] not in set(U._kept(metas.get(o) or {}))]
+            if oth or not (U._kept(m) or m.get("dup_resolution") == "keep_both"):
+                lst_ = f" ({_oth_list(c['id'], oth)})" if oth else ""
+                out.append("Also in another batch: approved over a look-alike" + lst_ + ": check for a double import")
         return " | ".join(out)
 
     def _oth_list(cid, oth):  # v0.4.8 #4: a reviewer sees only same-batch numbers, the rest as a count
@@ -592,12 +581,6 @@ def build_export(
         return ", ".join(
             ["#" + str(o) for o in sh_] + ([f"{nh_} card{'s' if nh_ != 1 else ''} {U._ob(nh_)}"] if nh_ else [])
         )
-
-    def xb_ok(c, oth):
-        m = metas.get(c["id"]) or {}
-        if oth:
-            return True
-        return not (U._kept(m) or m.get("dup_resolution") == "keep_both")
 
     def aud(c):
         m = metas.get(c["id"]) or {}
@@ -644,19 +627,14 @@ def build_export(
         )
         for c in sel:
             r = export._flat(c)
-            r["social"] = r["social"]
             a = aud(c)
             w.writerow([safe_cell(x) for x in [r[k] for k in export.COLS] + more(c) + a[1:]])
-        return (
-            ("\ufeff" + b.getvalue()).encode(),
-            "text/csv",
-            _fname("contacts", status, "csv", batch_label),
-        )  # BOM: Excel opens UTF-8 correctly
+        # BOM: Excel opens UTF-8 correctly
+        return (("\ufeff" + b.getvalue()).encode(), "text/csv", _fname("contacts", status, "csv", batch_label))
     if kind == "vcf":
         return export.to_vcard(sel).encode(), "text/vcard", _fname("contacts", status, "vcf", batch_label)
-    if (
-        kind == "xlsx"
-    ):  # MC Trade import file: template columns only, one sheet, one row per person (see mctrade_export.py)
+    # MC Trade import file: template columns only, one sheet, one row per person (see mctrade_export.py)
+    if kind == "xlsx":
         from openpyxl import Workbook
         from . import mctrade_export as mx
 
@@ -703,13 +681,12 @@ def build_export(
             res["decisions"][c["id"]] = (mx.LEFT, w_)
         hdr, source, rows, left, upd = res["headers"], res["source"], res["rows"], res["left"], res["updates"]
 
-        def _book(rws):
+        def _xlsx(title, table):
             wb = Workbook()
             ws = wb.active
-            ws.title = "Sheet1"
-            ws.append(hdr)
-            for c, r_ in rws:
-                ws.append(mx.cells(hdr, r_))
+            ws.title = title
+            for rw in table:
+                ws.append(rw)
             for rw in ws.iter_rows():
                 for cell in rw:
                     if isinstance(cell.value, str):
@@ -718,11 +695,13 @@ def build_export(
             wb.save(b_)
             return b_.getvalue()
 
+        def _book(rws):
+            return _xlsx("Sheet1", [hdr] + [mx.cells(hdr, r_) for _c, r_ in rws])
+
         body_x = _book(rows)
         fn = _fname("contacts-for-MC-Trade", status, "xlsx", batch_label)
-        rfn = (
-            preview_name(fn) if preview else fn
-        )  # round 10 (coordinator r3 3c): the READ-ME names the files as they are saved
+        # round 10 (coordinator r3 3c): the READ-ME names the files as they are saved
+        rfn = preview_name(fn) if preview else fn
         # companion files (not for import): every non-template column + rows left out, and the READ ME notes
         e = io.StringIO()
         w = csv.writer(e)
@@ -765,20 +744,19 @@ def build_export(
         _mcn = {i: "May already be in MC Trade (practice contacts only)" for i in _smp} | {
             i: "May already be in MC Trade" for i in res["possible"] if i not in _smp
         }  # v0.4.8 #8: capital M
+        _cap = lambda t_: t_[:1].upper() + t_[1:]
 
         def aud(c, _a=aud):
             a_ = _a(c)
             if c["id"] in _mcn and _mcn[c["id"]] not in a_[-1]:
-                a_[-1] = " | ".join(x for x in (a_[-1], _mcn[c["id"]][0].upper() + _mcn[c["id"]][1:]) if x)
+                a_[-1] = " | ".join(x for x in (a_[-1], _cap(_mcn[c["id"]])) if x)
             return a_
 
-        nflag = sum(1 for c in sel if aud(c)[-1])
         _imp_ids = {c["id"] for c, _ in rows} | {c["id"] for c, _ in upd}
         _flagged = {c["id"] for c in sel if aud(c)[-1]}
         xb_ids = {}
-        for (
-            c
-        ) in sel:  # cards approved over a cross-batch look-alike warning (coordinator r1 #6): risk of a double import
+        # cards approved over a cross-batch look-alike warning (coordinator r1 #6): risk of a double import
+        for c in sel:
             for h in U.history(c["id"]):
                 if h["action"] == "cross_batch_confirmed":
                     d_ = h.get("detail") if isinstance(h.get("detail"), dict) else {}
@@ -792,9 +770,8 @@ def build_export(
                 if not xb_ids[c["id"]] or (metas.get(c["id"]) or {}).get("dup_resolution") == "keep_both" and not kp_:
                     xb_ids.pop(c["id"])
         tpl_real = source == "GAC template file"
-        cnt_ = mx.counts(
-            res["decisions"]
-        )  # round 22 (mctrade-admin r21 H1): ONE source for every count (README, sign-off, dry run)
+        # round 22 (mctrade-admin r21 H1): ONE source for every count (README, sign-off, dry run)
+        cnt_ = mx.counts(res["decisions"])
         conf_ = [(c["id"], ln) for c in sel for ln in U.confirmed_lines(c["fields"])]
         ovr_ = [c["id"] for c in sel if U._ov(metas.get(c["id"]) or {})]
         # v0.3.2 (newcomer v0.3.1): short and plain; empty/zero lines left out; ONE warning line per card
@@ -812,7 +789,6 @@ def build_export(
         _in_rows = {c_["id"] for c_, _ in rows}
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
-        _cap = lambda t_: t_[:1].upper() + t_[1:]
         _wl = [f"Check #{i}: {_cap(' and '.join(v))}." for i, v in sorted(_warn.items())]
         # v0.4.9 #2: the CSV "Check" column carries every note the READ-ME points to ('see the CSV'), the 'Already exported'
         # and contacts-list-only notes included
@@ -836,7 +812,12 @@ def build_export(
                 if t_.lower() not in " | ".join(notes_).lower():
                     notes_.append(t_)
             a[-1] = " | ".join(notes_)
-            inimp = "updates file" if c["id"] in updids else "no" if c["id"] in why else "yes"
+            if c["id"] in updids:
+                inimp = "updates file"
+            elif c["id"] in why:
+                inimp = "no"
+            else:
+                inimp = "yes"
             w.writerow(
                 [
                     safe_cell(x)
@@ -854,24 +835,14 @@ def build_export(
                     + a[1:]
                 ]
             )
-        _named = (
-            set(_warn)
-            | {i for i, _ in conf_[:20]}
-            | set(ovr_)
-            | {i for i, _w, _y in website_warnings(sel, metas, rows + upd, res.get("merged"))}
-            | {k for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
-        )
+        _web = website_warnings(sel, metas, rows + upd, res.get("merged"))
+        _review = {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
+        _named = set(_warn) | {i for i, _ in conf_[:20]} | set(ovr_) | {i for i, _w, _y in _web} | _review
         _more = _flagged - _named
         # v0.4.4 #3 (data-manager M1, reviewer): ONE 'To check' set: the Check-line cards + the cards a person must decide (NEEDS REVIEW).
         # Screen, Save dialog, READ-ME Totals, dry run and Preview all use it.
-        _chk0 = (
-            set(_warn)
-            | {i for i, _ in conf_}
-            | set(ovr_)
-            | _flagged
-            | {i for i, _w, _y in website_warnings(sel, metas, rows + upd, res.get("merged"))}
-        )
-        _tc = _chk0 | {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
+        _chk0 = set(_warn) | {i for i, _ in conf_} | set(ovr_) | _flagged | {i for i, _w, _y in _web}
+        _tc = _chk0 | _review
         # v0.4.5 #8 (data-manager: Why said only "see the READ-ME"): the real reasons, so the summary works on its own
         _why = {i: list(v) for i, v in _warn.items()}
         _cl = {}  # v0.4.7 #9 (data-manager): short why, "Email, website confirmed" (the full lines stay in the READ-ME)
@@ -883,7 +854,7 @@ def build_export(
             _why.setdefault(i, []).append(t_)
         for i in ovr_:
             _why.setdefault(i, []).append("approved with a reason despite a warning")
-        for i, w_, y_ in website_warnings(sel, metas, rows + upd, res.get("merged")):
+        for i, w_, y_ in _web:
             _why.setdefault(i, []).append(f"website {w_}: {y_}")
         for k, v in res["decisions"].items():
             if v[0] == mx.REVIEW:
@@ -897,24 +868,35 @@ def build_export(
         # v0.4.6 #7: ONE 'Ready to import' line (screen, READ-ME, summary sheet, CSV)
         # v0.4.7 #3: rows = clean + to_check (in the file); cards to check that are NOT in the file are counted apart
         _merged_in = {x for t_, ids_ in (res.get("merged") or {}).items() if t_ in _imp_ids for x in ids_}
-        _in_file = (
-            _imp_ids | _merged_in
-        )  # v0.4.8 #1: only these are marked exported (and listed in the export's card_ids)
+        # v0.4.8 #1: only these are marked exported (and listed in the export's card_ids)
+        _in_file = _imp_ids | _merged_in
         _fix = {c["id"] for c, w_ in left if str(w_).startswith("FIX FIRST")}
         _waiting = [i for i in (waiting or []) if i not in _in_file]
         _ready = {
             "rows": len(rows) + len(upd),
             "clean": len(_imp_ids - _tc),
             "to_check": len(_imp_ids & _tc),
-            "outside": len(
-                (_tc | {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}) - _in_file - _held_ids
-            ),
+            "outside": len(_tc - _in_file - _held_ids),
             "changed": len(_chg),
             "repeat": len(_rep),
             "fix": len(_fix - _held_ids),
             "waiting": len(_waiting),
             "files": (4 + bool(upd)) if (rows or upd) else 0,
         }
+
+        def _one_file(ids):  # the earlier export these cards were in, when it is the same one for all of them
+            files = {_chg_files[i] for i in ids}
+            return files.pop() if len(files) == 1 else ""
+
+        _chg_from, _rep_from = _one_file(_chg_ids), _one_file(_rep_ids)
+        if res["unknown_cols"]:
+            _tpl_note = f"Template columns the scanner leaves blank: {', '.join(res['unknown_cols'])}."
+        elif tpl_real:
+            _tpl_note = ""
+        else:
+            _tpl_note = (
+                "The column names have not been checked against MC Trade's own import template: test 2 rows first."
+            )
         # v0.4.7 #9 (data-manager L5): no summary row at the end of the CSV (it read as a blank row); the Ready line is in the READ-ME and summary
         readme = "\n".join(
             [
@@ -938,11 +920,7 @@ def build_export(
                             if len(_chg) == 1
                             else CHANGED_WHY.replace("so it is", "so they are").replace("includes it", "includes them")
                         )
-                        + (
-                            f" Sent {sorted(set(_chg_files[i] for i in _chg_ids))[0]}."
-                            if len(set(_chg_files[i] for i in _chg_ids)) == 1
-                            else ""
-                        )
+                        + (f" Sent {_chg_from}." if _chg_from else "")
                     ]
                     if _chg
                     else []
@@ -950,11 +928,7 @@ def build_export(
                 *(
                     [
                         f"{ids3(sorted(_rep_ids))}: Already exported, so not in this file"
-                        + (
-                            f", {sorted(set(_chg_files[i] for i in _rep_ids))[0]}"
-                            if len(set(_chg_files[i] for i in _rep_ids)) == 1
-                            else ""
-                        )
+                        + (f", {_rep_from}" if _rep_from else "")
                         + "."
                     ]
                     if _rep
@@ -992,13 +966,7 @@ def build_export(
                     if upd
                     else ""
                 ),
-                (
-                    f"Template columns the scanner leaves blank: {', '.join(res['unknown_cols'])}."
-                    if res["unknown_cols"]
-                    else ""
-                    if tpl_real
-                    else "The column names have not been checked against MC Trade's own import template: test 2 rows first."
-                ),
+                _tpl_note,
                 (f"Not in this template (CSV only): {', '.join(res['unfilled'])}." if res["unfilled"] else ""),
                 (f"Every row gets the group code '{aff}'. It must already exist in MC Trade." if aff else ""),
                 ("" if _has_web else "Websites: this template has no website column, so websites are only in the CSV."),
@@ -1034,10 +1002,7 @@ def build_export(
                         f"Check, marked different but identical: {len(res['conflicts'])} cards, each exported once (the CSV says which)."
                     ]
                 ),
-                *[
-                    f"Check website: #{i} has {w} ({why}). Compare it with the photo."
-                    for i, w, why in website_warnings(sel, metas, rows + upd, res.get("merged"))
-                ],
+                *[f"Check website: #{i} has {w} ({why}). Compare it with the photo." for i, w, why in _web],
                 # v0.4.2 #4 (coordinator L): plain wording; the same cards are in the sheet's "To check" count
                 # v0.4.3 #8 (data-manager/newcomer): "More notes" counts only cards NOT already named on a Check line above
                 (
@@ -1050,17 +1015,13 @@ def build_export(
         )
         readme = "\n".join(x for x in readme.split("\n") if x.strip())
         _seen = set()
-        readme = "\n".join(
-            x for x in readme.split("\n") if not x.strip() or not (x in _seen or _seen.add(x))
-        )  # round 24: each warning once
+        # round 24: each warning once
+        readme = "\n".join(x for x in readme.split("\n") if not x.strip() or not (x in _seen or _seen.add(x)))
         comp = {"extra.csv": ("\ufeff" + e.getvalue()).encode(), "readme.txt": readme.encode()}
         if upd:
             comp["updates.xlsx"] = _book(upd)
         # v0.4.4 #8 (data-manager): the summary sheet is back, as its own workbook (the import file stays one template sheet)
-        _sw = Workbook()
-        _ss = _sw.active
-        _ss.title = "Summary"
-        for rw_ in (
+        _summary_rows = (
             ["GAC Card Scanner export summary (not for import)"],
             [ready_line(_ready)],
             ["Batch", batch_label or "All batches"],
@@ -1092,21 +1053,15 @@ def build_export(
                 if _held
                 else []
             ),
-        ):
-            _ss.append([safe_cell(x) if isinstance(x, str) else x for x in rw_])
-        for rw in _ss.iter_rows():
-            for cell in rw:
-                if isinstance(cell.value, str):
-                    cell.data_type = "s"
-        _sb = io.BytesIO()
-        _sw.save(_sb)
-        comp["summary.xlsx"] = _sb.getvalue()
+        )
+        comp["summary.xlsx"] = _xlsx(
+            "Summary", [[safe_cell(x) if isinstance(x, str) else x for x in rw_] for rw_ in _summary_rows]
+        )
         # round 9 (mctrade-r6): what each update row would overwrite in MC Trade, old value next to new
         _byid = {str(r_["profile_id"]): r_ for r_ in (crm_source.real() or [])}
         _udiff = []
-        _inhdr = {
-            mx.canonical(h) for h in hdr if h
-        }  # round 13 (mctrade-r8 R2): only columns that are really in the file (no phantom IndWebsite)
+        # round 13 (mctrade-r8 R2): only columns that are really in the file (no phantom IndWebsite)
+        _inhdr = {mx.canonical(h) for h in hdr if h}
         for c_, r_ in upd:
             old_ = _byid.get(str(r_.get("ProfileID"))) or {}
             f_ = c_["fields"]
@@ -1174,21 +1129,19 @@ def build_export(
             "in_file_ids": sorted(_in_file),
             "people": sorted(
                 set().union(*[card_keys(c_) for c_ in sel if c_["id"] in _in_file and c_["id"] not in updids])
-            )
-            if _in_file
-            else [],
+            ),
             "waiting_ids": _waiting,
             "left_ids": [c["id"] for c, _ in left if c["id"] not in _in_file and c["id"] not in _held_ids],
             "review": res["review"],
             "possible": res["possible"],
             "crm_real": cinfo["real"],
             "decisions": {str(k): v[0] for k, v in res["decisions"].items()},
-            "counts": mx.counts(res["decisions"]),
+            "counts": cnt_,
             # v0.4.2 #3 (reviewer Med): the preview says which new rows may already be in MC Trade, instead of a plain "new profile"
             "_view": {
-                "headers": [h for h in hdr],
+                "headers": list(hdr),
                 "rows": [mx.cells(hdr, r_) for _, r_ in rows],
-                "row_notes": [(lambda t_: t_[:1].upper() + t_[1:])("; ".join(_warn.get(c["id"], []))) for c, _ in rows],
+                "row_notes": [_cap("; ".join(_warn.get(c["id"], []))) for c, _ in rows],
                 "row_ids": [c["id"] for c, _ in rows],
                 "updates": [mx.cells(hdr, r_) for _, r_ in upd],
                 "update_diff": _udiff,
@@ -1198,10 +1151,7 @@ def build_export(
                     f"#{i}: approved although look-alikes ({_oth_list(i, os_)}) were approved in another batch"
                     for i, os_ in xb_ids.items()
                 ]
-                + [
-                    f"#{i}: check the website {w} ({why})"
-                    for i, w, why in website_warnings(sel, metas, rows + upd, res.get("merged"))
-                ],
+                + [f"#{i}: check the website {w} ({why})" for i, w, why in _web],
             },
         }
         return body_x, MT["xlsx"], fn, comp, summ
@@ -1383,9 +1333,7 @@ def waiting_ids(batch=""):
     return sorted(
         c["id"]
         for c in cs_
-        if c["status"] == "pending"
-        and (m_.get(c["id"]) or {}).get("needs_admin")
-        and (not batch or ((m_.get(c["id"]) or {}).get("batch") or "__none__") == batch)
+        if c["status"] == "pending" and (m_.get(c["id"]) or {}).get("needs_admin") and _in_batch(m_.get(c["id"]), batch)
     )
 
 
@@ -1438,6 +1386,8 @@ def summary_counts(sel, metas, status, include_changed=False, waiting=None):
         chk = set(sm.get("check_ids") or [])
         out["ready"] = sm.get("ready")
         rd = sm.get("ready") or {}
+        held = sm.get("held_files") or {}
+        changed = sm.get("changed_ids") or []
         inf = set(sm.get("in_file_ids") or [])
         # v0.4.9 #1: 'to check' = rows IN the file to check (the Ready line's number); cards to decide are counted apart
         out |= {
@@ -1448,14 +1398,11 @@ def summary_counts(sel, metas, status, include_changed=False, waiting=None):
             "need_decision": rd.get("outside", 0),
             "check_ids": sorted(i for i in set(sm.get("to_check_ids") or []) if i in inf),
             "decide_ids": sorted(rv),
-            "changed_ids": sm.get("changed_ids") or [],
+            "changed_ids": changed,
             "repeat_ids": sm.get("repeat_ids") or [],
-            "held_files": sm.get("held_files") or {},
-            "rows": (sm.get("ready") or {}).get("rows", 0),
-            "changed_file": next(
-                (x for x in ((sm.get("held_files") or {}).get(str(i)) for i in (sm.get("changed_ids") or [])[:5]) if x),
-                "",
-            ),
+            "held_files": held,
+            "rows": rd.get("rows", 0),
+            "changed_file": next((x for x in (held.get(str(i)) for i in changed[:5]) if x), ""),
         }
     return out
 
@@ -1506,13 +1453,12 @@ def why_line(sc, count):
     r = (sc or {}).get("ready") or {}
     if not count:
         return "Nothing to export yet. Approve some cards first."
+    p = notin_parts(r)
     if r.get("rows"):
-        p = notin_parts(r)
         return ("Not in the file: " + ", ".join(p) + ". See the Left-out list in the Save dialog.") if p else ""
     held = (r.get("changed") or 0) + (r.get("repeat") or 0)
     if held and held == count:
         return f"{plural(held, 'card')} already exported. Nothing new to import."
-    p = notin_parts(r)
     return (
         ("Nothing new to import: " + ", ".join(p) + ". Open those cards to fix or decide them.")
         if p
@@ -1549,9 +1495,8 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         )
     if _batch_refused(batch, request.state.user):
         return JSONResponse({"error": BATCH_MSG, "admin_only": True}, 403)
-    if (
-        preview and not batch and request.state.user.get("role") != "admin"
-    ):  # skeptic R6-1: no all-batches contact dump for reviewers
+    # skeptic R6-1: no all-batches contact dump for reviewers
+    if preview and not batch and request.state.user.get("role") != "admin":
         return JSONResponse(
             {"error": "Choose one batch under “Batch” to preview. Only admins can preview all batches."}, 403
         )
@@ -1569,18 +1514,15 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
     user = request.state.user
     if not preview:
         seen_ = {k: request.query_params.get("seen_" + k) for k in ("template", "contacts", "cards")}
-        _cl = ": cards " + ", ".join(
-            f"#{c['id']}" for c in sel[:500]
-        )  # round 17 (manager r16 L-1): refused rows name the cards
-        if not all(
-            seen_.values()
-        ):  # round 17 (manager r16 M-1, skeptic L1): the sign-off versions are REQUIRED for a real export
+        # round 17 (manager r16 L-1): refused rows name the cards
+        _cl = ": cards " + ", ".join(f"#{c['id']}" for c in sel[:500])
+        # round 17 (manager r16 M-1, skeptic L1): the sign-off versions are REQUIRED for a real export
+        if not all(seen_.values()):
             miss = [k for k, v in seen_.items() if not v]
             auth.alog(
                 user["username"],
-                f"refused export ({kind}, "
-                + (f"batch {batch}" if batch else "all batches")
-                + "): sent without the sign-off versions ("
+                _refused_prefix(kind, batch)
+                + "sent without the sign-off versions ("
                 + ", ".join("seen_" + k for k in miss)
                 + "); nothing was exported"
                 + _cl,
@@ -1596,24 +1538,18 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         now_ = export_versions(sel)
         drift = [k for k, v in seen_.items() if v and v != now_[k]]
         if drift:
-            words = {
-                "template": "the MC Trade template",
-                "contacts": "the MC Trade contacts file",
-                "cards": "the cards (edited, approved or rejected)",
-            }
             auth.alog(
                 user["username"],
-                f"refused export ({kind}, "
-                + (f"batch {batch}" if batch else "all batches")
-                + "): changed since the sign-off was shown: "
-                + ", ".join(words[k] for k in drift)
+                _refused_prefix(kind, batch)
+                + "changed since the sign-off was shown: "
+                + ", ".join(_DRIFT_WORDS[k] for k in drift)
                 + "; nothing was exported"
                 + _cl,
             )
             return JSONResponse(
                 {
                     "error": "Since you opened the export sign-off, "
-                    + " and ".join(words[k] for k in drift)
+                    + " and ".join(_DRIFT_WORDS[k] for k in drift)
                     + " changed. Nothing was exported: check the sign-off again, then export.",
                     "need": "stale_review",
                     "changed": drift,
@@ -1624,17 +1560,16 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         xkey = "batch:" + (batch or "__all__")
         busy_ = _export_claim(xkey, {c["id"] for c in sel}, user["username"])
         if busy_:
+            since = time.strftime("%H:%M:%S", time.localtime(busy_["since"]))
             auth.alog(
                 user["username"],
-                f"refused export ({kind}, "
-                + (f"batch {batch}" if batch else "all batches")
-                + f"): another export of these cards was running (started by {busy_['by']} at {time.strftime('%H:%M:%S', time.localtime(busy_['since']))}); nothing was exported"
+                _refused_prefix(kind, batch)
+                + f"another export of these cards was running (started by {busy_['by']} at {since}); nothing was exported"
                 + _cl,
             )
-        if busy_:
             return JSONResponse(
                 {
-                    "error": f"Another export of these cards is running right now (started by {busy_['by']} at {time.strftime('%H:%M:%S', time.localtime(busy_['since']))}). Nothing was exported: wait for it to finish, then check the export history before exporting again.",
+                    "error": f"Another export of these cards is running right now (started by {busy_['by']} at {since}). Nothing was exported: wait for it to finish, then check the export history before exporting again.",
                     "need": "export_busy",
                 },
                 409,
@@ -1643,6 +1578,7 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
             return _do_export_real(kind, request, status, batch, sel, metas, user, seen_)
         finally:
             _export_release(xkey)
+    # only a preview gets here: a real export returned above
     blabel = next(((metas.get(c["id"]) or {}).get("batch_label") or "" for c in sel), "") if batch else ""
     res = build_export(
         kind,
@@ -1659,11 +1595,12 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
     )
     body, mt, fn = res[:3]
     extras = res[3] if len(res) > 3 else {}
-    view = res[4].pop("_view", None) if len(res) > 4 else None
+    view, summ_h = None, {}
     if len(res) > 4:
+        view = res[4].pop("_view", None)
         res[4].pop("people", None)
-    summ_h = {"X-Summary": json.dumps(res[4])} if len(res) > 4 else {}
-    if preview and view is not None and request.query_params.get("view") == "1":  # on-screen preview (no file)
+        summ_h = {"X-Summary": json.dumps(res[4])}
+    if view is not None and request.query_params.get("view") == "1":  # on-screen preview (no file)
         auth.alog(
             user["username"],
             f"viewed the PREVIEW of the MC Trade files on screen ({len(sel)} {U._s(len(sel), 'card')}"
@@ -1672,57 +1609,61 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
             + ", ".join(f"#{c['id']}" for c in sel[:500]),
         )
         return view | res[4] | {"versions": export_versions(sel)}
-    if preview:
-        fn = preview_name(fn)
-        if request.query_params.get("companion") and request.query_params["companion"] not in extras:  # mctrade-r5 F1
-            return JSONResponse(
-                {"error": "There is no such file in this export (for example no update rows, so no UPDATES file)."}, 404
-            )
-        nm_ = request.query_params.get("companion") or "main file"
-        auth.alog(
-            user["username"],
-            f"downloaded the PREVIEW {kind} ({nm_}) of {len(sel)} {U._s(len(sel), 'card')}, {FILTERS.get(status, status)}"
-            + (f", batch {blabel or batch}" if batch else ", all batches")
-            + ": "
-            + ", ".join(f"#{c['id']}" for c in sel[:500])
-            + ("…" if len(sel) > 500 else ""),
+    fn = preview_name(fn)
+    if request.query_params.get("companion") and request.query_params["companion"] not in extras:  # mctrade-r5 F1
+        return JSONResponse(
+            {"error": "There is no such file in this export (for example no update rows, so no UPDATES file)."}, 404
         )
-        hdrs = {
-            "Content-Disposition": f'attachment; filename="{fn}"',
-            "X-Card-Count": str(len(sel)),
-            "X-Preview": "1",
-            "X-Companions": ",".join(extras),
-        } | summ_h
-        if request.query_params.get("companion"):
-            nm = request.query_params["companion"]
-            mt2, suf = COMPANION[nm]
-            return Response(
-                extras[nm],
-                media_type=mt2,
-                headers=hdrs | {"Content-Disposition": f'attachment; filename="{comp_name(fn, suf)}"'},
-            )
-        return Response(body, media_type=mt, headers=hdrs)
-    raise AssertionError("unreachable")
+    nm_ = request.query_params.get("companion") or "main file"
+    auth.alog(
+        user["username"],
+        f"downloaded the PREVIEW {kind} ({nm_}) of {len(sel)} {U._s(len(sel), 'card')}, {FILTERS.get(status, status)}"
+        + (f", batch {blabel or batch}" if batch else ", all batches")
+        + ": "
+        + ", ".join(f"#{c['id']}" for c in sel[:500])
+        + ("…" if len(sel) > 500 else ""),
+    )
+    hdrs = {
+        "Content-Disposition": f'attachment; filename="{fn}"',
+        "X-Card-Count": str(len(sel)),
+        "X-Preview": "1",
+        "X-Companions": ",".join(extras),
+    } | summ_h
+    if request.query_params.get("companion"):
+        nm = request.query_params["companion"]
+        mt2, suf = COMPANION[nm]
+        return Response(
+            extras[nm],
+            media_type=mt2,
+            headers=hdrs | {"Content-Disposition": f'attachment; filename="{comp_name(fn, suf)}"'},
+        )
+    return Response(body, media_type=mt, headers=hdrs)
+
+
+_DRIFT_WORDS = {
+    "template": "the MC Trade template",
+    "contacts": "the MC Trade contacts file",
+    "cards": "the cards (edited, approved or rejected)",
+}
+
+
+def _refused_prefix(kind, batch):
+    """Start of the audit row for an export that was refused: 'refused export (xlsx, batch b1): '."""
+    return f"refused export ({kind}, " + (f"batch {batch}" if batch else "all batches") + "): "
 
 
 def _stale_export(kind, batch, user, sel, changed, now_, when):
-    words = {
-        "template": "the MC Trade template",
-        "contacts": "the MC Trade contacts file",
-        "cards": "the cards (edited, approved or rejected)",
-    }
     auth.alog(
         user["username"],
-        f"refused export ({kind}, "
-        + (f"batch {batch}" if batch else "all batches")
-        + f"): changed {when}: "
-        + ", ".join(words[k] for k in changed)
+        _refused_prefix(kind, batch)
+        + f"changed {when}: "
+        + ", ".join(_DRIFT_WORDS[k] for k in changed)
         + "; nothing was exported: cards "
         + ", ".join(f"#{c['id']}" for c in sel[:500]),
     )
     return JSONResponse(
         {
-            "error": f"{' and '.join(words[k] for k in changed).capitalize()} changed {when}. Nothing was exported: check the sign-off again, then export.",
+            "error": f"{' and '.join(_DRIFT_WORDS[k] for k in changed).capitalize()} changed {when}. Nothing was exported: check the sign-off again, then export.",
             "need": "stale_review",
             "changed": changed,
             "now": now_,
@@ -1769,10 +1710,11 @@ def _do_export_real(kind, request, status, batch, sel, metas, user, seen=None):
     )
     body, mt, fn = res[:3]
     extras = res[3] if len(res) > 3 else {}
+    people_, infile = [], {c["id"] for c in sel}
     if len(res) > 4:
         res[4].pop("_view", None)
-    people_ = res[4].pop("people", []) if len(res) > 4 else []  # stored with the export, not sent back in a header
-    infile = set(res[4]["in_file_ids"]) if len(res) > 4 else {c["id"] for c in sel}
+        people_ = res[4].pop("people", [])  # stored with the export, not sent back in a header
+        infile = set(res[4]["in_file_ids"])
     if kind == "xlsx" and len(res) > 4 and not res[4]["ready"]["rows"]:
         # v0.4.8 #1: nothing new to import: no IMPORT-ME file, no export row, nothing marked exported
         auth.alog(
@@ -1892,9 +1834,8 @@ def export_companion(eid: int, name: str, request: Request):
     """Companion files of an MC Trade import file: the non-template columns + rows left out, and the READ ME notes."""
     if name not in COMPANION:
         raise HTTPException(404)
-    r = (
-        U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
-    )  # fuzz 2026-10: a huge id was a 500
+    # fuzz 2026-10: a huge id was a 500
+    r = U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
     u = request.state.user
     if r and u["role"] != "admin" and r["username"] != u["username"]:
         return JSONResponse({"error": "Only the person who made this export (or an admin) can download it."}, 403)
@@ -1923,7 +1864,6 @@ def export_history(request: Request):
         d["filter_text"] = FILTERS.get(d["filter"], d["filter"])
         d["own"] = d["username"] == u["username"]
         d["mine"] = u["role"] == "admin" or d["own"]
-        d["available"] = d["available"] and d["mine"]
         if not d["mine"]:
             continue  # v0.4.3 #8 (mctrade-admin): a reviewer sees only their own export history
         d["companions"] = [
@@ -1937,9 +1877,8 @@ def export_history(request: Request):
 
 @U.router.get("/api/exports/{eid}/download")
 def export_again(eid: int, request: Request):
-    r = (
-        U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
-    )  # fuzz 2026-10: a huge id was a 500
+    # fuzz 2026-10: a huge id was a 500
+    r = U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
     if not r or not r["stored"] or not os.path.isfile(os.path.join(U.EXP, r["stored"])):
         return JSONResponse({"error": "That file is no longer stored. Export again."}, 404)
     u = request.state.user

@@ -96,6 +96,7 @@ def _v(s):
 
 
 def to_vcard(cards):
+    tm = {"work": "WORK,VOICE", "mobile": "CELL", "fax": "WORK,FAX"}
     out = []
     for c in cards:
         f = c["fields"]
@@ -110,10 +111,8 @@ def to_vcard(cards):
         if f["title"]:
             v.append(f"TITLE:{_e(f['title'])}")
         v += [f"EMAIL;TYPE=INTERNET:{_v(e)}" for e in f["emails"]]
-        tm = {"work": "WORK,VOICE", "mobile": "CELL", "fax": "WORK,FAX"}
-        from . import (
-            mctrade_export as _mx,
-        )  # round 21 (skeptic r20 L2): same phone style as CSV/XLSX ('330-555-0142 x12')
+        # round 21 (skeptic r20 L2): same phone style as CSV/XLSX ('330-555-0142 x12')
+        from . import mctrade_export as _mx
 
         v += [f"TEL;TYPE={tm.get(p['type'], 'VOICE')}:{_v(_mx.phone(p['number']) or p['number'])}" for p in f["phones"]]
         if f["website"]:
