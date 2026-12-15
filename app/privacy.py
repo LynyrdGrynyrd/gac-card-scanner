@@ -100,9 +100,8 @@ def _hard_delete(cid, user):
             except Exception:
                 continue
             if isinstance(dd, dict) and h["action"] == "merged_from" and dd.get("card") == cid and dd.get("added"):
-                removed_merged += _unmerge(
-                    x, h["card_id"], dd["added"], cid, dd.get("replaced") or {}
-                )  # the contact details the merge copied over
+                # the contact details the merge copied over
+                removed_merged += _unmerge(x, h["card_id"], dd["added"], cid, dd.get("replaced") or {})
                 pv = targets.get(h["card_id"])
                 targets[h["card_id"]] = (
                     min(h["ts"], pv[0]) if pv else h["ts"],
@@ -161,14 +160,12 @@ def _hard_delete(cid, user):
         for e in x.execute(
             "SELECT id, ts, stored, card_ids, listed_ids FROM exports WHERE stored IS NOT NULL"
         ).fetchall():
-            ids_ = json.loads(e["card_ids"] or "[]") + json.loads(
-                e["listed_ids"] or "[]"
-            )  # v0.4.12 (review F1): left-out cards too
+            # v0.4.12 (review F1): left-out cards too
+            ids_ = json.loads(e["card_ids"] or "[]") + json.loads(e["listed_ids"] or "[]")
             if e["listed_ids"] is None and _listed_in_csv(e["stored"], cid):
                 ids_.append(cid)  # exports made before listed_ids
-            if cid in ids_ or any(
-                t in ids_ and e["ts"] >= targets[t][0] for t in targets
-            ):  # also exports of a merge target made after the merge
+            # also exports of a merge target made after the merge
+            if cid in ids_ or any(t in ids_ and e["ts"] >= targets[t][0] for t in targets):
                 ep = os.path.join(U.EXP, e["stored"])
                 export_files += [ep] + [ep + "." + n for n in U.COMPANION]
                 x.execute("UPDATE exports SET stored=NULL WHERE id=?", (e["id"],))
@@ -283,9 +280,8 @@ def _redact(action, detail):
 def _vals(added):
     out = []
     for k, v in (added or {}).items():
-        if (
-            k == "phones"
-        ):  # also the reformatted forms a later edit/export may show (330-555-0181, +13305550181, digits)
+        # also the reformatted forms a later edit/export may show (330-555-0181, +13305550181, digits)
+        if k == "phones":
             from . import mctrade_export as _mx
 
             for p in v:

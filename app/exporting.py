@@ -28,9 +28,8 @@ def _export_set(status, batch=""):
     if batch:
         sel = [c for c in sel if (mm(c).get("batch") or "__none__") == batch]
     probs = []
-    if (
-        batch
-    ):  # a batch export is only blocked by look-alikes inside the same batch; other people's batches don't block it
+    # a batch export is only blocked by look-alikes inside the same batch; other people's batches don't block it
+    if batch:
         inb = {c["id"] for c in cs if (mm(c).get("batch") or "__none__") == batch}
     for c in sel:  # all batches: look-alikes anywhere in the active queue (pending ones too)
         d = U.dupes(c, cs, metas)
@@ -181,9 +180,8 @@ def same_names(sel, contacts_from=None):
         if n and " " in n:
             by.setdefault(n, []).append(c["id"])
     out = [{"name": n.title(), "cards": ids, "with": "export"} for n, ids in by.items() if len(ids) > 1]
-    if (
-        contacts_from is not None
-    ):  # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
+    # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
+    if contacts_from is not None:
         by = {}
         for c in contacts_from:
             n = U._nm(c["fields"])
@@ -463,9 +461,8 @@ def import_index():
                 _PEOPLE_CACHE[r["id"]] = fk
             # knot 5: the stored file gives today's keys, so a name an older version's key cut short ('Łukasz' -> 'ukasz') is found
             keys = (keys or set()) | (_PEOPLE_CACHE[r["id"]] or set())
-        if (
-            not r["people"] and keys
-        ):  # before v0.4.8 card_ids also listed cards left out of the file: keep only the people in it
+        # before v0.4.8 card_ids also listed cards left out of the file: keep only the people in it
+        if not r["people"] and keys:
             if cs is None:
                 cs = {c["id"]: c for c in store.all_()}
             ids = [i for i in ids if i not in cs or not card_keys(cs[i]) or card_keys(cs[i]) & keys]
@@ -647,16 +644,12 @@ def build_export(
             r["social"] = r["social"]
             a = aud(c)
             w.writerow([safe_cell(x) for x in [r[k] for k in export.COLS] + more(c) + a[1:]])
-        return (
-            ("\ufeff" + b.getvalue()).encode(),
-            "text/csv",
-            _fname("contacts", status, "csv", batch_label),
-        )  # BOM: Excel opens UTF-8 correctly
+        # BOM: Excel opens UTF-8 correctly
+        return (("\ufeff" + b.getvalue()).encode(), "text/csv", _fname("contacts", status, "csv", batch_label))
     if kind == "vcf":
         return export.to_vcard(sel).encode(), "text/vcard", _fname("contacts", status, "vcf", batch_label)
-    if (
-        kind == "xlsx"
-    ):  # MC Trade import file: template columns only, one sheet, one row per person (see mctrade_export.py)
+    # MC Trade import file: template columns only, one sheet, one row per person (see mctrade_export.py)
+    if kind == "xlsx":
         from openpyxl import Workbook
         from . import mctrade_export as mx
 
@@ -720,9 +713,8 @@ def build_export(
 
         body_x = _book(rows)
         fn = _fname("contacts-for-MC-Trade", status, "xlsx", batch_label)
-        rfn = (
-            preview_name(fn) if preview else fn
-        )  # round 10 (coordinator r3 3c): the READ-ME names the files as they are saved
+        # round 10 (coordinator r3 3c): the READ-ME names the files as they are saved
+        rfn = preview_name(fn) if preview else fn
         # companion files (not for import): every non-template column + rows left out, and the READ ME notes
         e = io.StringIO()
         w = csv.writer(e)
@@ -776,9 +768,8 @@ def build_export(
         _imp_ids = {c["id"] for c, _ in rows} | {c["id"] for c, _ in upd}
         _flagged = {c["id"] for c in sel if aud(c)[-1]}
         xb_ids = {}
-        for (
-            c
-        ) in sel:  # cards approved over a cross-batch look-alike warning (coordinator r1 #6): risk of a double import
+        # cards approved over a cross-batch look-alike warning (coordinator r1 #6): risk of a double import
+        for c in sel:
             for h in U.history(c["id"]):
                 if h["action"] == "cross_batch_confirmed":
                     d_ = h.get("detail") if isinstance(h.get("detail"), dict) else {}
@@ -792,9 +783,8 @@ def build_export(
                 if not xb_ids[c["id"]] or (metas.get(c["id"]) or {}).get("dup_resolution") == "keep_both" and not kp_:
                     xb_ids.pop(c["id"])
         tpl_real = source == "GAC template file"
-        cnt_ = mx.counts(
-            res["decisions"]
-        )  # round 22 (mctrade-admin r21 H1): ONE source for every count (README, sign-off, dry run)
+        # round 22 (mctrade-admin r21 H1): ONE source for every count (README, sign-off, dry run)
+        cnt_ = mx.counts(res["decisions"])
         conf_ = [(c["id"], ln) for c in sel for ln in U.confirmed_lines(c["fields"])]
         ovr_ = [c["id"] for c in sel if U._ov(metas.get(c["id"]) or {})]
         # v0.3.2 (newcomer v0.3.1): short and plain; empty/zero lines left out; ONE warning line per card
@@ -897,9 +887,8 @@ def build_export(
         # v0.4.6 #7: ONE 'Ready to import' line (screen, READ-ME, summary sheet, CSV)
         # v0.4.7 #3: rows = clean + to_check (in the file); cards to check that are NOT in the file are counted apart
         _merged_in = {x for t_, ids_ in (res.get("merged") or {}).items() if t_ in _imp_ids for x in ids_}
-        _in_file = (
-            _imp_ids | _merged_in
-        )  # v0.4.8 #1: only these are marked exported (and listed in the export's card_ids)
+        # v0.4.8 #1: only these are marked exported (and listed in the export's card_ids)
+        _in_file = _imp_ids | _merged_in
         _fix = {c["id"] for c, w_ in left if str(w_).startswith("FIX FIRST")}
         _waiting = [i for i in (waiting or []) if i not in _in_file]
         _ready = {
@@ -1050,9 +1039,8 @@ def build_export(
         )
         readme = "\n".join(x for x in readme.split("\n") if x.strip())
         _seen = set()
-        readme = "\n".join(
-            x for x in readme.split("\n") if not x.strip() or not (x in _seen or _seen.add(x))
-        )  # round 24: each warning once
+        # round 24: each warning once
+        readme = "\n".join(x for x in readme.split("\n") if not x.strip() or not (x in _seen or _seen.add(x)))
         comp = {"extra.csv": ("\ufeff" + e.getvalue()).encode(), "readme.txt": readme.encode()}
         if upd:
             comp["updates.xlsx"] = _book(upd)
@@ -1104,9 +1092,8 @@ def build_export(
         # round 9 (mctrade-r6): what each update row would overwrite in MC Trade, old value next to new
         _byid = {str(r_["profile_id"]): r_ for r_ in (crm_source.real() or [])}
         _udiff = []
-        _inhdr = {
-            mx.canonical(h) for h in hdr if h
-        }  # round 13 (mctrade-r8 R2): only columns that are really in the file (no phantom IndWebsite)
+        # round 13 (mctrade-r8 R2): only columns that are really in the file (no phantom IndWebsite)
+        _inhdr = {mx.canonical(h) for h in hdr if h}
         for c_, r_ in upd:
             old_ = _byid.get(str(r_.get("ProfileID"))) or {}
             f_ = c_["fields"]
@@ -1549,9 +1536,8 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         )
     if _batch_refused(batch, request.state.user):
         return JSONResponse({"error": BATCH_MSG, "admin_only": True}, 403)
-    if (
-        preview and not batch and request.state.user.get("role") != "admin"
-    ):  # skeptic R6-1: no all-batches contact dump for reviewers
+    # skeptic R6-1: no all-batches contact dump for reviewers
+    if preview and not batch and request.state.user.get("role") != "admin":
         return JSONResponse(
             {"error": "Choose one batch under “Batch” to preview. Only admins can preview all batches."}, 403
         )
@@ -1569,12 +1555,10 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
     user = request.state.user
     if not preview:
         seen_ = {k: request.query_params.get("seen_" + k) for k in ("template", "contacts", "cards")}
-        _cl = ": cards " + ", ".join(
-            f"#{c['id']}" for c in sel[:500]
-        )  # round 17 (manager r16 L-1): refused rows name the cards
-        if not all(
-            seen_.values()
-        ):  # round 17 (manager r16 M-1, skeptic L1): the sign-off versions are REQUIRED for a real export
+        # round 17 (manager r16 L-1): refused rows name the cards
+        _cl = ": cards " + ", ".join(f"#{c['id']}" for c in sel[:500])
+        # round 17 (manager r16 M-1, skeptic L1): the sign-off versions are REQUIRED for a real export
+        if not all(seen_.values()):
             miss = [k for k, v in seen_.items() if not v]
             auth.alog(
                 user["username"],
@@ -1892,9 +1876,8 @@ def export_companion(eid: int, name: str, request: Request):
     """Companion files of an MC Trade import file: the non-template columns + rows left out, and the READ ME notes."""
     if name not in COMPANION:
         raise HTTPException(404)
-    r = (
-        U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
-    )  # fuzz 2026-10: a huge id was a 500
+    # fuzz 2026-10: a huge id was a 500
+    r = U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
     u = request.state.user
     if r and u["role"] != "admin" and r["username"] != u["username"]:
         return JSONResponse({"error": "Only the person who made this export (or an admin) can download it."}, 403)
@@ -1937,9 +1920,8 @@ def export_history(request: Request):
 
 @U.router.get("/api/exports/{eid}/download")
 def export_again(eid: int, request: Request):
-    r = (
-        U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
-    )  # fuzz 2026-10: a huge id was a 500
+    # fuzz 2026-10: a huge id was a 500
+    r = U.db().execute("SELECT * FROM exports WHERE id=?", (eid,)).fetchone() if 0 < eid < 2**63 else None
     if not r or not r["stored"] or not os.path.isfile(os.path.join(U.EXP, r["stored"])):
         return JSONResponse({"error": "That file is no longer stored. Export again."}, 404)
     u = request.state.user

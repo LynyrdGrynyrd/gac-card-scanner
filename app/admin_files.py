@@ -217,9 +217,8 @@ async def upload_template(request: Request, image: UploadFile = File(...)):
         return JSONResponse({"error": str(e)}, 422)
     dst = mx.TEMPLATE_XLSX
     prev = len([h for h in mx.headers()[0] if h]) if os.path.isfile(dst) else 0
-    tmp = (
-        dst + ".uploading"
-    )  # audit 2026-10 P1 (F03): written in full first; the current template is only replaced after that
+    # audit 2026-10 P1 (F03): written in full first; the current template is only replaced after that
+    tmp = dst + ".uploading"
     with open(tmp, "wb") as fh:
         fh.write(data)
         fh.flush()
@@ -400,9 +399,8 @@ async def upload_contacts(request: Request, image: UploadFile = File(...)):
         if not (e_ == ext and sfx == "")
     ]:
         crm_source.secure_delete(p_)
-    crm_source.write_loader(
-        request.state.user
-    )  # round 11 (mctrade-r7 C1): who loaded it, and when, is shown with the source
+    # round 11 (mctrade-r7 C1): who loaded it, and when, is shown with the source
+    crm_source.write_loader(request.state.user)
     auth.alog(
         u,
         f"settings: uploaded the MC Trade contacts export ({_safe_fname(image.filename)}, {len(rows)} people with a Profile ID); "
@@ -505,9 +503,8 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
     cnt = summ["counts"]
     why = {int(i): w for i, w in view.get("left", [])}
     mcp = summ.get("mc_possible") or {}  # v0.4.3 #4: a possible MC Trade match
-    tc_ = {
-        str(i) for i in summ.get("to_check_ids") or []
-    }  # v0.4.4 #3: the SAME 'To check' set as the screen, Save dialog and READ-ME
+    # v0.4.4 #3: the SAME 'To check' set as the screen, Save dialog and READ-ME
+    tc_ = {str(i) for i in summ.get("to_check_ids") or []}
     filecheck = ""
     tmp = tempfile.mkdtemp(prefix="gac-dryrun-")
     try:

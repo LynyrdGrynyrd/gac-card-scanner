@@ -32,9 +32,8 @@ def _digits(s):
     return re.sub(r"\D", "", s or "")[-10:]
 
 
-@lru_cache(
-    maxsize=65536
-)  # round 13 (reviewer r11): pure string helpers are cached; the queue list called them ~100k times
+# round 13 (reviewer r11): pure string helpers are cached; the queue list called them ~100k times
+@lru_cache(maxsize=65536)
 def fold(s):
     """Round 11 (mctrade-r7 F3): accents are folded before names are compared ('María Délgado' = 'Maria Delgado')."""
     import unicodedata

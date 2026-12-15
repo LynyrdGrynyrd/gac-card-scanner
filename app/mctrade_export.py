@@ -93,9 +93,8 @@ def _read_headers():
         wb = load_workbook(TEMPLATE_XLSX, read_only=True)
         ws = wb.worksheets[0]
         try:
-            for w in (
-                wb.worksheets
-            ):  # an instructions sheet may come first: use the sheet whose header row has IndEmail/AffCode1
+            # an instructions sheet may come first: use the sheet whose header row has IndEmail/AffCode1
+            for w in wb.worksheets:
                 first = [_hnorm(x) for x in next(w.iter_rows(min_row=1, max_row=1, values_only=True), ()) or ()]
                 if "indemail" in first or "affcode1" in first:
                     ws = w
@@ -138,9 +137,8 @@ def clean(s):
 
 
 FORMULA = re.compile(r"^\s*(?:[=@\t\r]|[+-](?![\d\s().-]*\d[\d\s().-]*$))")
-EXT = re.compile(
-    r"\s*,?\s*(?:x|ext\.?|extn\.?|extension|#)\s*[:.]?\s*(\d{1,6})\s*$", re.I
-)  # round 15: also "ext: 4271", ", x4271"
+# round 15: also "ext: 4271", ", x4271"
+EXT = re.compile(r"\s*,?\s*(?:x|ext\.?|extn\.?|extension|#)\s*[:.]?\s*(\d{1,6})\s*$", re.I)
 
 
 def looks_formula(v):
@@ -172,10 +170,8 @@ TEXT_KEYS = (
     "other_address",
     "note",
 )
-LIST_KEYS = (
-    "emails",
-    "social",
-)  # phones are checked too (number text), see content_problems          # social: HTML check only ('@handle' is a normal value there)
+# phones are checked too (number text), see content_problems          # social: HTML check only ('@handle' is a normal value there)
+LIST_KEYS = ("emails", "social")
 INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad]")
 
 
@@ -414,9 +410,8 @@ def _merge_into(g, c, r, why):
             continue
         if not g[2].get(k):
             g[2][k] = v
-        elif (
-            k == "IndTitle" and len(v) > len(g[2][k]) and name_key(g[2][k]) in name_key(v)
-        ):  # 'Regional Head Groundskeeper' beats 'Head Groundskeeper'
+        # 'Regional Head Groundskeeper' beats 'Head Groundskeeper'
+        elif k == "IndTitle" and len(v) > len(g[2][k]) and name_key(g[2][k]) in name_key(v):
             lost.append(f"{k}={g[2][k]}")
             g[2][k] = v
         elif k == "OrgName" and g[2][k] != v and _org(g[2][k]) == _org(v) and _glued(g[2][k]) > _glued(v):
@@ -532,9 +527,8 @@ def build(
     out, merged, conflicts, review, possible, dec = [], {}, [], [], [], {}
     cards = sorted(cards, key=lambda c: -(c.get("decided") or c.get("created") or 0))
 
-    def unconf(
-        c, r
-    ):  # round 23 (mctrade-admin r22 H1): a value only 'confirmed as correct' on THIS card never rides into another card's row
+    # round 23 (mctrade-admin r22 H1): a value only 'confirmed as correct' on THIS card never rides into another card's row
+    def unconf(c, r):
         cf = set(confirmed(c["fields"]) or ())
         if not cf:
             return r
