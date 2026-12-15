@@ -516,9 +516,8 @@ async def p_upload(
     )
     if isinstance(r, Response):
         return r
-    ids = [j["job"] for j in r.get("jobs", []) if j.get("job")] or [
-        r["job"]
-    ]  # round 18: a PDF / multi-card sheet is several cards
+    # round 18: a PDF / multi-card sheet is several cards
+    ids = [j["job"] for j in r.get("jobs", []) if j.get("job")] or [r["job"]]
     with _LOCK:
         v["uploads"] += 1
         v["jobs"].extend(ids)

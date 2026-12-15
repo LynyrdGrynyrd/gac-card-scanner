@@ -14,16 +14,8 @@ ITER = 310_000
 MAX_SESSIONS = int(os.environ.get("GAC_MAX_SESSIONS", "10"))
 SESSION_MAX_HOURS = float(os.environ.get("GAC_SESSION_MAX_HOURS", str(7 * 24)))  # absolute limit, sliding expiry or not
 PUBLIC_PREFIX = ("/static/", "/api/auth/")
-PUBLIC = {
-    "/login",
-    "/setup",
-    "/health",
-    "/favicon.ico",
-    "/privacy",
-    "/api/demo",
-    "/help",
-    "/ui/help",
-}  # v0.4.2 #10: public help
+# v0.4.2 #10: public help
+PUBLIC = {"/login", "/setup", "/health", "/favicon.ico", "/privacy", "/api/demo", "/help", "/ui/help"}
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -135,9 +127,8 @@ def _initials(display):
 
 
 def create_user(username, display, password, role="reviewer", initials=None, must_change=False):
-    if not all(
-        isinstance(x, (str, type(None))) for x in (username, display, initials)
-    ):  # fuzz 2026-10: username: null was a 500
+    # fuzz 2026-10: username: null was a 500
+    if not all(isinstance(x, (str, type(None))) for x in (username, display, initials)):
         raise ValueError("Username, name and initials must be text.")
     username = (username or "").strip().lower()
     if not username or not username.replace(".", "").replace("-", "").replace("_", "").isalnum():
@@ -284,11 +275,8 @@ MAX_BODY = 26 * 1024 * 1024  # one photo (25 MB) + form overhead; checked before
 
 CSRF_COOKIE = "gac_csrf"
 CSRF_HEADER = "x-csrf-token"
-CSRF_EXEMPT = {
-    "/api/auth/login",
-    "/api/auth/setup",
-    "/api/auth/logout",
-}  # no session yet (logout: round 23, the login page may hold a stale CSRF cookie); protected by Origin/Referer
+# no session yet (logout: round 23, the login page may hold a stale CSRF cookie); protected by Origin/Referer
+CSRF_EXEMPT = {"/api/auth/login", "/api/auth/setup", "/api/auth/logout"}
 
 
 def csrf_for(tok):
@@ -391,9 +379,8 @@ async def _route(request: Request, call_next):
     if (p.startswith("/api/admin/") or p.startswith("/sync/")) and u["role"] != "admin":
         return JSONResponse({"error": "Admins only."}, 403)
     resp = await call_next(request)
-    resp.headers["X-GAC-User"] = str(
-        u["id"]
-    )  # lets the page notice when another tab signed this browser in as someone else
+    # lets the page notice when another tab signed this browser in as someone else
+    resp.headers["X-GAC-User"] = str(u["id"])
     return resp
 
 
@@ -555,9 +542,8 @@ def setup(request: Request, body: dict = Body(...)):
 
 @router.post("/api/auth/login")
 def login(request: Request, body: dict = Body(...)):
-    if not isinstance(body.get("username") or "", str) or not isinstance(
-        body.get("password") or "", str
-    ):  # fuzz 2026-10: username: [..] was a 500
+    # fuzz 2026-10: username: [..] was a 500
+    if not isinstance(body.get("username") or "", str) or not isinstance(body.get("password") or "", str):
         return JSONResponse({"error": "Send the username and password as text."}, 422)
     un = (body.get("username") or "").strip().lower()
     ip = _client(request)
@@ -569,9 +555,8 @@ def login(request: Request, body: dict = Body(...)):
     if len(f) >= 5 or per_ip >= 20:
         return JSONResponse({"error": "Too many wrong passwords. Wait 5 minutes or ask an admin to reset it."}, 429)
     r = db().execute("SELECT * FROM users WHERE username=?", (un,)).fetchone()
-    ok = check_pw(
-        body.get("password") or "", r["pw"] if r else _DUMMY_PW
-    )  # same work for unknown names (no timing hint)
+    # same work for unknown names (no timing hint)
+    ok = check_pw(body.get("password") or "", r["pw"] if r else _DUMMY_PW)
     if not r or not r["active"] or not ok:
         f.append(now)
         _fails[(un, ip)] = f
@@ -639,9 +624,8 @@ def add_user(request: Request, body: dict = Body(...)):
 @router.post("/api/admin/users/{uid}")
 def edit_user(uid: int, request: Request, body: dict = Body(...)):
     me = request.state.user
-    r = (
-        db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() if 0 < uid < 2**63 else None
-    )  # fuzz 2026-10: a huge id was a 500
+    # fuzz 2026-10: a huge id was a 500
+    r = db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() if 0 < uid < 2**63 else None
     if not r:
         return JSONResponse({"error": "No such user."}, 404)
     # audit 2026-10 P0-7: every check BEFORE the first write. Returning from inside `with db()` COMMITS what was already

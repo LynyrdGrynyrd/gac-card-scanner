@@ -117,14 +117,12 @@ def norm_phone(p):
         return (p + (f" ext. {ext}" if ext else "")).strip()
     if os.environ.get("DRYRUN_PHONE_STYLE") == "paren":
         return f"({d[:3]}) {d[3:6]}-{d[6:]}" + (f" ext. {ext}" if ext else "")
-    return f"{d[:3]}-{d[3:6]}-{d[6:]}" + (
-        f" x{ext}" if ext else ""
-    )  # same style as the scanner (Admin > Phone format 'gac')
+    # same style as the scanner (Admin > Phone format 'gac')
+    return f"{d[:3]}-{d[3:6]}-{d[6:]}" + (f" x{ext}" if ext else "")
 
 
-GUARD = re.compile(
-    r"^'(?=[=+\-@])"
-)  # the scanner's spreadsheet-formula guard prefixes ' ; in xlsx that ' becomes real data
+# the scanner's spreadsheet-formula guard prefixes ' ; in xlsx that ' becomes real data
+GUARD = re.compile(r"^'(?=[=+\-@])")
 
 
 def unguard(v):
@@ -189,10 +187,8 @@ def read_export(path):
             with open(ep, newline="", encoding="utf-8-sig") as fh:
                 for er in csv.DictReader(fh):
                     er = {k: unguard((v or "").strip()) for k, v in er.items()}
-                    if er.get("InImportFile") in (
-                        "yes",
-                        "updates file",
-                    ):  # keyed by name + email: the scan id belongs to THIS row
+                    # keyed by name + email: the scan id belongs to THIS row
+                    if er.get("InImportFile") in ("yes", "updates file"):
                         em = low((er.get("AllEmails") or "").split(";")[0])
                         extra[(low(er.get("FirstName")), low(er.get("LastName")), em)] = er
                         extra.setdefault((low(er.get("FirstName")), low(er.get("LastName"))), []).append(er)
@@ -205,9 +201,8 @@ def read_export(path):
             if new_layout:
                 fl = (low(r.get("IndFirstName")), low(r.get("IndLastName")))
                 ex = extra.get(fl + (low(r.get("IndEmail")),))
-                if (
-                    ex is None
-                ):  # no email match: only use a name match when it is unambiguous (never guess a card number)
+                # no email match: only use a name match when it is unambiguous (never guess a card number)
+                if ex is None:
                     cand = extra.get(fl) or []
                     ex = cand[0] if len(cand) == 1 else {}
                 for k in (
@@ -577,12 +572,10 @@ def main(argv=None):
     a = ap.parse_args(argv)
     cmap = json.load(open(a.map))
     exports = list(a.export)
-    for f in (
-        a.export
-    ):  # the scanner writes 'update existing' rows to a separate <name>-UPDATES.xlsx: read it too (mctrade-r3 R3-7a)
-        b0 = os.path.splitext(f)[
-            0
-        ]  # the app names it without '-new-' (GAC-MCTrade-new-X.xlsx -> GAC-MCTrade-X-UPDATES.xlsx)
+    # the scanner writes 'update existing' rows to a separate <name>-UPDATES.xlsx: read it too (mctrade-r3 R3-7a)
+    for f in a.export:
+        # the app names it without '-new-' (GAC-MCTrade-new-X.xlsx -> GAC-MCTrade-X-UPDATES.xlsx)
+        b0 = os.path.splitext(f)[0]
         for u in (b0 + "-UPDATES.xlsx", b0.replace("-MCTrade-new-", "-MCTrade-") + "-UPDATES.xlsx"):
             if (
                 f.lower().endswith(".xlsx")

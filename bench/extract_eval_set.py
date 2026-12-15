@@ -30,17 +30,8 @@ from collections import Counter, defaultdict
 from statistics import median
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-GT_KEYS = (
-    "first_name",
-    "last_name",
-    "title",
-    "company",
-    "department",
-    "emails",
-    "phones",
-    "website",
-    "address",
-)  # = app/ui.py GT_KEYS
+# = app/ui.py GT_KEYS
+GT_KEYS = ("first_name", "last_name", "title", "company", "department", "emails", "phones", "website", "address")
 CONF_KEY = {"first_name": "name", "last_name": "name"}  # the parser keeps one confidence for both name parts
 LOW = 0.6  # the review screen's "needs attention" threshold (bench/eval_bench.py calibration uses the same)
 
@@ -296,9 +287,8 @@ def main(argv=None):
         for fn in os.listdir(out):
             if fn.startswith(f"card{r['gt']['card_id']}_") and fn != r["name"] and not fn.endswith(".json"):
                 os.remove(os.path.join(out, fn))
-        shutil.copy2(
-            os.path.join(up, os.path.basename(r["image"])), os.path.join(out, r["name"])
-        )  # copy2: keeps the file date (retention)
+        # copy2: keeps the file date (retention)
+        shutil.copy2(os.path.join(up, os.path.basename(r["image"])), os.path.join(out, r["name"]))
         gt[r["name"]] = r["gt"]
     with open(gp + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(gt, fh, indent=1)

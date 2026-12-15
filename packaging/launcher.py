@@ -11,23 +11,10 @@ import argparse, base64, json, mimetypes, os, secrets, socket, sys, threading, t
 APP = "GAC Card Scanner"
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-IMG_EXT = (
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".heic",
-    ".heif",
-    ".webp",
-    ".tif",
-    ".tiff",
-    ".bmp",
-    ".pdf",
-)  # audit 2026-10: PDFs too (the app reads them)
-MIME = {
-    ".heic": "image/heic",
-    ".heif": "image/heif",
-    ".pdf": "application/pdf",
-}  # mimetypes doesn't know HEIC everywhere
+# audit 2026-10: PDFs too (the app reads them)
+IMG_EXT = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".pdf")
+# mimetypes doesn't know HEIC everywhere
+MIME = {".heic": "image/heic", ".heif": "image/heif", ".pdf": "application/pdf"}
 # audit 2026-10: a folder pick is read into memory and sent to the page as base64, so it is capped
 PICK_MAX_FILES, PICK_MAX_FILE, PICK_MAX_TOTAL = 500, 25 * 1024 * 1024, 300 * 1024 * 1024
 LOG_MAX = 5 * 1024 * 1024
@@ -154,9 +141,8 @@ class Api:
     def open_in_browser(self):
         webbrowser.open(self.url)
 
-    def open_url(
-        self, path
-    ):  # v0.2.1: Help PDF links open in the system browser (webviews can't show/download PDFs reliably)
+    # v0.2.1: Help PDF links open in the system browser (webviews can't show/download PDFs reliably)
+    def open_url(self, path):
         from urllib.parse import urlsplit
 
         path = str(path or "")
@@ -342,9 +328,8 @@ def _open_folder(p):
 
 
 if __name__ == "__main__":
-    if (
-        len(sys.argv) > 1 and sys.argv[1] == "--gac-reader"
-    ):  # v0.3: the capped reader child (PDF/HEIC/OCR), see app/reader.py
+    # v0.3: the capped reader child (PDF/HEIC/OCR), see app/reader.py
+    if len(sys.argv) > 1 and sys.argv[1] == "--gac-reader":
         from app import reader
 
         reader.cli(sys.argv[2:])

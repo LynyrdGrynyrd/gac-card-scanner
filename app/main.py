@@ -29,9 +29,8 @@ async def _lifespan(_app):
         pass
 
 
-app = FastAPI(
-    title="GAC Card Scanner (pilot)", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None
-)  # no public API explorer
+# no public API explorer
+app = FastAPI(title="GAC Card Scanner (pilot)", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 _HELP_PDFS = {
     "Reviewer": "GAC-Card-Scanner-Reviewer-Guide.pdf",
     "Admin": "GAC-Card-Scanner-Admin-Guide.pdf",
@@ -39,10 +38,9 @@ _HELP_PDFS = {
 }  # v0.2.1: the combined guide was split; its old link opens the reviewer guide
 
 
+# round 8 (newcomer r8): the printable guides open in the browser (inline), they are not forced to download
 @app.get("/static/ui/GAC-Card-Scanner-{which}-Guide.pdf", include_in_schema=False)
-def help_pdf(
-    which: str,
-):  # round 8 (newcomer r8): the printable guides open in the browser (inline), they are not forced to download
+def help_pdf(which: str):
     from fastapi.responses import Response
 
     n = _HELP_PDFS.get(which)
@@ -75,9 +73,8 @@ def _body_limit():  # the public demo's smaller per-photo cap counts real bytes 
     return min(_auth.MAX_BODY, _d.max_bytes() + 64 * 1024) if _d.enabled() else _auth.MAX_BODY
 
 
-app.add_middleware(
-    _BodyLimit, limit=_body_limit, headers=_auth.SEC_HEADERS
-)  # added last = runs first, before any body is read
+# added last = runs first, before any body is read
+app.add_middleware(_BodyLimit, limit=_body_limit, headers=_auth.SEC_HEADERS)
 from . import paths
 
 UP = paths.data("uploads")
@@ -163,9 +160,8 @@ def health():
     up = _ai_up()
     from . import updates as _up
 
-    bi = dict(
-        _up.build_info()
-    )  # v0.4.6 #8 (part-timer: two commits): ONE commit, the public release's when this folder came from one
+    # v0.4.6 #8 (part-timer: two commits): ONE commit, the public release's when this folder came from one
+    bi = dict(_up.build_info())
     cm = bi.pop("public_commit", None) or _up.current_commit()
     return {
         "ok": True,

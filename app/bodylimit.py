@@ -42,9 +42,8 @@ class BodyLimit:
 
         async def tracked_send(msg):
             nonlocal started
-            if (
-                over
-            ):  # FastAPI turns an error while parsing the body into its own 400: answer 413 instead, drop the rest
+            # FastAPI turns an error while parsing the body into its own 400: answer 413 instead, drop the rest
+            if over:
                 if msg["type"] == "http.response.start" and not started:
                     started = True
                     await self._refuse(scope, receive, send)

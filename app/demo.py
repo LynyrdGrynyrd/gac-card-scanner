@@ -52,15 +52,10 @@ def is_upload(p):
     return p in UPLOAD_PATHS or (p.startswith("/api/cards/") and p.endswith("/back"))
 
 
-BLOCKED_PREFIX = (
-    "/api/admin/",
-    "/api/phone/",
-)  # audit 2026-10 P1: no phone pairing (it would show the container's LAN address)
-BLOCKED = {
-    "/api/me/password",
-    "/api/auth/setup",
-    "/api/jobs/cancel",
-}  # one shared login: a visitor could cancel everyone's uploads
+# audit 2026-10 P1: no phone pairing (it would show the container's LAN address)
+BLOCKED_PREFIX = ("/api/admin/", "/api/phone/")
+# one shared login: a visitor could cancel everyone's uploads
+BLOCKED = {"/api/me/password", "/api/auth/setup", "/api/jobs/cancel"}
 
 _STATE = {"last_wipe": 0.0}
 _LOCK = threading.Lock()
@@ -90,9 +85,9 @@ def _login_box():
 def page(path, login=False):
     """The static page with the demo banner (and the demo login on the sign-in page) inserted."""
     from fastapi.responses import HTMLResponse
-    from . import (
-        auth,
-    )  # v0.2.1: same ?v=<fingerprint> asset URLs as the normal pages (else ui.js reloads itself in a loop)
+
+    # v0.2.1: same ?v=<fingerprint> asset URLs as the normal pages (else ui.js reloads itself in a loop)
+    from . import auth
 
     s = auth.versioned_html(path).body.decode("utf-8")
     s = s.replace("<body>", "<body>" + _banner(), 1)
