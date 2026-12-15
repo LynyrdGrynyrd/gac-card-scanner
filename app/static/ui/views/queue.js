@@ -656,6 +656,15 @@ async function bulk_(status, btn, ids) {
   const preHtml = line.length ? `<ul>${line.join("")}</ul>` : "";
   const restN = pre ? (pre.would_approve || []).filter(i => !lk0.some(w => w.id === i)).length : 0;
   const goN = pre ? (pre.would_approve || []).length : ids.length; // round 16 (newcomer r15 #1): the button counts what really happens
+  let goBtns = [];
+  if (lk0.length)
+    goBtns = [
+      ...(restN
+        ? [{label: `Approve the other ${restN}, leave the look-alikes pending`, cls: "ok", value: "rest"}]
+        : []),
+      {label: allN17(goN), value: "goxb"},
+    ];
+  else if (goN) goBtns = [{label: `${verb} ${goN}`, cls: status === "approved" ? "ok" : "danger", value: "go"}];
   const r = await ask({
     title:
       pre && !goN
@@ -665,16 +674,7 @@ async function bulk_(status, btn, ids) {
       preHtml +
       `<details class="more small"><summary>More</summary><p>As reviewer <b>${esc(who())}</b>.</p>${whose}</details>`,
     buttons: [
-      ...(lk0.length
-        ? [
-            ...(restN
-              ? [{label: `Approve the other ${restN}, leave the look-alikes pending`, cls: "ok", value: "rest"}]
-              : []),
-            {label: allN17(goN), value: "goxb"},
-          ]
-        : goN
-          ? [{label: `${verb} ${goN}`, cls: status === "approved" ? "ok" : "danger", value: "go"}]
-          : []),
+      ...goBtns,
       ...(oth.length && mineSel.length ? [{label: `${verb} only my ${mineSel.length}`, value: "mine"}] : []),
       ...(decided.length ? [{label: `${verb}, but leave already-decided cards alone`, value: "pendingonly"}] : []),
       {label: "Cancel", value: null, primary: true, focus: true},
