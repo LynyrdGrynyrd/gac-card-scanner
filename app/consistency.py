@@ -262,10 +262,9 @@ def check(f):
             _adj(conf, "website", +0.1)
             notes["email_web"] = "match"
         elif s >= 0.75:
-            _adj(conf, "emails", -1, floor=0.45)
-            conf["emails"] = min(conf.get("emails") or 0.45, 0.45) if conf.get("emails") is not None else None
-            _adj(conf, "website", -1, floor=0.45)
-            conf["website"] = min(conf.get("website") or 0.45, 0.45) if conf.get("website") is not None else None
+            for k in ("emails", "website"):
+                _adj(conf, k, -1, floor=0.45)
+                conf[k] = min(conf.get(k) or 0.45, 0.45) if conf.get(k) is not None else None
             flags.append(
                 {
                     "code": "email_web_typo",
