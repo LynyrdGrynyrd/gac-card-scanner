@@ -3173,14 +3173,17 @@ def _ai_worker_step():
         det = json.loads(m.get("ai_detail") or "{}")
     except Exception:
         c, m, det = None, {}, {}
-    why_skip = None
+    manual = bool(det.get("manual"))
     if not c or c["status"] != "pending":
         why_skip = "the card was already decided"
-    manual = bool(det.get("manual"))
-    if not why_skip and not manual and m.get("exported"):
+    elif manual:
+        why_skip = None
+    elif m.get("exported"):
         why_skip = "the card was already exported"
-    elif not why_skip and not manual and time.time() - (det.get("queued_at") or time.time()) > AI_MAX_WAIT:
+    elif time.time() - (det.get("queued_at") or time.time()) > AI_MAX_WAIT:
         why_skip = "the AI was busy for too long"
+    else:
+        why_skip = None
     if why_skip:
         if c:
             set_meta(cid, ai_status="skipped", ai_detail=json.dumps({"why": why, "note": why_skip}))
@@ -3200,20 +3203,23 @@ def ai_progress(cid):
     """Where a card is in the AI line and how long a check usually takes."""
     w = AI_WAIT.get(cid)
     typical = round(sum(AI_TIMES) / len(AI_TIMES)) if AI_TIMES else None
-    ahead = sum(1 for v in list(AI_WAIT.values()) if w and v < w) if w else 0
+    ahead = sum(1 for v in list(AI_WAIT.values()) if v < w) if w else 0
     run_for = round(time.time() - AI_RUNNING["since"]) if AI_RUNNING.get("since") else 0
     busy = run_for > max(2 * (typical or 45), 120)  # the model is slow right now (e.g. shared with other jobs)
     t = typical or 60  # round 14: same default as the header (measured ~1 card/min on the pilot box)
     if w:
         # waiting: line ahead + the running one + itself
         eta = ahead * t + (max(5, t - run_for) if AI_RUNNING.get("since") else 0) + t
+        position = ahead + 1
     elif AI_RUNNING.get("cid") == cid:
         eta = max(5, t - run_for)
+        position = 0
     else:
         eta = None
+        position = None
     return {
         "ahead": ahead,
-        "position": (ahead + 1) if w else (0 if AI_RUNNING.get("cid") == cid else None),
+        "position": position,
         "typical_seconds": typical,
         "eta_seconds": round(eta) if eta is not None else None,
         "busy": busy,
@@ -3267,7 +3273,7 @@ def ai_reason(f):
     def _proven(x):
         try:
             if x == "emails":
-                d_ = re.sub(r"^[a-z]+://", "", str(f.get("website") or "").lower()).split("/")[0].removeprefix("www.")
+                d_ = _site_domain(str(f.get("website") or ""))
                 return (
                     bool(d_)
                     and bool(f.get("emails"))
@@ -3580,13 +3586,12 @@ def _ai_run(cid, why):
         # technical detail: console only
         print(f"AI check error on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
         # round 20 (a): never show 'URLError Errno 111' on a card
-        msg = (
-            "The AI was too busy to answer. Nothing changed. Try again later."
-            if slow
-            else AI_OFF
-            if refused
-            else "The AI check hit a problem. Nothing changed. Scanning still works."
-        )
+        if slow:
+            msg = "The AI was too busy to answer. Nothing changed. Try again later."
+        elif refused:
+            msg = AI_OFF
+        else:
+            msg = "The AI check hit a problem. Nothing changed. Scanning still works."
         n = AI_RETRIES.get(cid, 0)
         if refused and n < 3:  # round 7: the AI server restarting -> retry by itself, and say so
             AI_RETRIES[cid] = n + 1
@@ -3750,10 +3755,9 @@ def _ai_decide(cid, request, body):
             },
             409,
         )
-    if fields and payload_problems(fields):
-        return JSONResponse(
-            {"error": "The AI value can't be used: " + "; ".join(payload_problems(fields).values()), "need": "fix"}, 422
-        )
+    bad = payload_problems(fields)
+    if bad:
+        return JSONResponse({"error": "The AI value can't be used: " + "; ".join(bad.values()), "need": "fix"}, 422)
     # record_only: the browser put the value in the form; the person saves it
     if fields and not body.get("record_only"):
         r = _update(cid, request, {"fields": fields, "note": c.get("note")}, internal=True)
@@ -3766,9 +3770,9 @@ def _ai_decide(cid, request, body):
     except Exception:
         rej = {}
     for k, ch in made.items():
-        if ch == "reject" and not str(src.get(k, "")).startswith("edited"):
-            src[k] = "confirmed:" + rv
         if ch == "reject":
+            if not str(src.get(k, "")).startswith("edited"):
+                src[k] = "confirmed:" + rv
             rej[k] = diff[k]["to"]
     set_meta(cid, ai_rejected=json.dumps(rej))
     set_meta(cid, field_sources=json.dumps(src))
@@ -3852,13 +3856,9 @@ def validate_api(request: Request, body: dict = Body(...)):
         pass
     hard = hard_errors(f)
     adm = (getattr(request.state, "user", None) or {}).get("role") == "admin"
-    over = [k for k in overridable(f) if k in hard and (adm or k not in ADMIN_OVERRIDE)]
-    return {
-        "errors": validate(f),
-        "hard": hard,
-        "overridable": over,
-        "admin_can": [k for k in overridable(f) if k in hard],
-    }  # v0.4.7 #4: what an admin could confirm
+    admin_can = [k for k in overridable(f) if k in hard]  # v0.4.7 #4: what an admin could confirm
+    over = [k for k in admin_can if adm or k not in ADMIN_OVERRIDE]
+    return {"errors": validate(f), "hard": hard, "overridable": over, "admin_can": admin_can}
 
 
 @router.post("/api/cards/{cid}/confirm-correct")
@@ -4034,15 +4034,10 @@ def na_reason(hard, f=None):
             cv = clip(v, max(8, 38 - len(bad_[-1]))).rstrip("…").rstrip() + " … " + bad_[-1]
         return LABEL.get(fk, fk) + f" “{cv}”"
 
-    return (
-        ", ".join(dict.fromkeys(one(k) for k in hard))
-        + ": "
-        + (
-            "looks misread"
-            if all("misread" in str(v) or "missing" in str(v) for v in hard.values())
-            else "check the photo"
-        )
-    )
+    fields_ = ", ".join(dict.fromkeys(one(k) for k in hard))
+    if all("misread" in str(v) or "missing" in str(v) for v in hard.values()):
+        return fields_ + ": looks misread"
+    return fields_ + ": check the photo"
 
 
 def na_settle(cid, who="system"):
@@ -4067,13 +4062,14 @@ def na_sweep():
     """v0.4.8 #6 (mctrade-admin: #906 still counted in "4 waiting for admin"): at start, flags with nothing left to confirm come off."""
     n = 0
     try:
-        for (cid,) in (
+        rows = (
             db()
             .execute(
                 "SELECT m.card_id FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.needs_admin IS NOT NULL AND c.status='pending'"
             )
             .fetchall()
-        ):
+        )
+        for (cid,) in rows:
             with WRITE_LOCK, store.tx():
                 if na_settle(cid):
                     n += 1
