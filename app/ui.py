@@ -932,29 +932,28 @@ def attention(c, d, cards=None, names=None):
     # round 22: ONE line for 'hard to read' and 'missing' (they used to be several lines)
     lows_ = [k for k in low_fields(f, _src) if k not in v and k not in hard_f]
     # round 13 (reviewer r11): decided cards keep their checks and hints (a rejected card no longer turns "Looks good")
-    if True:   # re-checked live, so a fix by the reviewer clears it
-        from . import consistency
-        import copy as _cp
-        for fl in consistency.check(_cp.deepcopy(f))[1]: r.append({"code": "consistency", "field": fl["fields"][0], "text": fl["text"]})
-    if True:
-        try:
-            from . import plausibility
-            for sg in plausibility.check(json.loads(json.dumps(f))):
-                if sg.get("field") in hard_f: continue   # round 21: never 'Suggestion' AND 'blocks' for one value
-                if sg.get("field") in valid_confirmations(f): continue   # round 24 (coordinator r23): a confirmed value gets no second note
-                if sg.get("field") in {x_.get("field") for x_ in r if x_.get("code") == "hint"}: continue   # round 24 (newcomer r23 'CoffeeCo' twice): one note per field
-                r.append({"code": "hint", "field": sg.get("field"), "text": "Suggestion: " + (sg.get("text") or ""), "suggestion": sg.get("suggestion")})
-        except Exception: pass
-    if True:   # round 7 (coordinator r1 #4): 'Looks good' needs company, email and website
-        miss = [LABEL[k] for k in ("company", "emails", "website") if not (f.get(k) if k != "emails" else [e for e in f.get("emails") or [] if e])]
-        if not [p_ for p_ in f.get("phones") or [] if (p_.get("number") or "").strip()]: miss.append(LABEL.get("phones", "Phone"))   # round 14 (coordinator r6 #5)
-        parts_ = ([f"Hard to read: {', '.join(LABEL.get(k, k) for k in lows_)}"] if lows_ else []) + (["Missing: " + ", ".join(miss)] if miss else [])
-        if parts_:
-            r.append({"code": "low" if lows_ else "missing", "field": lows_[0] if lows_ else ("company" if "Company" in miss else "emails" if "Email" in miss else "website"),
-                      "fields": lows_, "text": " · ".join(parts_) + ". Check the photo."})   # round 23: shorter
-        t_ = str(f.get("title") or "").strip()   # round 22: a job title that stops mid-phrase ('Director of', 'Sales &')
-        if t_ and "title" not in hard_f and re.search(r"(?:[&,/+-]|\b(?:of|and|for|the|to|in|at|&amp))$", t_, re.I):
-            r.append({"code": "hint", "field": "title", "text": f"Suggestion: Job title “{t_}” looks cut off. Check the photo."})
+    # re-checked live, so a fix by the reviewer clears it
+    from . import consistency
+    import copy as _cp
+    for fl in consistency.check(_cp.deepcopy(f))[1]: r.append({"code": "consistency", "field": fl["fields"][0], "text": fl["text"]})
+    try:
+        from . import plausibility
+        for sg in plausibility.check(json.loads(json.dumps(f))):
+            if sg.get("field") in hard_f: continue   # round 21: never 'Suggestion' AND 'blocks' for one value
+            if sg.get("field") in valid_confirmations(f): continue   # round 24 (coordinator r23): a confirmed value gets no second note
+            if sg.get("field") in {x_.get("field") for x_ in r if x_.get("code") == "hint"}: continue   # round 24 (newcomer r23 'CoffeeCo' twice): one note per field
+            r.append({"code": "hint", "field": sg.get("field"), "text": "Suggestion: " + (sg.get("text") or ""), "suggestion": sg.get("suggestion")})
+    except Exception: pass
+    # round 7 (coordinator r1 #4): 'Looks good' needs company, email and website
+    miss = [LABEL[k] for k in ("company", "emails", "website") if not (f.get(k) if k != "emails" else [e for e in f.get("emails") or [] if e])]
+    if not [p_ for p_ in f.get("phones") or [] if (p_.get("number") or "").strip()]: miss.append(LABEL.get("phones", "Phone"))   # round 14 (coordinator r6 #5)
+    parts_ = ([f"Hard to read: {', '.join(LABEL.get(k, k) for k in lows_)}"] if lows_ else []) + (["Missing: " + ", ".join(miss)] if miss else [])
+    if parts_:
+        r.append({"code": "low" if lows_ else "missing", "field": lows_[0] if lows_ else ("company" if "Company" in miss else "emails" if "Email" in miss else "website"),
+                  "fields": lows_, "text": " · ".join(parts_) + ". Check the photo."})   # round 23: shorter
+    t_ = str(f.get("title") or "").strip()   # round 22: a job title that stops mid-phrase ('Director of', 'Sales &')
+    if t_ and "title" not in hard_f and re.search(r"(?:[&,/+-]|\b(?:of|and|for|the|to|in|at|&amp))$", t_, re.I):
+        r.append({"code": "hint", "field": "title", "text": f"Suggestion: Job title “{t_}” looks cut off. Check the photo."})
     if d["unresolved_queue"]: r.append({"code": "dup_queue", "text": "May be the same person as card " + _ids10(x['card_id'] for x in d["open"] if x["blocking"])})
     # round 11 (reviewer r10 blocker 2): 'Looks good' never shows while a card has ANY open look-alike or MC Trade match
     # round 17 (reviewer r16 NO-GO #1): a same-batch look-alike that no longer blocks (it, or this card, was rejected) gets

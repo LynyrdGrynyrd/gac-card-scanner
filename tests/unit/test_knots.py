@@ -81,3 +81,11 @@ def test_privacy_clears_export_and_phone_state_through_their_owners(env):
         assert "10.11.0.1" not in phone._BAD and "10.11.0.2" in phone._BAD
     finally:
         for ip in ("10.11.0.1", "10.11.0.2"): phone._BAD.pop(ip, None)
+
+
+def test_no_switched_off_conditions():
+    """Knot 12: 'if True:' blocks and 'and False' / 'or True' clauses were left over from old switches. None come back."""
+    import glob, re
+    hits = [f"{os.path.basename(p)}:{i}" for p in glob.glob(os.path.join(ROOT, "app", "*.py"))
+            for i, ln in enumerate(open(p, encoding="utf-8"), 1) if re.search(r"\bif (True|False):|\band False\b|\bor True\b", ln.split("  #")[0])]
+    assert not hits, hits

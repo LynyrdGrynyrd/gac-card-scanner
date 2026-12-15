@@ -97,7 +97,7 @@ ACRONYMS = {"CEO", "CFO", "COO", "CTO", "CIO", "CMO", "CRO", "CPO", "CISO", "SVP
             "PLLC", "PC", "USA", "CPA", "MBA", "CFP", "RN", "MD", "DDS", "ESQ", "PE", "AIA", "UPS", "IBM", "GAC", "NASA", "OSU", "UA"}
 def _tc(s):
     # round 22 (reviewer r21): job-title acronyms such as CFO stay in capitals ('Cfo' was a misread look)
-    return " ".join(w if re.sub(r"[^A-Z]", "", w) in ACRONYMS and w.isupper() else w.capitalize() if (w.isupper() and len(w) > 2 and not re.search(r"\d", w)) or (w.isupper() and len(w) <= 2 and w.isalpha() and False) else w for w in s.split()) if s.isupper() else s
+    return " ".join(w if re.sub(r"[^A-Z]", "", w) in ACRONYMS and w.isupper() else w.capitalize() if (w.isupper() and len(w) > 2 and not re.search(r"\d", w)) else w for w in s.split()) if s.isupper() else s
 
 _LOOK = re.compile(r"(?<![A-Za-z])[\(\d][\dOoIl|()\-. ]{6,}\d(?![A-Za-z])")
 def fix_phone_lookalikes(ln):
@@ -221,7 +221,7 @@ def parse(text: str, meta=None) -> dict:
         if COUNTRY.search(l) and len(l.split()) <= 6: return 2
         if STREET.search(l): return 1
         return 0
-    kinds = [addr_kind(i) if i not in used or i in [j for j in range(n) if f["phones"] and False] else 0 for i in range(n)]
+    kinds = [addr_kind(i) if i not in used else 0 for i in range(n)]
     for i in range(n):  # lines used only for a phone may still hold an address ("100 Main St. Akron, OH 44308 330/555-0100")
         if kinds[i] == 0 and i in used and "@" not in lines[i] and (US_ZIP.search(lines[i]) or STREET.search(lines[i])) and not LABEL.match(lines[i]):
             kinds[i] = addr_kind(i)
@@ -431,7 +431,7 @@ def parse(text: str, meta=None) -> dict:
             for L in (len(nm), len(nm) + 1, len(nm) - 1):
                 hit = max(((SequenceMatcher(None, nm, lp[j:j+L]).ratio(), lp[j:j+L]) for j in range(0, max(1, len(lp) - L + 1))), default=(0, ""))
                 if hit[0] >= 0.75 and len(hit[1]) >= 3 and (lp.startswith(hit[1]) or lp.endswith(hit[1]) or lp[1:].startswith(hit[1])):
-                    f[key] = hit[1].capitalize() if not f[key][1:].islower() or True else f[key]; break
+                    f[key] = hit[1].capitalize(); break
     # repair OCR'd emails whose '@' was read as a letter ("mvillaabenson.com"), using known name/domain evidence
     if not f["emails"]:
         known = [x.lower() for x in (f["first_name"], f["last_name"]) if len(x) >= 3]
