@@ -148,9 +148,11 @@ def merge(f, v, ocr_text):
             conf[k] = 0.95
             continue
         take = False
+        # the department guard; f's title and company do not change within this iteration
+        dept_ok = k == "department" and _dept_ok(vv, f.get("title") or "", f.get("company") or "", g("title"))
         if not rv:
             take = sup >= 0.5 or k == "company"
-            if k == "department" and not _dept_ok(vv, f.get("title") or "", f.get("company") or "", g("title")):
+            if k == "department" and not dept_ok:
                 take = False
             elif k == "department" and not P.DEPT.search(vv) and sup < 0.8:
                 take = False
@@ -158,34 +160,25 @@ def merge(f, v, ocr_text):
                 not P.TITLE.search(vv) or _nu(vv) in (_nu(f.get("company")), _nu(f.get("credentials")))
             ):
                 take = False
-        elif (
-            k == "department"
-            and _dept_ok(vv, f.get("title") or "", f.get("company") or "", g("title"))
-            and (
-                _nu(rv) in (_nu(f.get("title")), _nu(f.get("company")))
-                or (not P.DEPT.search(rv) and P.TITLE.search(rv))
-            )
+        elif dept_ok and (
+            _nu(rv) in (_nu(f.get("title")), _nu(f.get("company"))) or (not P.DEPT.search(rv) and P.TITLE.search(rv))
         ):
             take = True  # rules put the title/company in the department slot
         elif _nu(rv) in _nu(vv) and prefer_longer and sup >= 0.6:
             take = True
-        elif (conf.get(k) or 0) < 0.6 and (
-            sup >= 0.5
-            if k != "department"
-            else (_dept_ok(vv, f.get("title") or "", f.get("company") or "", g("title")) and sup >= 0.8)
-        ):
+        elif (conf.get(k) or 0) < 0.6 and ((k != "department" and sup >= 0.5) or (dept_ok and sup >= 0.8)):
             take = True
         elif k == "company" and (sup < 0.5 or not vv.isascii()) and (conf.get(k) or 0) < 0.8:
             take = True
         if take:
             f[k] = vv
             src[k] = "vlm"
-            conf[k] = (
-                0.8
-                if (k != "department" and sup >= 0.8)
-                or (k == "department" and _dept_ok(vv, f.get("title") or "", f.get("company") or "", g("title")))
-                else (0.6 if sup >= 0.5 else 0.5)
-            )
+            if (k != "department" and sup >= 0.8) or dept_ok:
+                conf[k] = 0.8
+            elif sup >= 0.5:
+                conf[k] = 0.6
+            else:
+                conf[k] = 0.5
         else:
             conf[k] = min(conf.get(k) or 0.7, 0.55) if (k != "department" and sup >= 0.6) else conf.get(k)
     # fill a blank department from the VLM when the guard passes (even if rules already had a value that was a title)
