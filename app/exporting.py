@@ -1333,9 +1333,7 @@ def waiting_ids(batch=""):
     return sorted(
         c["id"]
         for c in cs_
-        if c["status"] == "pending"
-        and (m_.get(c["id"]) or {}).get("needs_admin")
-        and (not batch or ((m_.get(c["id"]) or {}).get("batch") or "__none__") == batch)
+        if c["status"] == "pending" and (m_.get(c["id"]) or {}).get("needs_admin") and _in_batch(m_.get(c["id"]), batch)
     )
 
 
@@ -1525,9 +1523,8 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
             miss = [k for k, v in seen_.items() if not v]
             auth.alog(
                 user["username"],
-                f"refused export ({kind}, "
-                + (f"batch {batch}" if batch else "all batches")
-                + "): sent without the sign-off versions ("
+                _refused_prefix(kind, batch)
+                + "sent without the sign-off versions ("
                 + ", ".join("seen_" + k for k in miss)
                 + "); nothing was exported"
                 + _cl,
@@ -1543,24 +1540,18 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         now_ = export_versions(sel)
         drift = [k for k, v in seen_.items() if v and v != now_[k]]
         if drift:
-            words = {
-                "template": "the MC Trade template",
-                "contacts": "the MC Trade contacts file",
-                "cards": "the cards (edited, approved or rejected)",
-            }
             auth.alog(
                 user["username"],
-                f"refused export ({kind}, "
-                + (f"batch {batch}" if batch else "all batches")
-                + "): changed since the sign-off was shown: "
-                + ", ".join(words[k] for k in drift)
+                _refused_prefix(kind, batch)
+                + "changed since the sign-off was shown: "
+                + ", ".join(_DRIFT_WORDS[k] for k in drift)
                 + "; nothing was exported"
                 + _cl,
             )
             return JSONResponse(
                 {
                     "error": "Since you opened the export sign-off, "
-                    + " and ".join(words[k] for k in drift)
+                    + " and ".join(_DRIFT_WORDS[k] for k in drift)
                     + " changed. Nothing was exported: check the sign-off again, then export.",
                     "need": "stale_review",
                     "changed": drift,
@@ -1571,17 +1562,16 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         xkey = "batch:" + (batch or "__all__")
         busy_ = _export_claim(xkey, {c["id"] for c in sel}, user["username"])
         if busy_:
+            since = time.strftime("%H:%M:%S", time.localtime(busy_["since"]))
             auth.alog(
                 user["username"],
-                f"refused export ({kind}, "
-                + (f"batch {batch}" if batch else "all batches")
-                + f"): another export of these cards was running (started by {busy_['by']} at {time.strftime('%H:%M:%S', time.localtime(busy_['since']))}); nothing was exported"
+                _refused_prefix(kind, batch)
+                + f"another export of these cards was running (started by {busy_['by']} at {since}); nothing was exported"
                 + _cl,
             )
-        if busy_:
             return JSONResponse(
                 {
-                    "error": f"Another export of these cards is running right now (started by {busy_['by']} at {time.strftime('%H:%M:%S', time.localtime(busy_['since']))}). Nothing was exported: wait for it to finish, then check the export history before exporting again.",
+                    "error": f"Another export of these cards is running right now (started by {busy_['by']} at {since}). Nothing was exported: wait for it to finish, then check the export history before exporting again.",
                     "need": "export_busy",
                 },
                 409,
@@ -1590,6 +1580,7 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
             return _do_export_real(kind, request, status, batch, sel, metas, user, seen_)
         finally:
             _export_release(xkey)
+    # only a preview gets here: a real export returned above
     blabel = next(((metas.get(c["id"]) or {}).get("batch_label") or "" for c in sel), "") if batch else ""
     res = build_export(
         kind,
@@ -1606,11 +1597,12 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
     )
     body, mt, fn = res[:3]
     extras = res[3] if len(res) > 3 else {}
-    view = res[4].pop("_view", None) if len(res) > 4 else None
+    view, summ_h = None, {}
     if len(res) > 4:
+        view = res[4].pop("_view", None)
         res[4].pop("people", None)
-    summ_h = {"X-Summary": json.dumps(res[4])} if len(res) > 4 else {}
-    if preview and view is not None and request.query_params.get("view") == "1":  # on-screen preview (no file)
+        summ_h = {"X-Summary": json.dumps(res[4])}
+    if view is not None and request.query_params.get("view") == "1":  # on-screen preview (no file)
         auth.alog(
             user["username"],
             f"viewed the PREVIEW of the MC Trade files on screen ({len(sel)} {U._s(len(sel), 'card')}"
@@ -1619,57 +1611,61 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
             + ", ".join(f"#{c['id']}" for c in sel[:500]),
         )
         return view | res[4] | {"versions": export_versions(sel)}
-    if preview:
-        fn = preview_name(fn)
-        if request.query_params.get("companion") and request.query_params["companion"] not in extras:  # mctrade-r5 F1
-            return JSONResponse(
-                {"error": "There is no such file in this export (for example no update rows, so no UPDATES file)."}, 404
-            )
-        nm_ = request.query_params.get("companion") or "main file"
-        auth.alog(
-            user["username"],
-            f"downloaded the PREVIEW {kind} ({nm_}) of {len(sel)} {U._s(len(sel), 'card')}, {FILTERS.get(status, status)}"
-            + (f", batch {blabel or batch}" if batch else ", all batches")
-            + ": "
-            + ", ".join(f"#{c['id']}" for c in sel[:500])
-            + ("…" if len(sel) > 500 else ""),
+    fn = preview_name(fn)
+    if request.query_params.get("companion") and request.query_params["companion"] not in extras:  # mctrade-r5 F1
+        return JSONResponse(
+            {"error": "There is no such file in this export (for example no update rows, so no UPDATES file)."}, 404
         )
-        hdrs = {
-            "Content-Disposition": f'attachment; filename="{fn}"',
-            "X-Card-Count": str(len(sel)),
-            "X-Preview": "1",
-            "X-Companions": ",".join(extras),
-        } | summ_h
-        if request.query_params.get("companion"):
-            nm = request.query_params["companion"]
-            mt2, suf = COMPANION[nm]
-            return Response(
-                extras[nm],
-                media_type=mt2,
-                headers=hdrs | {"Content-Disposition": f'attachment; filename="{comp_name(fn, suf)}"'},
-            )
-        return Response(body, media_type=mt, headers=hdrs)
-    raise AssertionError("unreachable")
+    nm_ = request.query_params.get("companion") or "main file"
+    auth.alog(
+        user["username"],
+        f"downloaded the PREVIEW {kind} ({nm_}) of {len(sel)} {U._s(len(sel), 'card')}, {FILTERS.get(status, status)}"
+        + (f", batch {blabel or batch}" if batch else ", all batches")
+        + ": "
+        + ", ".join(f"#{c['id']}" for c in sel[:500])
+        + ("…" if len(sel) > 500 else ""),
+    )
+    hdrs = {
+        "Content-Disposition": f'attachment; filename="{fn}"',
+        "X-Card-Count": str(len(sel)),
+        "X-Preview": "1",
+        "X-Companions": ",".join(extras),
+    } | summ_h
+    if request.query_params.get("companion"):
+        nm = request.query_params["companion"]
+        mt2, suf = COMPANION[nm]
+        return Response(
+            extras[nm],
+            media_type=mt2,
+            headers=hdrs | {"Content-Disposition": f'attachment; filename="{comp_name(fn, suf)}"'},
+        )
+    return Response(body, media_type=mt, headers=hdrs)
+
+
+_DRIFT_WORDS = {
+    "template": "the MC Trade template",
+    "contacts": "the MC Trade contacts file",
+    "cards": "the cards (edited, approved or rejected)",
+}
+
+
+def _refused_prefix(kind, batch):
+    """Start of the audit row for an export that was refused: 'refused export (xlsx, batch b1): '."""
+    return f"refused export ({kind}, " + (f"batch {batch}" if batch else "all batches") + "): "
 
 
 def _stale_export(kind, batch, user, sel, changed, now_, when):
-    words = {
-        "template": "the MC Trade template",
-        "contacts": "the MC Trade contacts file",
-        "cards": "the cards (edited, approved or rejected)",
-    }
     auth.alog(
         user["username"],
-        f"refused export ({kind}, "
-        + (f"batch {batch}" if batch else "all batches")
-        + f"): changed {when}: "
-        + ", ".join(words[k] for k in changed)
+        _refused_prefix(kind, batch)
+        + f"changed {when}: "
+        + ", ".join(_DRIFT_WORDS[k] for k in changed)
         + "; nothing was exported: cards "
         + ", ".join(f"#{c['id']}" for c in sel[:500]),
     )
     return JSONResponse(
         {
-            "error": f"{' and '.join(words[k] for k in changed).capitalize()} changed {when}. Nothing was exported: check the sign-off again, then export.",
+            "error": f"{' and '.join(_DRIFT_WORDS[k] for k in changed).capitalize()} changed {when}. Nothing was exported: check the sign-off again, then export.",
             "need": "stale_review",
             "changed": changed,
             "now": now_,
@@ -1716,10 +1712,11 @@ def _do_export_real(kind, request, status, batch, sel, metas, user, seen=None):
     )
     body, mt, fn = res[:3]
     extras = res[3] if len(res) > 3 else {}
+    people_, infile = [], {c["id"] for c in sel}
     if len(res) > 4:
         res[4].pop("_view", None)
-    people_ = res[4].pop("people", []) if len(res) > 4 else []  # stored with the export, not sent back in a header
-    infile = set(res[4]["in_file_ids"]) if len(res) > 4 else {c["id"] for c in sel}
+        people_ = res[4].pop("people", [])  # stored with the export, not sent back in a header
+        infile = set(res[4]["in_file_ids"])
     if kind == "xlsx" and len(res) > 4 and not res[4]["ready"]["rows"]:
         # v0.4.8 #1: nothing new to import: no IMPORT-ME file, no export row, nothing marked exported
         auth.alog(
@@ -1869,7 +1866,6 @@ def export_history(request: Request):
         d["filter_text"] = FILTERS.get(d["filter"], d["filter"])
         d["own"] = d["username"] == u["username"]
         d["mine"] = u["role"] == "admin" or d["own"]
-        d["available"] = d["available"] and d["mine"]
         if not d["mine"]:
             continue  # v0.4.3 #8 (mctrade-admin): a reviewer sees only their own export history
         d["companions"] = [
