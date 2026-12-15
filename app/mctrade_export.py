@@ -253,18 +253,14 @@ def classify(c, action, hard, crm_real, updates_on, look):
                         "duplicate; in neither file: choose 'update existing' (if allowed) or confirm in MC Trade"), None
     return NEW, "", None
 
-def build(cards, affcode, style, hard_errors, kept=lambda a, b: False, crm_profile=lambda c: None, action=lambda c: "",
-          crm_exact=lambda c: None, crm_real=True, crm_hint=lambda c: None, crm_look=None, updates_on=True, confirmed=lambda f: ()):
+def build(cards, affcode, style, hard_errors, kept=lambda a, b: False, action=lambda c: "",
+          crm_real=True, crm_hint=lambda c: None, crm_look=lambda c: {}, updates_on=True, confirmed=lambda f: ()):
     """-> dict(headers, source, rows[(card,row)], updates[(card,row)], left[(card,reason)], merged{card_id: [ids]}, unknown_cols,
     conflicts[str], review[card ids], possible[card ids], decisions{card_id: (category, reason)}).
     Round 8: every card is first put in ONE category by classify() (shared with the dry run and the sign-off); then people
     who appear twice are merged into one row (the merged card is 'left', with the row it went into).
-    crm_look(c) -> see classify(); the older crm_profile / crm_exact callbacks are turned into one when it is not given."""
+    crm_look(c) -> see classify()."""
     hdr, source = headers(); out, merged, conflicts, review, possible, dec = [], {}, [], [], [], {}
-    if crm_look is None:
-        def crm_look(c):
-            ex = crm_exact(c); ex = ex if isinstance(ex, list) else ([ex] if ex else [])
-            return {"email": ex, "strong": ex, "name": [], "sure": crm_profile(c), "email_differs": False}
     cards = sorted(cards, key=lambda c: -(c.get("decided") or c.get("created") or 0))
     def unconf(c, r):   # round 23 (mctrade-admin r22 H1): a value only 'confirmed as correct' on THIS card never rides into another card's row
         cf = set(confirmed(c["fields"]) or ())

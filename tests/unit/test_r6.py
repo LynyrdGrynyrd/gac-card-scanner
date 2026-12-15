@@ -59,14 +59,14 @@ def test_newest_decision_wins_merge():
 def test_updates_one_row_per_profile_and_no_create_for_same_person():
     cs = [_card(56, 4, **OK), _card(32, 3, **(OK | {"title": "Owner"})), _card(28, 2, **OK), _card(70, 1, **OK)]
     act = {56: "update_existing", 32: "update_existing", 28: "update_existing", 70: "create_new"}
-    r = M.build(cs, "X", "gac", NOERR, crm_profile=lambda c: "1002", action=lambda c: act[c["id"]])
+    r = M.build(cs, "X", "gac", NOERR, crm_look=lambda c: {"sure": "1002"}, action=lambda c: act[c["id"]])
     assert len(r["updates"]) == 1 and r["updates"][0][1]["ProfileID"] == "1002" and r["updates"][0][1]["IndTitle"] == "Owner"
     assert r["rows"] == [] and 70 in r["review"]
     assert any(c["id"] == 70 and "NEEDS REVIEW" in why for c, why in r["left"])
 
 def test_create_new_matching_crm_email_goes_to_review():
     # round 8 (mctrade-r5 F2): a card whose email matches an existing MC Trade profile is never filed as new: NEEDS REVIEW
-    r = M.build([_card(67, **OK)], "X", "gac", NOERR, action=lambda c: "create_new", crm_exact=lambda c: "1002")
+    r = M.build([_card(67, **OK)], "X", "gac", NOERR, action=lambda c: "create_new", crm_look=lambda c: {"email": ["1002"], "strong": ["1002"]})
     assert r["rows"] == [] and r["review"] == [67] and r["decisions"][67][0] == "review" and "1002" in r["decisions"][67][1]
 
 def test_strict_profile_id(env):
