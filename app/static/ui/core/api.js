@@ -50,18 +50,8 @@ async function call(u, o = {}) {
       `<div id="swapWarn" class="alert bad" role="alert">Someone else signed in on this browser in another tab, so your actions would be saved under <b>their name</b>. <a href="/ui">Reload</a> or sign in again.</div>`,
     );
   }
-  if (r.status === 401) {
-    const e = new Error(handleAuth(401, j));
-    e.status = 401;
-    e.data = j || {};
-    throw e;
-  }
-  if (!r.ok) {
-    const e = new Error((j && (j.error || j.detail)) || "Server error " + r.status);
-    e.status = r.status;
-    e.data = j || {};
-    throw e;
-  }
+  if (r.status === 401) throw httpError(handleAuth(401, j), 401, j || {});
+  if (!r.ok) throw httpError((j && (j.error || j.detail)) || "Server error " + r.status, r.status, j || {});
   if (o.meta) o.meta.headers = r.headers; // audit 2026-10: paged lists read X-Total
   const sm = o.method === "POST" && u.match(/^\/api\/cards\/(\d+)$/);
   if (sm) dropDraft(+sm[1]); // saved: the draft is no longer needed
@@ -90,10 +80,13 @@ async function fetchOk(u) {
   try {
     j = await r.json();
   } catch {}
-  const e = new Error(handleAuth(r.status, j) || r.statusText || "Server error " + r.status);
-  e.status = r.status;
-  e.data = j;
-  throw e;
+  throw httpError(handleAuth(r.status, j) || r.statusText || "Server error " + r.status, r.status, j);
+}
+function httpError(msg, status, data) {
+  const e = new Error(msg);
+  e.status = status;
+  e.data = data;
+  return e;
 }
 const post = (u, b) =>
   call(u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
