@@ -38,18 +38,13 @@ def current_commit():
             try:
                 import subprocess
 
-                _COMMIT = subprocess.run(
-                    ["git", "-C", root, "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=3
-                ).stdout.strip()
-                if (
-                    _COMMIT
-                    and subprocess.run(
-                        ["git", "-C", root, "status", "--porcelain", "--untracked-files=no", "app"],
-                        capture_output=True,
-                        text=True,
-                        timeout=3,
+                def git(*args):
+                    return subprocess.run(
+                        ["git", "-C", root, *args], capture_output=True, text=True, timeout=3
                     ).stdout.strip()
-                ):
+
+                _COMMIT = git("rev-parse", "--short", "HEAD")
+                if _COMMIT and git("status", "--porcelain", "--untracked-files=no", "app"):
                     _COMMIT += "+local-changes"
             except Exception:
                 _COMMIT = ""
@@ -112,7 +107,12 @@ def check(timeout=5):
 def check_in_background():
     if os.getenv("GAC_UPDATE_CHECK", "1") == "0":
         return
-    threading.Thread(target=lambda: (time.sleep(3), check()), daemon=True, name="update-check").start()
+
+    def run():
+        time.sleep(3)
+        check()
+
+    threading.Thread(target=run, daemon=True, name="update-check").start()
 
 
 router = APIRouter()

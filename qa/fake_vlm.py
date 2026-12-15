@@ -27,9 +27,8 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(n))
         time.sleep(D)
         txt = body["messages"][0]["content"][1]["text"]
-        ad = re.search(
-            r"(\d+ [^\n,]+)[\n,] ?([^\n,]+, ?[A-Z]{2},? \d{5})", txt
-        )  # street + city line -> add a suite number
+        # street + city line -> add a suite number
+        ad = re.search(r"(\d+ [^\n,]+)[\n,] ?([^\n,]+, ?[A-Z]{2},? \d{5})", txt)
         em = re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", txt)
         out = {
             "first_name": "Testy",

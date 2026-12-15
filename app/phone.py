@@ -225,12 +225,10 @@ router = APIRouter()
 
 
 def _qr_svg(url):
-    import qrcode, qrcode.image.svg
+    import base64, qrcode, qrcode.image.svg
 
     b = io.BytesIO()
     qrcode.make(url, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=2).save(b)
-    import base64
-
     return "data:image/svg+xml;base64," + base64.b64encode(b.getvalue()).decode()
 
 
@@ -265,7 +263,7 @@ def phone_start(request: Request, body: dict = Body(default={})):
         }
     try:
         host = start_server()
-    except Exception as e:
+    except Exception:
         with _LOCK:
             TOKENS.pop(tok, None)
         return JSONResponse({"error": "Couldn't start phone scanning. Restart the scanner or ask IT."}, 500)
@@ -329,16 +327,16 @@ SEC["Content-Security-Policy"] = (
     .replace("connect-src 'self'", "connect-src 'self'; media-src 'self' blob:; worker-src 'self'; manifest-src 'self'")
 )
 
+MAX_BODY = 52 * 1024 * 1024  # front and back photo, 25 MB each, plus form overhead
+TOO_LARGE = "Upload is too large (25 MB per photo)."
 from .bodylimit import BodyLimit as _BodyLimit
 
-phone_app.add_middleware(
-    _BodyLimit, limit=52 * 1024 * 1024, message="Upload is too large (25 MB per photo).", headers=SEC
-)  # audit 2026-10 P0-12
+phone_app.add_middleware(_BodyLimit, limit=MAX_BODY, message=TOO_LARGE, headers=SEC)  # audit 2026-10 P0-12
 
 
 @phone_app.middleware("http")
 async def _guard(request: Request, call_next):
-    ip = request.client.host if request.client else ""
+    ip = auth._client(request)
     if request.method not in ("GET", "HEAD", "POST"):
         return JSONResponse({"error": "Not allowed."}, 405, headers=SEC)
     if request.method == "POST":
@@ -351,8 +349,8 @@ async def _guard(request: Request, call_next):
             clen = int(request.headers.get("content-length") or 0)
         except ValueError:
             clen = 0
-        if clen > 52 * 1024 * 1024:
-            return JSONResponse({"error": "Upload is too large (25 MB per photo)."}, 413, headers=SEC)
+        if clen > MAX_BODY:
+            return JSONResponse({"error": TOO_LARGE}, 413, headers=SEC)
     if _blocked(ip):
         return JSONResponse({"error": "Too many attempts. Wait a minute and scan the QR code again."}, 429, headers=SEC)
     resp = await call_next(request)
@@ -376,7 +374,7 @@ def p_root():
 
 @phone_app.get("/m")
 def p_page(request: Request, t: str = ""):
-    ip = request.client.host if request.client else ""
+    ip = auth._client(request)
     if t:
         v = valid(t)
         with _LOCK:  # skeptic R8-4: the QR link works ONCE; a second device (or a copied link) gets the expired page
@@ -430,12 +428,16 @@ def _user_ok(v):
     return bool(r and r[0]) and allowed()
 
 
+def _expired():
+    return JSONResponse({"error": "This pairing has expired. Scan a new QR code on the computer.", "need": "pair"}, 401)
+
+
 def _session(request):
     sess = request.cookies.get(COOKIE)
     qr, v = valid_session(sess)
     # round 15 (skeptic): a copied phone cookie used from another address is refused (the pairing is bound to the IP that
     # opened the QR link). A phone that changes Wi-Fi mid-session just scans a new QR code.
-    ip = request.client.host if request.client else ""
+    ip = auth._client(request)
     if v and v.get("ip") and ip != v["ip"]:
         return sess, None
     if v and not _user_ok(v):
@@ -449,9 +451,7 @@ def _session(request):
 def p_state(request: Request):
     tok, v = _session(request)
     if not v:
-        return JSONResponse(
-            {"error": "This pairing has expired. Scan a new QR code on the computer.", "need": "pair"}, 401
-        )
+        return _expired()
     return {
         "by": v["display"],
         "expires": v["expires"],
@@ -466,12 +466,10 @@ async def p_upload(
     request: Request, image: UploadFile = File(...), back: UploadFile | None = File(None), batch_label: str = Form("")
 ):
     tok, v = _session(request)
-    ip = request.client.host if request.client else ""
+    ip = auth._client(request)
     if not v:
         _bad(ip)
-        return JSONResponse(
-            {"error": "This pairing has expired. Scan a new QR code on the computer.", "need": "pair"}, 401
-        )
+        return _expired()
     if not hmac.compare_digest(request.headers.get(CSRF_HEADER, ""), csrf_for(tok)):
         return JSONResponse({"error": "Security token missing. Reload the page.", "need": "reload"}, 403)
     now = time.time()
@@ -516,9 +514,8 @@ async def p_upload(
     )
     if isinstance(r, Response):
         return r
-    ids = [j["job"] for j in r.get("jobs", []) if j.get("job")] or [
-        r["job"]
-    ]  # round 18: a PDF / multi-card sheet is several cards
+    # round 18: a PDF / multi-card sheet is several cards
+    ids = [j["job"] for j in r.get("jobs", []) if j.get("job")] or [r["job"]]
     with _LOCK:
         v["uploads"] += 1
         v["jobs"].extend(ids)

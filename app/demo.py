@@ -52,15 +52,10 @@ def is_upload(p):
     return p in UPLOAD_PATHS or (p.startswith("/api/cards/") and p.endswith("/back"))
 
 
-BLOCKED_PREFIX = (
-    "/api/admin/",
-    "/api/phone/",
-)  # audit 2026-10 P1: no phone pairing (it would show the container's LAN address)
-BLOCKED = {
-    "/api/me/password",
-    "/api/auth/setup",
-    "/api/jobs/cancel",
-}  # one shared login: a visitor could cancel everyone's uploads
+# audit 2026-10 P1: no phone pairing (it would show the container's LAN address)
+BLOCKED_PREFIX = ("/api/admin/", "/api/phone/")
+# one shared login: a visitor could cancel everyone's uploads
+BLOCKED = {"/api/me/password", "/api/auth/setup", "/api/jobs/cancel"}
 
 _STATE = {"last_wipe": 0.0}
 _LOCK = threading.Lock()
@@ -90,9 +85,9 @@ def _login_box():
 def page(path, login=False):
     """The static page with the demo banner (and the demo login on the sign-in page) inserted."""
     from fastapi.responses import HTMLResponse
-    from . import (
-        auth,
-    )  # v0.2.1: same ?v=<fingerprint> asset URLs as the normal pages (else ui.js reloads itself in a loop)
+
+    # v0.2.1: same ?v=<fingerprint> asset URLs as the normal pages (else ui.js reloads itself in a loop)
+    from . import auth
 
     s = auth.versioned_html(path).body.decode("utf-8")
     s = s.replace("<body>", "<body>" + _banner(), 1)
@@ -195,7 +190,10 @@ def wipe(reseed=True):
                     c.execute(f'DELETE FROM "{t}"')
         for d in (ui.UP, ui.EXP, ui.THUMBS, ui.INBOX, ui.DONE):
             for p in glob.glob(os.path.join(d, "*")):
-                (shutil.rmtree if os.path.isdir(p) else os.remove)(p)
+                if os.path.isdir(p):
+                    shutil.rmtree(p)
+                else:
+                    os.remove(p)
         _STATE["last_wipe"] = time.time()
         return seed() if reseed else 0
 
@@ -212,11 +210,9 @@ def _loop():
 
 def start():
     """Called once at app start when GAC_DEMO=1."""
-    from . import auth
+    from . import auth, ui
 
     for d in ("UP", "EXP", "THUMBS", "INBOX", "DONE"):
-        from . import ui
-
         os.makedirs(getattr(ui, d), exist_ok=True)
     auth.set_setting("corrections_enabled", "0")
     ensure_user()

@@ -30,17 +30,8 @@ from collections import Counter, defaultdict
 from statistics import median
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-GT_KEYS = (
-    "first_name",
-    "last_name",
-    "title",
-    "company",
-    "department",
-    "emails",
-    "phones",
-    "website",
-    "address",
-)  # = app/ui.py GT_KEYS
+# = app/ui.py GT_KEYS
+GT_KEYS = ("first_name", "last_name", "title", "company", "department", "emails", "phones", "website", "address")
 CONF_KEY = {"first_name": "name", "last_name": "name"}  # the parser keeps one confidence for both name parts
 LOW = 0.6  # the review screen's "needs attention" threshold (bench/eval_bench.py calibration uses the same)
 
@@ -176,8 +167,18 @@ def card_record(c, m, h):
     return None, rec
 
 
+def _low_conf(xs):
+    """(fields under the LOW confidence threshold, fields that have a confidence at all)"""
+    return (
+        sum(1 for x in xs if x["conf"] is not None and x["conf"] < LOW),
+        sum(1 for x in xs if x["conf"] is not None),
+    )
+
+
 def report(recs, skipped, out=None):
-    pr = lambda *a: print(*a, file=out or sys.stdout)
+    def pr(*a):
+        print(*a, file=out or sys.stdout)
+
     n = len(recs)
     cats = Counter(t for r in recs for t in r["gt"]["cat"])
     pr(
@@ -207,11 +208,7 @@ def report(recs, skipped, out=None):
         fs = [r["fields"][k] for r in recs if not r["fields"][k]["empty"]]
         fixed = [x for x in fs if x["changed"]]
         kept = [x for x in fs if not x["changed"]]
-        lo = lambda xs: (
-            sum(1 for x in xs if x["conf"] is not None and x["conf"] < LOW),
-            sum(1 for x in xs if x["conf"] is not None),
-        )
-        lf, kf = lo(fixed), lo(kept)
+        lf, kf = _low_conf(fixed), _low_conf(kept)
         out_[k] = {
             "cards": len(fs),
             "fixed": len(fixed),
@@ -268,7 +265,8 @@ def main(argv=None):
         con.close()
     recs, skipped = [], Counter()
     for c in cards:
-        why, rec = card_record(c, meta.get(c["id"]) or {}, hist.get(c["id"], []))
+        m = meta.get(c["id"]) or {}
+        why, rec = card_record(c, m, hist.get(c["id"], []))
         if not why and not os.path.isfile(os.path.join(up, os.path.basename(c["image"]))):
             why = "photo file missing"
         if not why and a.reviewed_only and "bulk" in rec["gt"]["cat"]:
@@ -277,9 +275,9 @@ def main(argv=None):
             skipped[why] += 1
             continue
         rec["image"] = c["image"]
-        rec["name"] = (
-            f"card{c['id']}_{((meta.get(c['id']) or {}).get('sha256') or 'nohash')[:8]}{os.path.splitext(c['image'])[1] or '.jpg'}"
-        )
+        sha = (m.get("sha256") or "nohash")[:8]
+        ext = os.path.splitext(c["image"])[1] or ".jpg"
+        rec["name"] = f"card{c['id']}_{sha}{ext}"
         recs.append(rec)
     stats = report(recs, skipped)
     if a.dry_run or not recs:
@@ -296,9 +294,8 @@ def main(argv=None):
         for fn in os.listdir(out):
             if fn.startswith(f"card{r['gt']['card_id']}_") and fn != r["name"] and not fn.endswith(".json"):
                 os.remove(os.path.join(out, fn))
-        shutil.copy2(
-            os.path.join(up, os.path.basename(r["image"])), os.path.join(out, r["name"])
-        )  # copy2: keeps the file date (retention)
+        # copy2: keeps the file date (retention)
+        shutil.copy2(os.path.join(up, os.path.basename(r["image"])), os.path.join(out, r["name"]))
         gt[r["name"]] = r["gt"]
     with open(gp + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(gt, fh, indent=1)

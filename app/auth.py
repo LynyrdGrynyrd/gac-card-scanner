@@ -2,8 +2,9 @@
 No external identity provider; everything lives in the same SQLite DB (tables users, sessions, settings, auth_log)."""
 
 import os, re, time, hmac, hashlib, secrets, threading
+from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Body, Request
-from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
+from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, HTMLResponse
 from . import store, demo
 
 router = APIRouter()
@@ -14,16 +15,8 @@ ITER = 310_000
 MAX_SESSIONS = int(os.environ.get("GAC_MAX_SESSIONS", "10"))
 SESSION_MAX_HOURS = float(os.environ.get("GAC_SESSION_MAX_HOURS", str(7 * 24)))  # absolute limit, sliding expiry or not
 PUBLIC_PREFIX = ("/static/", "/api/auth/")
-PUBLIC = {
-    "/login",
-    "/setup",
-    "/health",
-    "/favicon.ico",
-    "/privacy",
-    "/api/demo",
-    "/help",
-    "/ui/help",
-}  # v0.4.2 #10: public help
+# v0.4.2 #10: public help
+PUBLIC = {"/login", "/setup", "/health", "/favicon.ico", "/privacy", "/api/demo", "/help", "/ui/help"}
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -87,15 +80,13 @@ _PW_SEM = threading.BoundedSemaphore(2)  # v0.4.5 #1 guard: at most 2 password c
 
 def check_pw(pw, stored):
     with _PW_SEM:
-        return _check_pw(pw, stored)
-
-
-def _check_pw(pw, stored):
-    try:
-        _, it, salt, h = stored.split("$")
-        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(it)).hex(), h)
-    except Exception:
-        return False
+        try:
+            _, it, salt, h = stored.split("$")
+            return hmac.compare_digest(
+                hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(it)).hex(), h
+            )
+        except Exception:
+            return False
 
 
 def pw_problem(pw):
@@ -135,9 +126,8 @@ def _initials(display):
 
 
 def create_user(username, display, password, role="reviewer", initials=None, must_change=False):
-    if not all(
-        isinstance(x, (str, type(None))) for x in (username, display, initials)
-    ):  # fuzz 2026-10: username: null was a 500
+    # fuzz 2026-10: username: null was a 500
+    if not all(isinstance(x, (str, type(None))) for x in (username, display, initials)):
         raise ValueError("Username, name and initials must be text.")
     username = (username or "").strip().lower()
     if not username or not username.replace(".", "").replace("-", "").replace("_", "").isalnum():
@@ -229,7 +219,8 @@ def current_user(request: Request):
             c.execute("UPDATE sessions SET expires=? WHERE token=?", (now + SESSION_HOURS * 3600, h))
     d = dict(r)
     d["_signed_in"] = r["_s_cr"]
-    [d.pop(k_, None) for k_ in ("_s_exp", "_s_la", "_s_cr")]
+    for k in ("_s_exp", "_s_la", "_s_cr"):
+        d.pop(k, None)
     return d  # v0.4.9 #10: Undo starts at sign-in
 
 
@@ -246,7 +237,10 @@ def trusted_host(request):
     import ipaddress, socket
 
     h = (request.headers.get("host") or "").strip().lower()
-    h = h[1 : h.index("]")] if h.startswith("[") and "]" in h else h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+    if h.startswith("[") and "]" in h:  # [IPv6]:port
+        h = h[1 : h.index("]")]
+    elif h.count(":") == 1:  # name:port
+        h = h.rsplit(":", 1)[0]
     if not h:
         return False
     try:
@@ -261,6 +255,11 @@ def trusted_host(request):
 
 def _loopback_trusted(request):
     return _client(request) in LOOPBACK and trusted_host(request)
+
+
+def _setup_from_here(request):
+    """First-admin setup is done on the computer that runs the scanner, unless GAC_ALLOW_REMOTE_SETUP=1."""
+    return _client(request) in LOOPBACK or os.getenv("GAC_ALLOW_REMOTE_SETUP") == "1"
 
 
 SEC_HEADERS = {
@@ -284,11 +283,8 @@ MAX_BODY = 26 * 1024 * 1024  # one photo (25 MB) + form overhead; checked before
 
 CSRF_COOKIE = "gac_csrf"
 CSRF_HEADER = "x-csrf-token"
-CSRF_EXEMPT = {
-    "/api/auth/login",
-    "/api/auth/setup",
-    "/api/auth/logout",
-}  # no session yet (logout: round 23, the login page may hold a stale CSRF cookie); protected by Origin/Referer
+# no session yet (logout: round 23, the login page may hold a stale CSRF cookie); protected by Origin/Referer
+CSRF_EXEMPT = {"/api/auth/login", "/api/auth/setup", "/api/auth/logout"}
 
 
 def csrf_for(tok):
@@ -306,8 +302,6 @@ def _cross_origin(request):
     src = request.headers.get("origin") or request.headers.get("referer")
     if not src or src == "null":
         return src == "null"
-    from urllib.parse import urlsplit
-
     u = urlsplit(src)  # scheme counts too: http://host:port is a different origin from https://host:port
     return (u.scheme.lower(), u.netloc.lower()) != (
         request.url.scheme.lower(),
@@ -323,12 +317,12 @@ async def middleware(request: Request, call_next):
             for k, v in SEC_HEADERS.items():
                 r.headers.setdefault(k, v)
             return r
+    tok = request.cookies.get(COOKIE)
     if request.method in UNSAFE:
         if _cross_origin(request):
             return JSONResponse({"error": "Cross-site request refused."}, 403, headers=SEC_HEADERS)
         if _no_origin(request) and not (p == "/api/scan" and _loopback_trusted(request)):
             return JSONResponse({"error": "Request refused. Reload the page and try again."}, 403, headers=SEC_HEADERS)
-        tok = request.cookies.get(COOKIE)
         if (
             tok
             and p not in CSRF_EXEMPT
@@ -357,17 +351,8 @@ async def middleware(request: Request, call_next):
         # audit 2026-10 P2: the page is ES modules; an imported module's URL carries no ?v= (the CSP blocks an inline import
         # map), so every module is revalidated on each load (ETag/Last-Modified -> 304) instead of being cached by heuristic
         resp.headers["Cache-Control"] = "no-cache"
-    tok = request.cookies.get(COOKIE)
     if tok and getattr(request.state, "user", None) and request.cookies.get(CSRF_COOKIE) != csrf_for(tok):
-        resp.set_cookie(
-            CSRF_COOKIE,
-            csrf_for(tok),
-            httponly=False,
-            samesite="strict",
-            secure=request.url.scheme == "https",
-            max_age=SESSION_HOURS * 3600,
-            path="/",
-        )
+        _set_csrf_cookie(resp, request, tok)
     return resp
 
 
@@ -384,16 +369,13 @@ async def _route(request: Request, call_next):
     if not u:
         if p.startswith("/api/") or request.method != "GET":
             return JSONResponse({"error": "Sign in to continue.", "need": "login"}, 401)
-        return RedirectResponse(
-            "/setup" if user_count() == 0 else "/login?next=" + __import__("urllib.parse").parse.quote(p, safe="/"), 303
-        )
+        return RedirectResponse("/setup" if user_count() == 0 else "/login?next=" + quote(p, safe="/"), 303)
     request.state.user = u
     if (p.startswith("/api/admin/") or p.startswith("/sync/")) and u["role"] != "admin":
         return JSONResponse({"error": "Admins only."}, 403)
     resp = await call_next(request)
-    resp.headers["X-GAC-User"] = str(
-        u["id"]
-    )  # lets the page notice when another tab signed this browser in as someone else
+    # lets the page notice when another tab signed this browser in as someone else
+    resp.headers["X-GAC-User"] = str(u["id"])
     return resp
 
 
@@ -429,7 +411,7 @@ def asset_version():
     from an old cache, and the API sends it so an open tab can reload itself.
     audit 2026-10 P2: every script under static/ui (the ES modules in core/, ui/, views/, main.js, desktop.js, login.js) plus
     ui.css, so a change in any module changes the version."""
-    import glob, hashlib
+    import glob
 
     root = os.path.join(STATIC, "ui")
     fs = sorted(
@@ -447,12 +429,9 @@ def asset_version():
 
 
 def versioned_html(path):
-    import re as _re
-    from fastapi.responses import HTMLResponse
-
     html = open(path, encoding="utf-8").read()
     v = asset_version()
-    html = _re.sub(
+    html = re.sub(
         r'(/static/ui/(?:main\.js|ui\.css|login\.js|desktop\.js))(\?v=[^"\']*)?', lambda m: f"{m.group(1)}?v={v}", html
     )
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
@@ -498,6 +477,11 @@ def _set_cookie(resp, request, tok):
         max_age=SESSION_HOURS * 3600,
         path="/",
     )
+    _set_csrf_cookie(resp, request, tok)
+    return resp
+
+
+def _set_csrf_cookie(resp, request, tok):
     resp.set_cookie(
         CSRF_COOKIE,
         csrf_for(tok),
@@ -507,7 +491,6 @@ def _set_cookie(resp, request, tok):
         max_age=SESSION_HOURS * 3600,
         path="/",
     )
-    return resp
 
 
 @router.get("/api/auth/policy")
@@ -525,8 +508,7 @@ def state(request: Request):
         "needs_setup": user_count() == 0,
         "user": pub(u) if u else None,
         "idle_minutes": idle_minutes(),
-        "setup_allowed": trusted_host(request)
-        and (_client(request) in LOOPBACK or os.getenv("GAC_ALLOW_REMOTE_SETUP") == "1"),
+        "setup_allowed": trusted_host(request) and _setup_from_here(request),
     }
 
 
@@ -541,7 +523,7 @@ def setup(request: Request, body: dict = Body(...)):
             },
             403,
         )
-    if _client(request) not in LOOPBACK and os.getenv("GAC_ALLOW_REMOTE_SETUP") != "1":
+    if not _setup_from_here(request):
         return JSONResponse({"error": "Do first-time setup on the computer that runs the scanner."}, 403)
     try:
         uid = create_user(
@@ -555,9 +537,8 @@ def setup(request: Request, body: dict = Body(...)):
 
 @router.post("/api/auth/login")
 def login(request: Request, body: dict = Body(...)):
-    if not isinstance(body.get("username") or "", str) or not isinstance(
-        body.get("password") or "", str
-    ):  # fuzz 2026-10: username: [..] was a 500
+    # fuzz 2026-10: username: [..] was a 500
+    if not isinstance(body.get("username") or "", str) or not isinstance(body.get("password") or "", str):
         return JSONResponse({"error": "Send the username and password as text."}, 422)
     un = (body.get("username") or "").strip().lower()
     ip = _client(request)
@@ -569,9 +550,8 @@ def login(request: Request, body: dict = Body(...)):
     if len(f) >= 5 or per_ip >= 20:
         return JSONResponse({"error": "Too many wrong passwords. Wait 5 minutes or ask an admin to reset it."}, 429)
     r = db().execute("SELECT * FROM users WHERE username=?", (un,)).fetchone()
-    ok = check_pw(
-        body.get("password") or "", r["pw"] if r else _DUMMY_PW
-    )  # same work for unknown names (no timing hint)
+    # same work for unknown names (no timing hint)
+    ok = check_pw(body.get("password") or "", r["pw"] if r else _DUMMY_PW)
     if not r or not r["active"] or not ok:
         f.append(now)
         _fails[(un, ip)] = f
@@ -639,9 +619,8 @@ def add_user(request: Request, body: dict = Body(...)):
 @router.post("/api/admin/users/{uid}")
 def edit_user(uid: int, request: Request, body: dict = Body(...)):
     me = request.state.user
-    r = (
-        db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() if 0 < uid < 2**63 else None
-    )  # fuzz 2026-10: a huge id was a 500
+    # fuzz 2026-10: a huge id was a 500
+    r = db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() if 0 < uid < 2**63 else None
     if not r:
         return JSONResponse({"error": "No such user."}, 404)
     # audit 2026-10 P0-7: every check BEFORE the first write. Returning from inside `with db()` COMMITS what was already
@@ -714,13 +693,17 @@ def _sv(k, v):
     return {"1": "on", "0": "off"}.get(v, v) if k.endswith(("_enabled", "_allowed")) else (v or "(empty)")
 
 
+def _names(keys):
+    return ", ".join(SETTING_NAMES.get(k, k) for k in keys)
+
+
+_SETTINGS_LOCK = threading.Lock()
+
+
 @router.post("/api/admin/settings")
 def save_settings(request: Request, body: dict = Body(...)):
     with _SETTINGS_LOCK:
         return _save_settings(request, body)  # two admins saving at once: check-then-write is one step
-
-
-_SETTINGS_LOCK = threading.Lock()
 
 
 def _save_settings(request, body):
@@ -735,9 +718,8 @@ def _save_settings(request, body):
     if unseen:
         alog(
             request.state.user["username"],
-            "refused (stale admin page): settings save without the values the page showed ("
-            + ", ".join(SETTING_NAMES.get(k, k) for k in unseen[:12])
-            + "): nothing was saved",
+            "refused (stale admin page): settings save without the values the page showed "
+            f"({_names(unseen[:12])}): nothing was saved",
             _client(request),
         )
         return JSONResponse(
@@ -756,27 +738,19 @@ def _save_settings(request, body):
             if k in body and k in seen and str(body[k]).strip() != str(seen[k]) and before[k] != str(seen[k])
         ]
         if clash:
-            r = (
-                db()
-                .execute(
-                    "SELECT ts, username FROM auth_log WHERE event LIKE 'settings changed:%' ORDER BY id DESC LIMIT 1"
-                )
-                .fetchone()
-            )
+            last = "SELECT ts, username FROM auth_log WHERE event LIKE 'settings changed:%' ORDER BY id DESC LIMIT 1"
+            r = db().execute(last).fetchone()
             who = f" by {r['username']} at {time.strftime('%H:%M', time.localtime(r['ts']))}" if r else ""
             alog(
                 request.state.user["username"],
-                "refused (stale admin page): settings save of "
-                + ", ".join(SETTING_NAMES.get(k, k) for k in clash)
-                + f" (another admin changed it{who}): nothing was saved",
+                f"refused (stale admin page): settings save of {_names(clash)} "
+                f"(another admin changed it{who}): nothing was saved",
                 _client(request),
             )
             return JSONResponse(
                 {
-                    "error": "Another admin changed "
-                    + ", ".join(SETTING_NAMES.get(k, k) for k in clash)
-                    + who
-                    + " after you opened this page. Nothing was saved: reload Admin → Settings, check their change, then try again.",
+                    "error": f"Another admin changed {_names(clash)}{who} after you opened this page. Nothing was saved: "
+                    "reload Admin → Settings, check their change, then try again.",
                     "need": "stale_admin",
                     "thing": "settings",
                     "keys": clash,

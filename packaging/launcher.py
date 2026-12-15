@@ -11,23 +11,10 @@ import argparse, base64, json, mimetypes, os, secrets, socket, sys, threading, t
 APP = "GAC Card Scanner"
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-IMG_EXT = (
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".heic",
-    ".heif",
-    ".webp",
-    ".tif",
-    ".tiff",
-    ".bmp",
-    ".pdf",
-)  # audit 2026-10: PDFs too (the app reads them)
-MIME = {
-    ".heic": "image/heic",
-    ".heif": "image/heif",
-    ".pdf": "application/pdf",
-}  # mimetypes doesn't know HEIC everywhere
+# audit 2026-10: PDFs too (the app reads them)
+IMG_EXT = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp", ".tif", ".tiff", ".bmp", ".pdf")
+# mimetypes doesn't know HEIC everywhere
+MIME = {".heic": "image/heic", ".heif": "image/heif", ".pdf": "application/pdf"}
 # audit 2026-10: a folder pick is read into memory and sent to the page as base64, so it is capped
 PICK_MAX_FILES, PICK_MAX_FILE, PICK_MAX_TOTAL = 500, 25 * 1024 * 1024, 300 * 1024 * 1024
 LOG_MAX = 5 * 1024 * 1024
@@ -90,13 +77,14 @@ def _log_to_file(d):
         sys.stdout = sys.stderr = f
 
 
-INSTANCE = lambda d: os.path.join(d, "instance.json")
+def _instance_file(d):
+    return os.path.join(d, "instance.json")
 
 
 def _ping_existing(d):
     """If another copy is running, ask it to show its window and return True."""
     try:
-        info = json.load(open(INSTANCE(d)))
+        info = json.load(open(_instance_file(d)))
         req = urllib.request.Request(
             f"http://127.0.0.1:{info['port']}/__desktop/focus",
             b"",
@@ -154,9 +142,8 @@ class Api:
     def open_in_browser(self):
         webbrowser.open(self.url)
 
-    def open_url(
-        self, path
-    ):  # v0.2.1: Help PDF links open in the system browser (webviews can't show/download PDFs reliably)
+    # v0.2.1: Help PDF links open in the system browser (webviews can't show/download PDFs reliably)
+    def open_url(self, path):
         from urllib.parse import urlsplit
 
         path = str(path or "")
@@ -284,7 +271,7 @@ def main(argv=None):
         if server.started:
             break
         time.sleep(0.05)
-    json.dump({"port": port, "token": token, "pid": os.getpid()}, open(INSTANCE(d), "w"))
+    json.dump({"port": port, "token": token, "pid": os.getpid()}, open(_instance_file(d), "w"))
     try:
         import webview
         from webview.menu import Menu, MenuAction, MenuSeparator
@@ -324,7 +311,7 @@ def main(argv=None):
     stop_all()
     t.join(10)
     try:
-        os.remove(INSTANCE(d))
+        os.remove(_instance_file(d))
     except OSError:
         pass
     return 0
@@ -342,9 +329,8 @@ def _open_folder(p):
 
 
 if __name__ == "__main__":
-    if (
-        len(sys.argv) > 1 and sys.argv[1] == "--gac-reader"
-    ):  # v0.3: the capped reader child (PDF/HEIC/OCR), see app/reader.py
+    # v0.3: the capped reader child (PDF/HEIC/OCR), see app/reader.py
+    if len(sys.argv) > 1 and sys.argv[1] == "--gac-reader":
         from app import reader
 
         reader.cli(sys.argv[2:])
