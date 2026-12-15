@@ -2,7 +2,7 @@
 import {S} from "../core/state.js";
 import {$, $$, LABEL, SS, esc, fmtEta, plural, when} from "../core/dom.js";
 import {call, post} from "../core/api.js";
-import {draftKey, dropDraft, keepDraft, saveDraft} from "../core/store.js";
+import {draftKey, dropDraft, keepDraft, onDraftVals, saveDraft} from "../core/store.js";
 import {hideToast, toast} from "../ui/toast.js";
 import {ask, busy} from "../ui/dialog.js";
 import {doUndo, refreshCounts, refreshUndo, who} from "../header.js";
@@ -25,6 +25,7 @@ function mirrorDraft(id, retried) {
     .catch(() => { if (!retried) setTimeout(() => { if (S.cur && S.cur.id === id) mirrorDraft(id, true); }, 2000); });   // a failed mirror, or a failed clear, is tried once more with the values of that moment
 }
 function dirtyVals() { const o = {}; dirtyIds.forEach(i => { const el = document.getElementById(i); if (el) o[i] = el.value; }); return o; }
+onDraftVals(dirtyVals);   // drafts saved by core (a 401, a reload) read these fields
 let openSeq = 0;
 let visitId = null, visibleSince = null, visibleMs = 0;
 function endReviewVisit() {

@@ -2,7 +2,6 @@
 import {S} from "./state.js";
 import {$, $$} from "./dom.js";
 import {dropDraft, saveDraft} from "./store.js";
-import {authPause, upPending} from "../views/upload.js";
 
 // the app version this page was loaded with (main.js?v=…, set by the server); modules have no document.currentScript
 const ASSET_V = ((document.querySelector('script[type="module"][src*="/static/ui/main.js"]') || {}).src || "").match(/[?&]v=([0-9a-f]+)/)?.[1] || "";
@@ -32,9 +31,12 @@ async function call(u, o = {}) {
 }
 // audit 2026-10: ONE place for an expired session, used by call(), the downloads (fetchOk) and the uploads. While photos are
 // still waiting to upload, a 401 pauses the uploads (the photos stay in this tab) instead of leaving the page for /login.
+// The Scan page registers that pause (core must not import a page: views/upload.js imports this module).
+let uploadsHeld = () => false;
+const onSignInLost = fn => { uploadsHeld = fn; };
 function handleAuth(status, j) {
   if (status !== 401) return (j && (j.error || j.detail)) || null;
-  if (upPending()) { authPause(); return "Your sign-in expired. Sign in again: the waiting photos upload after that."; }
+  if (uploadsHeld()) return "Your sign-in expired. Sign in again: the waiting photos upload after that.";
   saveDraft(); S.dirty = false; location.href = "/login?out=expired&next=" + encodeURIComponent("/ui" + location.hash); return "Please sign in.";
 }
 async function fetchOk(u) {   // audit 2026-10: downloads need the raw Response (a Blob), but errors are handled like call()'s
@@ -43,4 +45,4 @@ async function fetchOk(u) {   // audit 2026-10: downloads need the raw Response 
   const e = new Error(handleAuth(r.status, j) || r.statusText || ("Server error " + r.status)); e.status = r.status; e.data = j; throw e;
 }
 const post = (u, b) => call(u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
-export {call, csrf, fetchOk, post};
+export {call, csrf, fetchOk, onSignInLost, post};

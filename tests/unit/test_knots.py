@@ -52,3 +52,12 @@ def test_importing_main_starts_no_memory_watcher_and_ui_drops_its_own_caches():
         sys.modules["app.main"] = saved
     ui._DC["ctx"] = {"sig": "x"}; ui.drop_caches()
     assert ui._DC["ctx"] is None and ui._DC["refs"] == {}
+
+def test_browser_core_imports_no_page():
+    """Knot 7: core/api.js imported the Scan page and core/store.js the Review page, a loop through every page; pages
+    now register their part with core (onSignInLost, onDraftVals) instead."""
+    import glob, re
+    core = os.path.join(ROOT, "app", "static", "ui", "core")
+    bad = [(os.path.basename(p), m) for p in glob.glob(os.path.join(core, "*.js"))
+           for m in re.findall(r'^import .* from "([^"]+)"', open(p, encoding="utf-8").read(), re.M) if not m.startswith("./")]
+    assert not bad, bad

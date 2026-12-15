@@ -1,7 +1,7 @@
 // Scan page: picking/dropping photos, the upload queue (pause on sign-in expiry, retry), the batch list.
 import {S} from "../core/state.js";
 import {$, SS, esc, plural} from "../core/dom.js";
-import {call, csrf, post} from "../core/api.js";
+import {call, csrf, onSignInLost, post} from "../core/api.js";
 import {toast} from "../ui/toast.js";
 import {ask} from "../ui/dialog.js";
 import {refreshCounts} from "../header.js";
@@ -55,6 +55,7 @@ async function authCheck() {   // runs while this tab is hidden too: the person 
   toast("Signed in again: uploading carries on.", 4000); renderBatch(); pumpUploads(); poll();
 }
 addEventListener("focus", () => { if (AUTH_PAUSED) authCheck(); });
+onSignInLost(() => upPending() && (authPause(), true));   // a 401 anywhere pauses the waiting uploads (core/api.js handleAuth)
 function newBatch() {
   // round 8 (newcomer r8 N2): the batch name is kept exactly as typed (only spaces tidied, control characters and < > dropped);
   // nothing is appended. Your own batch with the same name from the last 12 h is reused; if someone else (or an older batch)
@@ -337,4 +338,4 @@ async function refreshBatchCards() {   // reviewer r9: the upload list shows eac
     if (JSON.stringify(rows.map(r => r.card)) !== before) { saveB(); renderBatch(); } } catch {}
 }
 window.gacBusy = upPending;   // v0.4.2 #2: no idle sign-out while photos are still uploading
-export {authPause, enqueue, refreshBatchCards, restoreBatch, upPending};
+export {enqueue, refreshBatchCards, restoreBatch};
