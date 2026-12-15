@@ -43,16 +43,12 @@
   };
   // audit 2026-10: save_file answers {path} | {cancelled} | {error} (older launchers: the path, or "" when cancelled).
   // Every save resolves to {name, saved: path} | {name, cancelled: true} | {name, error}, so the page can say what was saved.
-  const result = (r, name) =>
-    typeof r === "string"
-      ? r
-        ? {name, saved: r}
-        : {name, cancelled: true}
-      : r && r.path
-        ? {name: r.name || name, saved: r.path}
-        : r && r.cancelled
-          ? {name: r.name || name, cancelled: true}
-          : {name: (r && r.name) || name, error: (r && r.error) || "The file could not be saved."};
+  const result = (r, name) => {
+    if (typeof r === "string") return r ? {name, saved: r} : {name, cancelled: true};
+    if (r && r.path) return {name: r.name || name, saved: r.path};
+    if (r && r.cancelled) return {name: r.name || name, cancelled: true};
+    return {name: (r && r.name) || name, error: (r && r.error) || "The file could not be saved."};
+  };
   const saveData = async (name, buf) => {
     try {
       return result(await window.pywebview.api.save_file(name, b64(buf)), name);
@@ -60,12 +56,11 @@
       return {name, error: e.message || String(e)};
     }
   };
-  const told = o =>
-    o.saved
-      ? say("Saved: " + o.saved, 4000)
-      : o.cancelled
-        ? say(`Not saved: ${o.name} (cancelled).`, 5000)
-        : say(`Not saved: ${o.name}. ${o.error}`, 7000);
+  const told = o => {
+    if (o.saved) return say("Saved: " + o.saved, 4000);
+    if (o.cancelled) return say(`Not saved: ${o.name} (cancelled).`, 5000);
+    return say(`Not saved: ${o.name}. ${o.error}`, 7000);
+  };
   // ui.js awaits this for exports, so it can report what was really saved (and what wasn't)
   window.gacSaveBlob = (blob, name) =>
     isDesk() ? queue(async () => saveData(name || "download", await blob.arrayBuffer())) : null;

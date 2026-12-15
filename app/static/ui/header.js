@@ -26,11 +26,8 @@ async function loadMe() {
   $("#whoText").innerHTML = `<b>${esc(S.ME.display)}</b> (${esc(S.ME.initials)})`;
   $("#fNaL").hidden = false; // v0.4.7 #4: reviewers filter their own flagged cards; admins see every batch's
   {
-    const a_ = S.ME.role === "admin";
-    for (const id of ["exHistEveryoneL"]) {
-      const el = document.getElementById(id);
-      if (el) el.hidden = !a_;
-    }
+    const el = document.getElementById("exHistEveryoneL");
+    if (el) el.hidden = S.ME.role !== "admin";
   } // v0.4.7 #8
   $("#navAdmin").hidden = S.ME.role !== "admin";
   $("#archiveAll").hidden = S.ME.role !== "admin";
@@ -123,7 +120,6 @@ $("#logout").onclick = async () => {
       ],
     });
     if (!a.value) return;
-    S.dirty = false;
   }
   S.SIGNING_OUT = true;
   S.dirty = false;
@@ -239,7 +235,7 @@ async function refreshCounts() {
     pb.textContent = String(c.mine_pending) + (rd ? ` · ${rd} reading` : ""); // v0.4.4 #9 (coordinator): plain words, not "63 +4"
     // v0.4.8 #7: a reviewer's badge is the batch the queue shows (same number as the list)
     const lbl =
-      `${c.mine_pending} to review in ${"badge_batch" in c ? (c.badge_label ? c.badge_label : "this batch") : "your batches"}` +
+      `${c.mine_pending} to review in ${"badge_batch" in c ? c.badge_label || "this batch" : "your batches"}` +
       (rd ? `, ${rd} still being read` : "");
     pb.setAttribute("aria-label", lbl);
     pb.title = lbl;
@@ -257,18 +253,17 @@ async function refreshCounts() {
 /* ---------- AI line indicator + update banner ---------- */
 // round 20 (datamanager/newcomer r19): ONE wording for the AI state, used by the header AND Admin → Settings
 function aiWord(a) {
-  return !a.enabled ? "AI check: off" : a.available ? "AI check: on" : "AI check paused";
+  if (!a.enabled) return "AI check: off";
+  return a.available ? "AI check: on" : "AI check paused";
 }
 function aiHeader(a) {
   const el = $("#aiQueue");
   if (!el) return;
   el.hidden = false;
   el.textContent = aiWord(a);
-  el.title = !a.enabled
-    ? "AI check is off (Admin → Settings)."
-    : a.available
-      ? "AI check is on: unclear cards get a later typo check."
-      : "The AI isn't answering right now. Scanning still works. See Help.";
+  if (!a.enabled) el.title = "AI check is off (Admin → Settings).";
+  else if (a.available) el.title = "AI check is on: unclear cards get a later typo check.";
+  else el.title = "The AI isn't answering right now. Scanning still works. See Help.";
 }
 async function aiQueueTick() {
   if (document.hidden) {
@@ -282,7 +277,7 @@ async function aiQueueTick() {
     // round 16 (coordinator r15 #2): everyone sees whether the AI double-check is on (read-only; an admin changes it in Settings)
     $("#aiQueue").hidden = false;
     if (!n) aiHeader(a);
-    if (n) {
+    else {
       $("#aiQueue").textContent = "AI check: busy";
       $("#aiQueue").classList.remove("warn");
       $("#aiQueue").title =

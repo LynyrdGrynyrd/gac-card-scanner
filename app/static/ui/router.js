@@ -38,8 +38,11 @@ function route() {
   else endReviewVisit();
   if (view === "export") {
     if (!SS.exportFrom) {
-      const pv = route.prev,
-        fb = pv === "upload" ? S.B && S.B.id : pv === "review" ? S.cur && S.cur.batch : pv === "queue" ? Q.batch : null;
+      const pv = route.prev;
+      let fb = null;
+      if (pv === "upload") fb = S.B && S.B.id;
+      else if (pv === "review") fb = S.cur && S.cur.batch;
+      else if (pv === "queue") fb = Q.batch;
       if (fb && fb !== "__none__") SS.exportFrom = fb;
     }
     exportInfo.picked = false;

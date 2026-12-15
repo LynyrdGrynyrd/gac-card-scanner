@@ -113,6 +113,20 @@ function showEmailEvidence(evidence, image, deleted) {
     }
   }
 }
+function srcTag(kind, by) {
+  switch (kind) {
+    case "qr":
+      return ' <span class="src qr" title="Read from the QR code on the card: very reliable">from QR code</span>';
+    case "ai":
+      return ' <span class="chg src" title="Corrected by the AI check. Check the photo.">changed</span>';
+    case "back":
+      return ' <span class="src ocr">from the back of the card</span>';
+    case "edited":
+      return ` <span class="src edited">edited by ${esc(by)}</span>`;
+    default:
+      return "";
+  }
+}
 // round 15 (part-timer): Save/Approve stay off until the card has finished loading (a blank form must never be saved)
 async function openCard(id, opts = {}) {
   const tok = ++openSeq,
@@ -303,18 +317,7 @@ async function openCard(id, opts = {}) {
     const [kind, by] = sv.split(":"),
       lab = el.closest(".f")?.querySelector("label");
     if (!lab) return;
-    lab.insertAdjacentHTML(
-      "beforeend",
-      kind === "qr"
-        ? ' <span class="src qr" title="Read from the QR code on the card: very reliable">from QR code</span>'
-        : kind === "ai"
-          ? ' <span class="chg src" title="Corrected by the AI check. Check the photo.">changed</span>'
-          : kind === "back"
-            ? ' <span class="src ocr">from the back of the card</span>'
-            : kind === "edited"
-              ? ` <span class="src edited">edited by ${esc(by)}</span>`
-              : "",
-    );
+    lab.insertAdjacentHTML("beforeend", srcTag(kind, by));
   }); // plain "read from text" is the default: not tagged (see #srcLegend)
   {
     const af = f.auto_fixed || {},
@@ -331,12 +334,10 @@ async function openCard(id, opts = {}) {
         lab = el && el.closest(".f")?.querySelector("label"),
         sv = String(d.sources[k] || "");
       if (!lab || sv.startsWith("edited") || sv.startsWith("ai") || lab.querySelector(".chg")) return;
-      const was =
-        af[k] == null
-          ? ""
-          : Array.isArray(af[k])
-            ? af[k].map(x => (typeof x === "object" ? x.number : x)).join(", ")
-            : String(af[k]);
+      let was;
+      if (af[k] == null) was = "";
+      else if (Array.isArray(af[k])) was = af[k].map(x => (typeof x === "object" ? x.number : x)).join(", ");
+      else was = String(af[k]);
       // v0.4.3 #8 / v0.4.4 #5 (data-manager M3 REGRESSION): hide the tag only when the value shown is EXACTLY what was read.
       // A spacing or dot fix (website 'www. x .com', company respacing) is a real change and keeps its 'changed' tag.
       const now_ = String(el.value || "").trim();
@@ -357,22 +358,14 @@ async function openCard(id, opts = {}) {
       );
   }); // round 23 (skeptic r22 L5)
   // v0.4.1 #5: a decided card (merged, rejected or approved) shows no red "Fix before approving" box
-  showErrors(
-    c.status !== "pending" ? null : Object.keys(d.hard || {}).length ? {...(d.errors || {}), ...d.hard} : d.errors,
-    false,
-  );
+  const errs = Object.keys(d.hard || {}).length ? {...(d.errors || {}), ...d.hard} : d.errors;
+  showErrors(c.status !== "pending" ? null : errs, false);
   if (c.status === "pending") confirmBtn(d.overridable, d.id); // round 22: blocks + override visible on open
   renderDupes(d);
   {
     const kids = ["#rExported", "#rDupQ", "#rDupC"].map(q => $(q));
-    if (!kids[1].hidden && !kids[0].hidden) {
-      kids[0].hidden = true;
-      const sb = $("#rDupQ b");
-      const qs = new Set((d.dupes.queue || []).map(x => x.card_id)),
-        nx = (d.exported_elsewhere || []).filter(x => qs.has(x.card_id)).length; // round 22: counted from the same list as '+N'
-      void sb;
-      void nx;
-    } // v0.4.3 #8 (newcomer): the headline has no counts; Approve says "exported before" once
+    // v0.4.3 #8 (newcomer): the headline has no counts; Approve says "exported before" once
+    if (!kids[1].hidden && !kids[0].hidden) kids[0].hidden = true;
     $("#rDupBox").hidden = kids.every(k => k.hidden);
     // v0.4.2 #8: once the question is answered the box is no longer orange (a plain note)
     const ans =
@@ -400,10 +393,11 @@ async function openCard(id, opts = {}) {
       const ld = JSON.parse(localStorage.getItem(draftKey(c.id)) || "null") || d.my_draft || null; // v0.4.4 #10: or your server-side draft
       // reviewer r8: a draft whose values equal the saved card (e.g. saved just before) is a ghost: drop it, say nothing
       // coordinator r3 #2: compare the way the server stores values (spacing, separators, email/website case), so a save the server tidied isn't "unsaved"
-      const nv = normV;
       const real =
         ld && ld.vals
-          ? Object.fromEntries(Object.entries(ld.vals).filter(([i, v]) => i in ORIG && nv(i, ORIG[i]) !== nv(i, v)))
+          ? Object.fromEntries(
+              Object.entries(ld.vals).filter(([i, v]) => i in ORIG && normV(i, ORIG[i]) !== normV(i, v)),
+            )
           : {};
       if (ld && !Object.keys(real).length) dropDraft(c.id);
       if (Object.keys(real).length) {
@@ -470,12 +464,10 @@ async function openCard(id, opts = {}) {
     if (!S.cur || S.cur.id !== c.id) return;
     const o = navOrder(c.id),
       i = o.indexOf(c.id);
-    $("#pos").textContent =
-      i < 0
-        ? ""
-        : c.status === "pending"
-          ? `${i + 1} of ${o.length} pending`
-          : `${i + 1} of ${o.length}` + (pendN != null ? ` · ${pendN} pending left` : "");
+    let pos = "";
+    if (i >= 0 && c.status === "pending") pos = `${i + 1} of ${o.length} pending`;
+    else if (i >= 0) pos = `${i + 1} of ${o.length}` + (pendN != null ? ` · ${pendN} pending left` : "");
+    $("#pos").textContent = pos;
     $("#prev").disabled = i <= 0;
     $("#next").disabled = i < 0 || i >= o.length - 1;
   };
@@ -529,6 +521,9 @@ function xeLine(xe) {
   const who_ = x.this_card || x.hidden || !x.card_id ? "" : ` as #${x.card_id}${x.name ? " " + x.name : ""}`;
   return `Exported ${w || "before"}${x.last_file ? " in " + x.last_file : ""}${who_}.`;
 }
+function dirtyNames() {
+  return [...dirtyIds].map(i => LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "")).join(", ");
+}
 function formSnap() {
   const o = {};
   $$("#rForm input[id], #rForm textarea[id]").forEach(el => {
@@ -576,11 +571,10 @@ function recomputeDirty() {
   const b = $("#rDirty");
   if (b) {
     b.hidden = !S.dirty;
-    b.textContent = S.dirty
-      ? S.SAVING
-        ? "Saving…"
-        : `Unsaved changes: ${[...dirtyIds].map(i => String(LABEL[i] || LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "").replace(/_/g, " ")).toLowerCase()).join(", ")}`
-      : "";
+    if (!S.dirty) b.textContent = "";
+    else if (S.SAVING) b.textContent = "Saving…";
+    else
+      b.textContent = `Unsaved changes: ${[...dirtyIds].map(i => String(LABEL[i] || LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "").replace(/_/g, " ")).toLowerCase()).join(", ")}`;
   }
   const x = $("#bDiscard");
   if (x) x.hidden = !S.dirty;
@@ -632,9 +626,11 @@ function markRisks(d) {
     const box = el && el.closest(".f");
     if (!box) return;
     box.classList.add("hinted");
+    const softOk =
+      a.code === "hint" && a.field === "company" && d.status === "pending" && S.ME && S.ME.role === "admin";
     box.insertAdjacentHTML(
       "beforeend",
-      `<p class="fhint">⚠ ${esc(a.text)}${a.code === "hint" && a.field === "company" && d.status === "pending" ? (S.ME && S.ME.role === "admin" ? ` <button type="button" class="btn small" data-softconfirm="company">Confirm</button>` : "") : ""}</p>`,
+      `<p class="fhint">⚠ ${esc(a.text)}${softOk ? ` <button type="button" class="btn small" data-softconfirm="company">Confirm</button>` : ""}</p>`,
     );
   }); // v0.4.1 #8   // v0.4.9 #8: no stray "Ask an admin." on a suggestion
   $$("#fields [data-softconfirm]").forEach(b => (b.onclick = () => doConfirm(b.dataset.softconfirm, d.id)));
@@ -649,7 +645,7 @@ $("#bDiscard") &&
     if (!S.cur) return;
     const r = await ask({
       title: "Discard your edits?",
-      html: `<p>The form goes back to the saved card #${S.cur.id}. Your typed changes (${esc([...dirtyIds].map(i => LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "")).join(", "))}) are thrown away.</p>`,
+      html: `<p>The form goes back to the saved card #${S.cur.id}. Your typed changes (${esc(dirtyNames())}) are thrown away.</p>`,
       buttons: [
         {label: "Discard my edits", cls: "danger", value: 1},
         {label: "Cancel", value: null, primary: true, focus: true},
@@ -730,19 +726,16 @@ function renderAI(d) {
   clearTimeout(rPoll);
   const canAsk = d.status === "pending" && !d.image_deleted && s !== "checking"; // reviewer r7: also while waiting in line (moves it up)
   let h = "";
-  if ((s === "queued" || s === "checking") && d.status !== "pending") h = "";
-  else if (s === "queued" || s === "checking") {
+  if ((s === "queued" || s === "checking") && d.status === "pending") {
     const p = d.ai_progress || {},
       t0 = s === "checking" ? x.started : x.queued_at,
       secs = t0 ? Math.max(0, Math.round(Date.now() / 1000 - t0)) : 0;
-    const typ = p.busy
-      ? "the AI is busy, so this may take a while"
-      : p.typical_seconds
-        ? `recent checks took about ${p.typical_seconds} s each`
-        : "about a minute per card";
+    let lead = "AI check soon";
+    if (p.eta_seconds) lead = `AI check in ~${fmtEta(p.eta_seconds)}`;
+    else if (s === "checking") lead = "AI check running…";
     // round 21 (all r20 bots): ONE plain sentence
     h =
-      `<b>${p.eta_seconds ? `AI check in ~${fmtEta(p.eta_seconds)}` : s === "checking" ? "AI check running…" : "AI check soon"}.</b> Keep working.` +
+      `<b>${lead}.</b> Keep working.` +
       `<div class="progress mini" aria-hidden="true"><div style="width:${s === "queued" ? 5 : Math.min(95, Math.round((100 * secs) / (p.typical_seconds || 60)))}%"></div></div>`;
   }
   const ruleHints = (d.attention || []).filter(a => ["hint", "consistency"].includes(a.code));
@@ -754,14 +747,12 @@ function renderAI(d) {
       x.changed && x.changed.length
         ? `<b>The AI read this card and filled in the form:</b> ${esc(x.changed.map(k => LABEL[k] || k).join(", "))}. Fields marked “Check” need a look against the photo. To change a value, edit it.`
         : "<b>The AI read this card</b> and found nothing to change. Fields marked “Check” still need a look."; // AIFILL: the reading is already in the form
-  else if (s === "checked")
-    h =
-      x.changed && x.changed.length
-        ? `<b>AI-checked:</b> corrected ${esc(x.changed.map(k => LABEL[k] || k).join(", "))} . Check the photo.`
-        : Object.keys(x.decided || {}).length
-          ? "<b>AI-checked:</b> all suggestions decided."
-          : "<b>AI-checked:</b> no changes needed.";
-  else if (s === "suggested") h = "<b>AI suggestions</b> (nothing changes until you choose):";
+  else if (s === "checked") {
+    if (x.changed && x.changed.length)
+      h = `<b>AI-checked:</b> corrected ${esc(x.changed.map(k => LABEL[k] || k).join(", "))} . Check the photo.`;
+    else if (Object.keys(x.decided || {}).length) h = "<b>AI-checked:</b> all suggestions decided.";
+    else h = "<b>AI-checked:</b> no changes needed.";
+  } else if (s === "suggested") h = "<b>AI suggestions</b> (nothing changes until you choose):";
   else if (s === "skipped")
     h = /skipped at scan/i.test(x.note || "")
       ? "AI skipped at scan."
@@ -778,20 +769,20 @@ function renderAI(d) {
       (x.error && !/errno|urlerror|refused|exception/i.test(x.error)
         ? ` <span class="small">(${esc(x.error)})</span>`
         : "");
-  else if (s === "busy") h = "<b>AI busy:</b> " + esc(x.error || "the AI model didn't answer in time") + "";
+  else if (s === "busy") h = "<b>AI busy:</b> " + esc(x.error || "the AI model didn't answer in time");
   if (canAsk)
     h += ` <button type="button" class="link" id="aiAsk" title="Checks the saved card">${s === "checked" || s === "suggested" ? "Check again with AI" : "Check with AI"}</button>`;
   const diff = x.diff || {},
     dec = x.decided || {},
     open = Object.keys(diff).filter(k => !dec[k]);
+  const v = val =>
+    esc(
+      Array.isArray(val)
+        ? val.map(p => (typeof p === "object" ? `${p.type}: ${p.number}` : p)).join(", ")
+        : (val ?? ""),
+    );
   if (x.applied && s === "checked" && open.length) {
     // AIFILL: the AI filled these in; to change one, edit it. The earlier value is shown as plain text.
-    const v = val =>
-      esc(
-        Array.isArray(val)
-          ? val.map(p => (typeof p === "object" ? `${p.type}: ${p.number}` : p)).join(", ")
-          : (val ?? ""),
-      );
     h +=
       `<table class="aidiff"><thead><tr><th scope="col">Field</th><th scope="col">Earlier value</th><th scope="col">AI value</th></tr></thead><tbody>` +
       open
@@ -802,12 +793,6 @@ function renderAI(d) {
         .join("") +
       "</tbody></table>";
   } else if (open.length && (s === "suggested" || s === "checked")) {
-    const v = val =>
-      esc(
-        Array.isArray(val)
-          ? val.map(p => (typeof p === "object" ? `${p.type}: ${p.number}` : p)).join(", ")
-          : (val ?? ""),
-      );
     h +=
       `<table class="aidiff"><thead><tr><th scope="col">Field</th><th scope="col">${x.applied ? "Before AI" : "Now"}</th><th scope="col">${x.applied ? "AI changed it to" : "AI suggests"}</th><th scope="col">Choice</th></tr></thead><tbody>` +
       open
@@ -820,7 +805,7 @@ function renderAI(d) {
   }
   if (h && S.dirty && dirtyIds.size)
     h =
-      `<p class="flag bad">Not saved yet: ${esc([...dirtyIds].map(i => LABEL[i.replace(/^x_/, "")] || i.replace(/^x_/, "")).join(", "))}. AI checks the saved card. Save, then check again.</p>` +
+      `<p class="flag bad">Not saved yet: ${esc(dirtyNames())}. AI checks the saved card. Save, then check again.</p>` +
       h; // reviewer r7
   // round 11 (reviewer r10 blocker 1): the AI is labelled plainly. It is a spelling/typo double-check, advisory only.
   if (h) h += `<p class="small aiNote">AI suggestions can be wrong. Check the photo.</p>`;
@@ -933,41 +918,26 @@ function renderAI(d) {
       const rh = (n.attention || []).some(a => ["hint", "consistency"].includes(a.code));
       const ad_ = n.ai_detail || {},
         filled_ = ad_.applied && n.ai_status === "checked" ? (ad_.changed || []).map(k => LABEL[k] || k) : null; // AIFILL
-      toast(
-        (filled_
-          ? filled_.length
-            ? "The AI read this card and filled in: " + filled_.join(", ") + ". Check it against the photo."
-            : "The AI read this card: nothing to change."
-          : n.ai_status === "suggested"
-            ? "AI double-check finished: suggestions below."
-            : n.ai_status === "checked"
-              ? rh
-                ? "AI check done: no changes, but some fields still need a look."
-                : "AI double-check finished: no changes needed."
-              : "AI double-check: " + n.ai_status) + (kept ? " Your unsaved edits were kept." : ""),
-        4000,
-      );
+      let msg;
+      if (filled_ && filled_.length)
+        msg = "The AI read this card and filled in: " + filled_.join(", ") + ". Check it against the photo.";
+      else if (filled_) msg = "The AI read this card: nothing to change.";
+      else if (n.ai_status === "suggested") msg = "AI double-check finished: suggestions below.";
+      else if (n.ai_status === "checked" && rh) msg = "AI check done: no changes, but some fields still need a look.";
+      else if (n.ai_status === "checked") msg = "AI double-check finished: no changes needed.";
+      else msg = "AI double-check: " + n.ai_status;
+      toast(msg + (kept ? " Your unsaved edits were kept." : ""), 4000);
     }, 4000);
 }
 function setFormField(k, val) {
-  const el =
-    k === "emails"
-      ? $("#emails")
-      : k === "phones"
-        ? $("#phones")
-        : k === "social"
-          ? $("#social")
-          : document.getElementById(k) || $(`[data-extra="${k}"]`);
+  const list = k === "emails" || k === "phones" || k === "social";
+  const el = list ? $("#" + k) : document.getElementById(k) || $(`[data-extra="${k}"]`);
   if (!el) return false;
   if (typeof val === "string" && /address/.test(k)) val = val.replace(/\s*[\r\n]+\s*/g, ", "); // a line break is a separator, never glue
-  el.value =
-    k === "emails"
-      ? (val || []).join(", ")
-      : k === "phones"
-        ? (val || []).map(p => `${p.type}: ${p.number}`).join("\n")
-        : k === "social"
-          ? (val || []).join(" ")
-          : (val ?? "");
+  if (k === "emails") el.value = (val || []).join(", ");
+  else if (k === "phones") el.value = (val || []).map(p => `${p.type}: ${p.number}`).join("\n");
+  else if (k === "social") el.value = (val || []).join(" ");
+  else el.value = val ?? "";
   recomputeDirty();
   return true;
 }
@@ -1014,15 +984,7 @@ function histText(h) {
   return h.action;
 }
 function showErrors(errs, loud, ovNow) {
-  ["name", "emails", "phones"].forEach(k => {
-    $("#e_" + k).textContent = (errs && errs[k]) || "";
-  });
   $$("#fields .f").forEach(b => b.classList.remove("err"));
-  if (errs) {
-    if (errs.name) $("#first_name").closest(".f").classList.add("err");
-    if (errs.emails) $("#emails").closest(".f").classList.add("err");
-    if (errs.phones) $("#phones").closest(".f").classList.add("err");
-  }
   if (errs)
     Object.keys(errs).forEach(k => {
       const el = document.getElementById(k === "name" ? "first_name" : k) || $(`[data-extra="${k}"]`);
@@ -1074,19 +1036,25 @@ const CONF_ADMIN = [
   "website",
   "emails",
 ]; // v0.4.5 #2: every field
+function fieldLabel(k) {
+  return LABEL[k === "name" ? "first_name" : k] || k;
+}
 function confirmBtn(ov, sid, hardNow) {
   if (!$("#rErr") || $("#rErr").hidden || $("#rErr .conf")) return;
   const adm = S.ME && S.ME.role === "admin",
     all = (ov || []).filter(k => k !== "phones");
   const mine = all.filter(k => adm || !((S.cur && S.cur.admin_override) || CONF_ADMIN).includes(k));
-  const askAdm = false; // v0.4.5 #7: the "ask an admin" line is now on each problem (showErrors)
-  if (!mine.length && !askAdm) return;
-  const lab = k => LABEL[k === "name" ? "first_name" : k] || k;
+  // v0.4.5 #7: the "ask an admin" line is now on each problem (showErrors)
+  if (!mine.length) return;
   $("#rErr").insertAdjacentHTML(
     "beforeend",
-    `<p class="small conf">${mine.length ? "Photo agrees? " + mine.map((k, i) => `<button type="button" class="btn small" data-confirm="${esc(k)}"${i ? "" : ' id="bConfirmOk"'}>Confirm ${esc(lab(k))}</button>`).join(" ") : ""}${askAdm ? `${mine.length ? " " : ""}<span id="askAdmin">An admin needs to confirm this.</span>` : ""}</p>`,
+    `<p class="small conf">Photo agrees? ${mine.map((k, i) => `<button type="button" class="btn small" data-confirm="${esc(k)}"${i ? "" : ' id="bConfirmOk"'}>Confirm ${esc(fieldLabel(k))}</button>`).join(" ")}</p>`,
   );
   $$("#rErr [data-confirm]").forEach(b => (b.onclick = () => doConfirm(b.dataset.confirm, sid)));
+}
+function focusFirstError() {
+  const first = $("#fields .f.err input, #fields .f.err textarea");
+  first && first.focus();
 }
 async function flagNeedsAdmin(id) {
   // v0.4.6 #3: one click; the reason is the red list (an admin sees it as a badge and a filter)
@@ -1112,7 +1080,6 @@ async function flagNeedsAdmin(id) {
   }
 }
 async function doConfirm(k, sid) {
-  const lab = k_ => LABEL[k_ === "name" ? "first_name" : k_] || k_;
   if (recomputeDirty()) {
     toast("Save first, then confirm the saved value.", 4000);
     return;
@@ -1121,7 +1088,7 @@ async function doConfirm(k, sid) {
     v = S.cur.card.fields[fk],
     vs = Array.isArray(v) ? v.join(", ") : v || "";
   const r = await ask({
-    title: `Confirm ${lab(k)}?`,
+    title: `Confirm ${fieldLabel(k)}?`,
     html: `<p><b>${esc(vs)}</b></p>`,
     input: {
       label: "Why is it correct? (at least 3 letters)",
@@ -1129,12 +1096,13 @@ async function doConfirm(k, sid) {
       required: "A reason is needed.",
       max: 300,
     },
-    check: t =>
-      (t.replace(/[\u200b-\u200d\ufeff]/g, "").match(/[\p{L}\p{N}_]/gu) || []).length < 3
-        ? "Write a short reason (at least 3 letters)."
-        : /^[=+\-@]/.test(t) || /<\s*[a-z\/!]|&#|javascript:/i.test(t)
-          ? "The reason can't contain formulas or HTML code."
-          : null,
+    check: t => {
+      if ((t.replace(/[\u200b-\u200d\ufeff]/g, "").match(/[\p{L}\p{N}_]/gu) || []).length < 3)
+        return "Write a short reason (at least 3 letters).";
+      if (/^[=+\-@]/.test(t) || /<\s*[a-z\/!]|&#|javascript:/i.test(t))
+        return "The reason can't contain formulas or HTML code.";
+      return null;
+    },
     buttons: [
       {label: "Confirm", cls: "primary", value: 1, primary: true, needInput: true},
       {label: "Cancel", value: null},
@@ -1153,11 +1121,14 @@ async function doConfirm(k, sid) {
       reason: r.input,
     });
     S.cur.version = r1.version || S.cur.version;
-    toast(`${lab(k)} confirmed.`, 3000, true);
+    toast(`${fieldLabel(k)} confirmed.`, 3000, true);
     openCard(sid, {keep: true});
   } catch (x) {
     toast("Not changed: " + x.message, 5000);
   }
+}
+function cardLink(id) {
+  return `<a href="#review/${id}" aria-label="Open card #${id}">#${id}</a>`;
 }
 // round 14 (parttimer r6): a long look-alike list shows the first 3 and a count you can expand
 const capList = (items, n = 3) =>
@@ -1239,52 +1210,52 @@ function renderDupes(d) {
     const bestQ = [...q].sort(cmp)[0] || [...all].sort(cmp)[0];
     const canSame = !!(bestQ && bestQ.same_user && bestQ.can_same !== false); // the server refuses a merge into another person's card
     // v0.4.2 #11 (skeptic L3) / #8: someone else's look-alike gets no "Same person?" headline (only Different is possible); short text
-    const head = !bestQ
-      ? ""
-      : canSame
-        ? `<b>Same person?</b> <a href="#review/${bestQ.card_id}" aria-label="Open card #${bestQ.card_id}">#${bestQ.card_id}</a>`
-        : `<b>Looks like</b> <a href="#review/${bestQ.card_id}" aria-label="Open card #${bestQ.card_id}">#${bestQ.card_id}</a> <span class="small">(${bestQ.same_batch ? "someone else's card" : "in another batch"})</span>`; // v0.4.7 #1
-    $("#rDupQ").innerHTML =
-      res === "keep_both"
-        ? d.status !== "pending" && !d.dup_decided
-          ? `<b>Looks like</b> ${plural(all.length, "other card")}.`
-          : kept.length > 3
-            ? "Marked different."
-            : `Marked different: ${kept.map(x => `<a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id}</a>`).join(", ")}.`
-        : // round 8 (newcomer r8 N5): ONE decision per card instead of two buttons per look-alike (18 buttons for 9 look-alikes)
-          // round 20 (reviewer r19): ONE 'Seen before' box: the best match, Same / Different person buttons, the rest under More
-          // v0.4 #7: side by side, "Same person?", Same / Different; differences highlighted (Same = the existing merge, Different = keep both)
-          head +
-          `${bestQ.strong ? ` <span class="small"><b>Scanned twice</b>: keep one.</span>` : ""}` +
-          `<div class="dupgrid" id="dGrid" data-with="${bestQ.card_id}"><div class="mini"><div class="tag">This card</div></div><div class="mini"><div class="tag">#${bestQ.card_id}</div><p class="small" aria-busy="true"></p></div></div>` +
-          `<div class="btns">${q.some(x => !x.strong) ? `<button type="button" class="btn" id="dDiff">Different</button> ` : ""}${canSame ? `<button type="button" class="btn" id="dSame" aria-label="Same person: merge into #${bestQ.card_id}" title="Merge into #${bestQ.card_id}. You choose what to keep.">Same</button>` : ""}</div>` +
-          `<details class="more small"><summary>Details</summary><ul>${capList(q.map(x => `<li><a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id} ${esc(x.name || "(no name)")}</a>${x.organization ? ", " + esc(x.organization) : ""} (${esc(x.status || "")}): ${esc(x.why_text || x.why.join(", "))}${x.strong ? ` <span class="small"><b>Scanned twice</b> (${x.why.includes("same photo") ? "same photo" : "same email or phone in this batch"}): keep one.</span>` : ""}</li>`))}</ul>` +
-          `<div class="btns"><label for="dDecide" class="small">Decision:</label> <select id="dDecide"><option value="">Choose…</option>` +
-          (() => {
-            const opt = x =>
-              `<option value="merge:${x.card_id}">Same as #${x.card_id}${x.name ? " " + esc(x.name) : ""} – ${x.same_batch ? "this batch" : "other batch" + (x.status ? ", " + esc(x.status) : "")}</option>`;
-            // round 12 (coordinator r4 #5): ALWAYS grouped under headings, and every option says which batch it is in
-            const a_ = q.filter(x => x.same_batch && x.same_user),
-              b_ = q.filter(x => !x.same_batch && x.same_user); // v0.4.1 #2: never into another person's card
-            // round 20 (reviewer r19): the best few only (duplicate scans first), not 25-38 options
-            const best = l => [...l.filter(x => x.strong), ...l.filter(x => !x.strong)].slice(0, 4);
-            return (
-              (a_.length ? `<optgroup label="── In this batch ──">${best(a_).map(opt).join("")}</optgroup>` : "") +
-              (b_.length ? `<optgroup label="── Earlier batches ──">${best(b_).map(opt).join("")}</optgroup>` : "")
-            );
-          })() +
-          (q.some(x => !x.strong)
-            ? `<optgroup label="── Not the same person ──"><option value="keep">Different person – keep both${q.filter(x => !x.strong).length > 1 ? ` (${q.filter(x => !x.strong).length} cards${q.some(x => x.strong) ? ", not the ones scanned twice" : ""})` : ""}</option></optgroup>`
-            : "") +
-          `</select> <button type="button" class="btn small" id="dApply" disabled>Save decision</button></div></details>` +
-          // v0.4.5 #10 (newcomer): no second helper line; the Same button says it (tooltip and name)
-          (kept.length
-            ? `<p class="small">Marked different: ${kept.map(x => `<a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id}</a>`).join(", ")}.</p>`
-            : "") +
-          (hid && res !== "keep_both"
-            ? `<p class="small">${hid} more in ${hid === 1 ? "another batch" : "other batches"}.</p>`
-            : "") +
-          `<span id="dMerge" hidden></span>`;
+    let head = "";
+    if (bestQ && canSame) head = `<b>Same person?</b> ${cardLink(bestQ.card_id)}`;
+    else if (bestQ)
+      head = `<b>Looks like</b> ${cardLink(bestQ.card_id)} <span class="small">(${bestQ.same_batch ? "someone else's card" : "in another batch"})</span>`; // v0.4.7 #1
+    let qHtml;
+    if (res === "keep_both" && d.status !== "pending" && !d.dup_decided)
+      qHtml = `<b>Looks like</b> ${plural(all.length, "other card")}.`;
+    else if (res === "keep_both" && kept.length > 3) qHtml = "Marked different.";
+    else if (res === "keep_both") qHtml = `Marked different: ${kept.map(x => cardLink(x.card_id)).join(", ")}.`;
+    else
+      qHtml =
+        // round 8 (newcomer r8 N5): ONE decision per card instead of two buttons per look-alike (18 buttons for 9 look-alikes)
+        // round 20 (reviewer r19): ONE 'Seen before' box: the best match, Same / Different person buttons, the rest under More
+        // v0.4 #7: side by side, "Same person?", Same / Different; differences highlighted (Same = the existing merge, Different = keep both)
+        head +
+        `${bestQ.strong ? ` <span class="small"><b>Scanned twice</b>: keep one.</span>` : ""}` +
+        `<div class="dupgrid" id="dGrid" data-with="${bestQ.card_id}"><div class="mini"><div class="tag">This card</div></div><div class="mini"><div class="tag">#${bestQ.card_id}</div><p class="small" aria-busy="true"></p></div></div>` +
+        `<div class="btns">${q.some(x => !x.strong) ? `<button type="button" class="btn" id="dDiff">Different</button> ` : ""}${canSame ? `<button type="button" class="btn" id="dSame" aria-label="Same person: merge into #${bestQ.card_id}" title="Merge into #${bestQ.card_id}. You choose what to keep.">Same</button>` : ""}</div>` +
+        `<details class="more small"><summary>Details</summary><ul>${capList(q.map(x => `<li><a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id} ${esc(x.name || "(no name)")}</a>${x.organization ? ", " + esc(x.organization) : ""} (${esc(x.status || "")}): ${esc(x.why_text || x.why.join(", "))}${x.strong ? ` <span class="small"><b>Scanned twice</b> (${x.why.includes("same photo") ? "same photo" : "same email or phone in this batch"}): keep one.</span>` : ""}</li>`))}</ul>` +
+        `<div class="btns"><label for="dDecide" class="small">Decision:</label> <select id="dDecide"><option value="">Choose…</option>` +
+        (() => {
+          const opt = x =>
+            `<option value="merge:${x.card_id}">Same as #${x.card_id}${x.name ? " " + esc(x.name) : ""} – ${x.same_batch ? "this batch" : "other batch" + (x.status ? ", " + esc(x.status) : "")}</option>`;
+          // round 12 (coordinator r4 #5): ALWAYS grouped under headings, and every option says which batch it is in
+          const a_ = q.filter(x => x.same_batch && x.same_user),
+            b_ = q.filter(x => !x.same_batch && x.same_user); // v0.4.1 #2: never into another person's card
+          // round 20 (reviewer r19): the best few only (duplicate scans first), not 25-38 options
+          const best = l => [...l.filter(x => x.strong), ...l.filter(x => !x.strong)].slice(0, 4);
+          return (
+            (a_.length ? `<optgroup label="── In this batch ──">${best(a_).map(opt).join("")}</optgroup>` : "") +
+            (b_.length ? `<optgroup label="── Earlier batches ──">${best(b_).map(opt).join("")}</optgroup>` : "")
+          );
+        })() +
+        (q.some(x => !x.strong)
+          ? `<optgroup label="── Not the same person ──"><option value="keep">Different person – keep both${q.filter(x => !x.strong).length > 1 ? ` (${q.filter(x => !x.strong).length} cards${q.some(x => x.strong) ? ", not the ones scanned twice" : ""})` : ""}</option></optgroup>`
+          : "") +
+        `</select> <button type="button" class="btn small" id="dApply" disabled>Save decision</button></div></details>` +
+        // v0.4.5 #10 (newcomer): no second helper line; the Same button says it (tooltip and name)
+        (kept.length
+          ? `<p class="small">Marked different: ${kept.map(x => cardLink(x.card_id)).join(", ")}.</p>`
+          : "") +
+        (hid && res !== "keep_both"
+          ? `<p class="small">${hid} more in ${hid === 1 ? "another batch" : "other batches"}.</p>`
+          : "") +
+        `<span id="dMerge" hidden></span>`;
+    $("#rDupQ").innerHTML = qHtml;
     fillDupGrid(d);
     const doMerge = async (btn, tid) => {
       // round 7: preview what merging does (no silent drop); round 8: same pick rule as the server
@@ -1314,16 +1285,27 @@ function renderDupes(d) {
         };
       const str = v => (Array.isArray(v) ? v.map(p => (typeof p === "object" ? p.number : p)).join(", ") : v || "");
       // v0.4.3 #6 (coordinator): where both cards have a value, the person picks which one to keep; the other goes into the note
-      const pick = x =>
-        `<select class="mkeep" data-f="${esc(x.field)}" aria-label="Keep for ${esc(F[x.field] || x.field)}"><option value="tgt"${x.keep === "tgt" ? " selected" : ""}>Keep #${tid}'s</option><option value="src"${x.keep === "src" ? " selected" : ""}>Keep this card's</option></select>` +
-        `<span class="small"> ${x.why === "fails_check" && x.keep === "src" ? `(#${tid}'s fails a check)` : x.why === "fuller" && x.keep === "src" ? "(fuller)" : ""}</span>` +
-        // v0.4.4 #2 (data-manager/coordinator): a live line says exactly which value goes to the note
-        `<div class="small mnote" data-t="${esc(x.target)}" data-s="${esc(x.this)}">Goes to note: ${esc(x.keep === "src" ? x.target : x.this)}</div>`;
+      const pick = x => {
+        let why = "";
+        if (x.why === "fails_check" && x.keep === "src") why = `(#${tid}'s fails a check)`;
+        else if (x.why === "fuller" && x.keep === "src") why = "(fuller)";
+        return (
+          `<select class="mkeep" data-f="${esc(x.field)}" aria-label="Keep for ${esc(F[x.field] || x.field)}"><option value="tgt"${x.keep === "tgt" ? " selected" : ""}>Keep #${tid}'s</option><option value="src"${x.keep === "src" ? " selected" : ""}>Keep this card's</option></select>` +
+          `<span class="small"> ${why}</span>` +
+          // v0.4.4 #2 (data-manager/coordinator): a live line says exactly which value goes to the note
+          `<div class="small mnote" data-t="${esc(x.target)}" data-s="${esc(x.this)}">Goes to note: ${esc(x.keep === "src" ? x.target : x.this)}</div>`
+        );
+      };
+      const after = x => {
+        if (!x.target) return "added to #" + tid;
+        if (x.why === "spacing") return "<b>kept: #" + tid + "'s value</b> (only spacing or capitals differ)";
+        return pick(x);
+      };
       const rows =
         pv.rows
           .map(
             x =>
-              `<tr><th scope="row">${F[x.field] || x.field}</th><td>${esc(x.target) || "<i>empty</i>"}</td><td>${esc(x.this)}</td><td>${!x.target ? "added to #" + tid : x.why === "spacing" ? "<b>kept: #" + tid + "'s value</b> (only spacing or capitals differ)" : pick(x)}</td></tr>`,
+              `<tr><th scope="row">${F[x.field] || x.field}</th><td>${esc(x.target) || "<i>empty</i>"}</td><td>${esc(x.this)}</td><td>${after(x)}</td></tr>`,
           )
           .join("") +
         ["emails", "phones", "social"]
@@ -1458,27 +1440,18 @@ function renderDupes(d) {
     $("#rDupC").innerHTML =
       `<b>${ch ? "MC Trade:" : "May already be in MC Trade:"}</b> <b>${esc(m.name)}</b> (${esc(m.why_text)})${m.sample ? ` <span class="chip low">Practice contacts</span>` : ""}` +
       `<p class="small">${esc(m.organization)}, MC Trade #${esc(m.profile_id)}.</p>` +
-      (d.status !== "pending"
-        ? ""
-        : ch
-          ? `<p>Decision: <b>${ch === "update_existing" ? "update the existing contact" : "add as a new contact"}</b>. <button type="button" class="link" id="cChange">Change</button></p>`
-          : d.dup_decided
-            ? `<div class="btns"><button type="button" class="btn small" id="cNew">Add as new</button> <button type="button" class="link" id="cChange">Change</button></div>` // round 22: after 'Different person' one button, not a second same/different pair
-            : `<div class="btns">${d.dupes.updates_enabled ? `<button type="button" class="btn small" id="cUpd">Same person: update their MC Trade contact</button>` : ""}<button type="button" class="btn small" id="cNew">Add as new contact</button></div>` + // v0.3.2: one 'Different person' button on the page (the look-alike box has it)
-              ""); /* v0.4.1 newcomer-v040 #2: one duplicate question only (Same/Different above) */
-    const set = (v, msg) => e =>
-      act(
-        e.currentTarget,
-        {crm_action: v},
-        msg +
-          (v === "create_new" && m.why.includes("email exact") && !m.sample
-            ? " It is exported as a new row and listed in the READ-ME (same email as MC Trade number " +
-              m.profile_id +
-              ")."
-            : v === "update_existing" && m.sample
-              ? " (Sample data: it will be listed for checking in MC Trade, not exported.)"
-              : ""),
-      );
+      crmChoice(d, ch);
+    const set = (v, msg) => e => {
+      let more = "";
+      if (v === "create_new" && m.why.includes("email exact") && !m.sample)
+        more =
+          " It is exported as a new row and listed in the READ-ME (same email as MC Trade number " +
+          m.profile_id +
+          ").";
+      else if (v === "update_existing" && m.sample)
+        more = " (Sample data: it will be listed for checking in MC Trade, not exported.)";
+      return act(e.currentTarget, {crm_action: v}, msg + more);
+    };
     $("#cUpd") && ($("#cUpd").onclick = set("update_existing", "Will update the existing MC Trade contact."));
     $("#cNew") && ($("#cNew").onclick = set("create_new", "Will be added as a new contact."));
     $("#cChange") &&
@@ -1489,6 +1462,18 @@ function renderDupes(d) {
         $("#cNew").onclick = set("create_new", "Will be added as a new contact.");
       });
   }
+}
+// the MC Trade line's choice: none on a decided card, the decision made, or the buttons to make it
+function crmChoice(d, ch) {
+  if (d.status !== "pending") return "";
+  if (ch)
+    return `<p>Decision: <b>${ch === "update_existing" ? "update the existing contact" : "add as a new contact"}</b>. <button type="button" class="link" id="cChange">Change</button></p>`;
+  // round 22: after 'Different person' one button, not a second same/different pair
+  if (d.dup_decided)
+    return `<div class="btns"><button type="button" class="btn small" id="cNew">Add as new</button> <button type="button" class="link" id="cChange">Change</button></div>`;
+  // v0.3.2: one 'Different person' button on the page (the look-alike box has it)
+  // v0.4.1 newcomer-v040 #2: one duplicate question only (Same/Different above)
+  return `<div class="btns">${d.dupes.updates_enabled ? `<button type="button" class="btn small" id="cUpd">Same person: update their MC Trade contact</button>` : ""}<button type="button" class="btn small" id="cNew">Add as new contact</button></div>`;
 }
 function collect() {
   const v = id => $("#" + id).value.trim();
@@ -1621,11 +1606,10 @@ function waitForAI(sid) {
     S.WAIT_AI = null;
     $("#aiWait")?.remove();
     await openCard(sid, {keep: true});
-    const msg = !done
-      ? "The AI check is taking too long (15 min). You can approve without it."
-      : /fail|error|off/.test(String(st_ || ""))
-        ? "The AI check could not run on this card. Check it yourself, then Approve."
-        : "AI check finished. Check it, then Approve.";
+    let msg = "AI check finished. Check it, then Approve.";
+    if (!done) msg = "The AI check is taking too long (15 min). You can approve without it.";
+    else if (/fail|error|off/.test(String(st_ || "")))
+      msg = "The AI check could not run on this card. Check it yourself, then Approve.";
     toast(msg, 8000, true);
     $("#bApprove")?.focus();
   };
@@ -1642,6 +1626,9 @@ function mergeAsk(o) {
       }),
   );
   return pr;
+}
+function cardSig(card) {
+  return JSON.stringify([card.fields, card.status, card.note || ""]);
 }
 const dlgStopped = r => {
   if (r && r.cancelled) toast("Not saved: the question closed first. Your edits are still on the form.", 8000);
@@ -1725,19 +1712,11 @@ async function decide_(status, btn) {
       fr0 = await call("/api/cards/" + sid);
     } catch {}
   }
-  if (
-    fr0 &&
-    S.cur &&
-    S.cur.id === sid &&
-    JSON.stringify([fr0.card.fields, fr0.card.status, fr0.card.note || ""]) ===
-      JSON.stringify([S.cur.card.fields, S.cur.card.status, S.cur.card.note || ""])
-  )
-    body.version = fr0.version;
+  if (fr0 && S.cur && S.cur.id === sid && cardSig(fr0.card) === cardSig(S.cur.card)) body.version = fr0.version;
   // round 16 (reviewer r15 N1/#7): check the form FIRST, so nobody confirms the "already exported?" dialog only to be refused;
   // the refusal lists every problem at once
   let soft0 = {}; // round 22: soft problems known up front, so the reason is asked in the SAME dialog (at most one dialog)
   if (status === "approved") {
-    let goOn = false;
     try {
       const v_ = await post("/api/validate", {fields: collect(), card_id: sid}),
         hard_ = v_.hard || {};
@@ -1746,23 +1725,14 @@ async function decide_(status, btn) {
         const all_ = {...(v_.errors || {}), ...hard_};
         showErrors(all_, true, v_.admin_can || v_.overridable);
         // round 21 (mctrade-admin r20): a 'looks misread' check can be wrong. When every blocker is that kind and the form is saved, the reviewer may confirm it
-        const ov = v_.overridable || [],
-          canOv = ov.length && Object.keys(hard_).every(k => ov.includes(k)) && !recomputeDirty();
+        const ov = v_.overridable || [];
         // round 22: the refusal shows once (inline + one summary line), no dialog; 'This is correct' sends field + exact value + version
         if (!recomputeDirty()) confirmBtn(ov, sid, hard_); // the button covers the overridable blocks; others still need fixing
         // v0.4.6 #3: Approve is never silent: a reviewer is told an admin has to confirm it
         // v0.4.6 #4: when the blocker is a misread (Morg4n), the toast names it
         toast(blockedMsg(hard_, v_.admin_can || ov), 5000);
-        {
-          const first = $("#fields .f.err input, #fields .f.err textarea");
-          first && first.focus();
-          return;
-        }
-        try {
-          const fr_ = await call("/api/cards/" + sid);
-          body.version = fr_.version;
-          S.cur.version = fr_.version;
-        } catch {}
+        focusFirstError();
+        return;
       }
     } catch {}
   }
@@ -1783,7 +1753,6 @@ async function decide_(status, btn) {
     if (S.cur.dupes.crm_action) body.crm_action = S.cur.dupes.crm_action;
     else if ((S.cur.dupes.crm || []).length && !S.cur.dupes.updates_enabled) body.crm_action = "create_new";
   }
-  const crm0 = [];
   const aiBusy =
     (status === "approved" || status === "rejected") &&
     ["queued", "checking"].includes(aiWas) &&
@@ -1806,7 +1775,7 @@ async function decide_(status, btn) {
     }
     if (!S.cur || S.cur.id !== sid) return;
   }
-  if (aiBusy || (status === "approved" && (xe0.length || crm0.length) && !body.confirm_cross_batch)) {
+  if (aiBusy || (status === "approved" && xe0.length && !body.confirm_cross_batch)) {
     const bits = [];
     // v0.4.3 #8 (newcomer): ONE wording for the AI not being finished
     if (aiBusy)
@@ -1814,8 +1783,6 @@ async function decide_(status, btn) {
         `<p>AI check not finished.${aiWas === "queued" ? " Deciding now <b>cancels</b> it." : " Its suggestions appear later."}</p>`,
       );
     if (status === "approved" && xe0.length) bits.push(`<p>${esc(xeLine(xe0))} ${LEFT_OUT}</p>`); // round 23 (datamanager/reviewer r22): asked even while the AI is checking
-    if (crm0.length)
-      bits.push(`<p>May already be in MC Trade: <b>${esc(crm0[0].name)}</b>. It will be added as a new contact.</p>`);
     const needWhy = status === "approved" && Object.keys(soft0).length > 0;
     if (needWhy)
       bits.push(
@@ -1823,28 +1790,18 @@ async function decide_(status, btn) {
           .map(m => `<li>${esc(m)}</li>`)
           .join("")}</ul><p>Fix them on the form, or approve anyway and say why.</p>`,
       );
-    const warn0 = xe0.length || crm0.length;
-    const t0 =
-      status === "rejected"
-        ? "Reject before the AI check?"
-        : aiBusy && warn0
-          ? "Approve anyway?"
-          : aiBusy
-            ? "AI check not finished"
-            : xe0.length
-              ? "Exported before"
-              : "May already be in MC Trade";
-    // v0.4.7 #9 (data-manager L1): the title is not said again in the body
-    if (t0 === "May already be in MC Trade")
-      bits.forEach((b_, i_) => {
-        if (b_.startsWith("<p>May already be in MC Trade: ")) bits[i_] = b_.replace("May already be in MC Trade: ", "");
-      });
+    const warn0 = xe0.length;
+    let t0;
+    if (status === "rejected") t0 = "Reject before the AI check?";
+    else if (aiBusy && warn0) t0 = "Approve anyway?";
+    else if (aiBusy) t0 = "AI check not finished";
+    else t0 = "Exported before"; // not rejecting and no AI wait: this dialog is here because of xe0
     if (aiBusy && t0 === "AI check not finished") bits[0] = bits[0].replace("AI check not finished. ", ""); // v0.4.5 UX: the title already says it
     // v0.4.8 #12 (newcomer: stacked AI + Exported-before messages): one short message when both apply
     if (aiBusy && warn0 && status === "approved" && !needWhy) {
       bits.length = 0;
       bits.push(
-        `<p>${esc(xe0.length ? xeLine(xe0) : "May already be in MC Trade: " + crm0[0].name + ".")} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}.${xe0.length ? " " + LEFT_OUT : ""}</p>`,
+        `<p>${esc(xeLine(xe0))} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}. ${LEFT_OUT}</p>`,
       );
     }
     const r0 = await ask({
@@ -1863,7 +1820,7 @@ async function decide_(status, btn) {
       buttons:
         warn0 && status === "approved"
           ? [
-              {label: xe0.length ? "Approve anyway" : "Add as new contact", value: 1},
+              {label: "Approve anyway", value: 1},
               ...(aiBusy ? [{label: "Wait for the AI", value: "wait"}] : []),
               {label: "Cancel", cls: "primary", value: null, primary: true, focus: true},
             ]
@@ -1890,379 +1847,358 @@ async function decide_(status, btn) {
       body.override_reason = r0.input;
     }
     if (warn0 && status === "approved") {
-      if (xe0.length) body.confirm_cross_batch = true;
+      body.confirm_cross_batch = true;
       if ((S.cur.dupes.crm || []).length && !S.cur.dupes.updates_enabled && !body.crm_action)
         body.crm_action = "create_new";
     } // v0.4.1 #5: no second "Already in MC Trade?" question
     clearTimeout(rPoll);
     try {
       const fr = await call("/api/cards/" + sid);
-      if (
-        JSON.stringify([fr.card.fields, fr.card.status, fr.card.note || ""]) ===
-        JSON.stringify([S.cur.card.fields, S.cur.card.status, S.cur.card.note || ""])
-      )
-        body.version = fr.version;
+      if (cardSig(fr.card) === cardSig(S.cur.card)) body.version = fr.version;
     } catch {}
   }
   clearTimeout(rPoll);
   S.SAVING = true;
   recomputeDirty();
+  let busyLabel = "Saving…";
+  if (status === "approved") busyLabel = "Approving…";
+  else if (status === "rejected") busyLabel = "Rejecting…";
   try {
-    await busy(
-      btn,
-      status === "approved" ? "Approving…" : status === "rejected" ? "Rejecting…" : "Saving…",
-      async () => {
-        for (let tries = 0; tries < 5; tries++) {
-          try {
-            if (!S.cur || S.cur.id !== sid) {
-              toast(
-                `Not saved: you moved from card #${sid} to another card. Your edits on #${sid} are kept as a draft.`,
-                7000,
-              );
-              return;
-            }
-            // round 15 (part-timer): values typed WHILE the save/approve was waiting (dialogs, network) are included, not lost
-            const sentNow = formSnap();
-            body.fields = collect();
-            body.note = $("#note").value; // v0.4.7 #10: the baseline is what THIS request sends
-            if (status === "approved" && visitId === sid) {
-              syncVisibility();
-              body.review_ms = Math.round(visibleMs);
-            }
-            const saved = await post("/api/cards/" + sid, body);
-            if (saved && saved.version && S.cur && S.cur.id === sid) S.cur.version = saved.version; // round 14: the next quick save uses the new version at once
-            if (saved && saved.card)
-              LASTOK[sid] = JSON.stringify([saved.card.fields, saved.card.status, saved.card.note || ""]);
-            clearTimeout(keepDraft.t);
-            delete SS.draft;
-            markSaved(sid, sentNow || sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
-            await refreshCounts();
-            STATUS[sid] = saved.status;
-            if (status === "approved" || status === "rejected") {
-              const aiNote = ["queued", "checking"].includes(aiWas)
-                ? aiWas === "queued"
-                  ? " The waiting AI check was cancelled."
-                  : " Any AI suggestions will appear on the card later."
-                : ""; // v0.4.9 #10: ONE toast, below
-              // round 8 (part-timer r2): 'Next' stays inside THIS card's batch, asked from the server (also when the card was opened
-              // by a direct link); "All done" only when that batch has no pending card left at all
-              // v0.4.7 #10: a value typed on THIS card while Approve was being sent is saved to THIS card (never carried to the next one)
-              // v0.4.8 #10 (skeptic N3: "TYPED" saved as "TYPE"): wait until typing stops, save, and repeat while it still differs
-              let lastSaved = false,
-                ver_ = saved.version;
-              for (let k = 0; k < 4 && S.cur && S.cur.id === sid; k++) {
-                const t1 = Date.now();
-                while (Date.now() - (S.lastInput || 0) < 700 && Date.now() - t1 < 4000)
-                  await new Promise(r_ => setTimeout(r_, 100));
-                if (!recomputeDirty()) break;
-                const snap_ = formSnap();
-                try {
-                  const s2 = await post("/api/cards/" + sid, {
-                    fields: collect(),
-                    note: $("#note").value,
-                    reviewer: who(),
-                    card_id: sid,
-                    version: ver_,
-                  });
-                  if (s2 && s2.version) {
-                    ver_ = s2.version;
-                    if (S.cur && S.cur.id === sid) S.cur.version = s2.version;
-                  }
-                  markSaved(sid, snap_);
-                  lastSaved = true;
-                } catch (e2) {
-                  keepDraft();
-                  toast(
-                    `Card #${sid} ${status}, but your last edit was not saved: ${e2.message} It is kept as a draft on #${sid}.`,
-                    8000,
-                  );
-                  return;
-                }
-              }
-              // v0.4.9 #10 (skeptic: two toasts after Approve with an edit): the ONE message below says it, after the page moves on
-              const myB = S.cur.batch || null,
-                o = order(),
-                i = o.indexOf(sid);
-              let pl = null;
-              try {
-                const qs = new URLSearchParams({status: "pending"});
-                if (myB) qs.set("batch", myB);
-                else qs.set("limit", "500");
-                pl = (await call("/api/cards?" + qs)).filter(x => x.id !== sid);
-              } catch {} // audit 2026-10: capped without a batch
-              let nx2;
-              if (pl) {
-                const ids = new Set(pl.map(x => x.id));
-                nx2 =
-                  (i >= 0
-                    ? (o.slice(i + 1).find(x => ids.has(x)) ?? o.slice(0, i).find(x => ids.has(x)))
-                    : undefined) ?? (pl.find(x => x.id > sid) || pl[0] || {}).id;
-              } else {
-                const pend = x => x !== sid && STATUS[x] === "pending";
-                nx2 = i >= 0 ? (o.slice(i + 1).find(pend) ?? o.slice(0, i).find(pend)) : undefined;
-              }
-              const bq = "#queue?s=pending&batch=" + encodeURIComponent(myB || "__none__");
-              // v0.4.2 #9 (newcomer: no Undo on screen after Approve): the route change cleared the toast; show it again, with Undo
-              const msgU =
-                `✓ #${sid} ${status}.` +
-                (lastSaved ? " Your last edit was saved too." : "") +
-                (pl && pl.length ? ` ${pl.length} left.` : "") +
-                aiNote;
-              if (nx2 !== undefined) {
-                location.hash = "review/" + nx2;
-                setTimeout(() => toast(msgU, 8000, true), 400);
-              } else if (pl) {
-                try {
-                  if (S.cur && S.cur.id === sid) await openCard(sid, {keep: true});
-                } catch {} // round 15 (newcomer r14): the card behind the dialog shows its new status
-                const msg_ = `All done: no pending cards are left in ${S.cur.batch_label || "this batch"}.`;
-                location.hash = bq;
-                setTimeout(
-                  () =>
-                    toast(
-                      msg_ + ` (#${sid} ${status}.)` + (lastSaved ? " Your last edit was saved too." : "") + aiNote,
-                      8000,
-                      true,
-                    ),
-                  400,
-                );
-              } // after the route change (it clears toasts)   // round 22: a toast, not one more dialog
-              else {
-                toast(`✓ #${sid} ${status}. Couldn't check what is still pending: back to the queue.`, 5000, true);
-                location.hash = bq;
-              }
-            } else {
-              const sp = saved.save_problems || {};
-              toast(
-                saved.notice ||
-                  (status === "pending"
-                    ? `Card #${sid} moved back to pending.`
-                    : Object.keys(sp).length
-                      ? "Saved, but it can't be approved yet: " + Object.values(sp).join(" ")
-                      : "Changes saved."),
-                saved.notice || Object.keys(sp).length ? 7000 : 4500,
-                true,
-              );
-              if (S.cur && S.cur.id === sid && location.hash === "#review/" + sid) await openCard(sid, {keep: true}); // round 12; round 14: keep typing done during the save: never pull the view back to a card the person already left
-              if (Object.keys(sp).length) {
-                showErrors(sp, true);
-                if (S.cur && S.cur.id === sid) confirmBtn(S.cur.overridable, sid, S.cur.hard);
-                /* v0.4.1 #8: the Confirm buttons stay after Save */ const first = $(
-                  "#fields .f.err input, #fields .f.err textarea",
-                );
-                first && first.focus();
-              } // reviewer r7
-            }
+    await busy(btn, busyLabel, async () => {
+      for (let tries = 0; tries < 5; tries++) {
+        try {
+          if (!S.cur || S.cur.id !== sid) {
+            toast(
+              `Not saved: you moved from card #${sid} to another card. Your edits on #${sid} are kept as a draft.`,
+              7000,
+            );
             return;
-          } catch (e) {
-            const need = e.data && e.data.need;
-
-            if (need === "confirm_redecide") {
-              const r = await ask({
-                title: "Change an earlier decision?",
-                html: `<p>${esc(e.message)}</p><p class="small">The earlier decision stays in the card's history.</p>`,
-                buttons: [
-                  {label: `Yes, mark it ${status}`, cls: "primary", value: 1, primary: true},
-                  {label: "Cancel", value: null},
-                ],
-              });
-              if (!r.value) {
-                dlgStopped(r);
-                return;
-              }
-              body.confirm_redecide = true;
-              continue;
-            }
-            if (need === "stale" && !body._selfRetry) {
-              // round 14: stale only because of OUR OWN previous save -> send again, no dialog
+          }
+          // round 15 (part-timer): values typed WHILE the save/approve was waiting (dialogs, network) are included, not lost
+          const sentNow = formSnap();
+          body.fields = collect();
+          body.note = $("#note").value; // v0.4.7 #10: the baseline is what THIS request sends
+          if (status === "approved" && visitId === sid) {
+            syncVisibility();
+            body.review_ms = Math.round(visibleMs);
+          }
+          const saved = await post("/api/cards/" + sid, body);
+          if (saved && saved.version && S.cur && S.cur.id === sid) S.cur.version = saved.version; // round 14: the next quick save uses the new version at once
+          if (saved && saved.card) LASTOK[sid] = cardSig(saved.card);
+          clearTimeout(keepDraft.t);
+          delete SS.draft;
+          markSaved(sid, sentNow || sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
+          await refreshCounts();
+          STATUS[sid] = saved.status;
+          if (status === "approved" || status === "rejected") {
+            let aiNote = ""; // v0.4.9 #10: ONE toast, below
+            if (aiWas === "queued") aiNote = " The waiting AI check was cancelled.";
+            else if (aiWas === "checking") aiNote = " Any AI suggestions will appear on the card later.";
+            // round 8 (part-timer r2): 'Next' stays inside THIS card's batch, asked from the server (also when the card was opened
+            // by a direct link); "All done" only when that batch has no pending card left at all
+            // v0.4.7 #10: a value typed on THIS card while Approve was being sent is saved to THIS card (never carried to the next one)
+            // v0.4.8 #10 (skeptic N3: "TYPED" saved as "TYPE"): wait until typing stops, save, and repeat while it still differs
+            let lastSaved = false,
+              ver_ = saved.version;
+            for (let k = 0; k < 4 && S.cur && S.cur.id === sid; k++) {
+              const t1 = Date.now();
+              while (Date.now() - (S.lastInput || 0) < 700 && Date.now() - t1 < 4000)
+                await new Promise(r_ => setTimeout(r_, 100));
+              if (!recomputeDirty()) break;
+              const snap_ = formSnap();
               try {
-                const fr = await call("/api/cards/" + sid);
-                if (
-                  LASTOK[sid] &&
-                  LASTOK[sid] === JSON.stringify([fr.card.fields, fr.card.status, fr.card.note || ""])
-                ) {
-                  body.version = fr.version;
-                  body._selfRetry = 1;
-                  continue;
+                const s2 = await post("/api/cards/" + sid, {
+                  fields: collect(),
+                  note: $("#note").value,
+                  reviewer: who(),
+                  card_id: sid,
+                  version: ver_,
+                });
+                if (s2 && s2.version) {
+                  ver_ = s2.version;
+                  if (S.cur && S.cur.id === sid) S.cur.version = s2.version;
                 }
-              } catch {}
-            }
-            if (need === "stale" || need === "wrong_card") {
-              await ask({
-                title: "The card changed",
-                html: `<p>${esc(e.message)}</p><p class="small">Your edits are still here. Check them and save again.</p>`,
-                buttons: [{label: "Reload the card", cls: "primary", value: 1, primary: true}],
-              });
-              await openCard(sid, {keep: true});
-              return;
-            }
-            if (need === "confirm_cross_batch") {
-              const r = await ask({
-                title: "Same person already approved in another batch?",
-                html:
-                  `<p>${esc(e.message)}</p>` +
-                  ((e.data.others || []).length > 1
-                    ? `<p>Open: ${e.data.others.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}</p>`
-                    : "") +
-                  `<p class="small">“Approve this one too” doesn't change the other cards.</p>`,
-                // v0.4.6 #1: no "Open" for cards in someone else's batch (the server sends no id for them)
-                buttons: [
-                  ...(e.data.other
-                    ? [
-                        {
-                          label:
-                            (e.data.others || []).length > 1
-                              ? `Open the first of these ${e.data.others.length} cards`
-                              : "Open that card",
-                          value: "open",
-                        },
-                      ]
-                    : []),
-                  {label: "Different person: approve this one too", value: "go"},
-                  {label: "Cancel", cls: "primary", value: null, primary: true, focus: true},
-                ],
-              });
-              if (r.value === "open") {
-                location.hash = "review/" + e.data.other;
+                markSaved(sid, snap_);
+                lastSaved = true;
+              } catch (e2) {
+                keepDraft();
+                toast(
+                  `Card #${sid} ${status}, but your last edit was not saved: ${e2.message} It is kept as a draft on #${sid}.`,
+                  8000,
+                );
                 return;
               }
-              if (!r.value) {
-                dlgStopped(r);
-                return;
-              }
-              body.confirm_cross_batch = true;
-              continue;
             }
-            if (need === "true_duplicate") {
-              await ask({
-                title: "Duplicate scan",
-                html: `<p>${esc(e.message)}</p>`,
-                buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
-              });
-              return;
+            // v0.4.9 #10 (skeptic: two toasts after Approve with an edit): the ONE message below says it, after the page moves on
+            const myB = S.cur.batch || null,
+              o = order(),
+              i = o.indexOf(sid);
+            let pl = null;
+            try {
+              const qs = new URLSearchParams({status: "pending"});
+              if (myB) qs.set("batch", myB);
+              else qs.set("limit", "500");
+              pl = (await call("/api/cards?" + qs)).filter(x => x.id !== sid);
+            } catch {} // audit 2026-10: capped without a batch
+            let nx2;
+            if (pl) {
+              const ids = new Set(pl.map(x => x.id));
+              nx2 =
+                (i >= 0 ? (o.slice(i + 1).find(x => ids.has(x)) ?? o.slice(0, i).find(x => ids.has(x))) : undefined) ??
+                (pl.find(x => x.id > sid) || pl[0] || {}).id;
+            } else {
+              const pend = x => x !== sid && STATUS[x] === "pending";
+              nx2 = i >= 0 ? (o.slice(i + 1).find(pend) ?? o.slice(0, i).find(pend)) : undefined;
             }
-            if (need === "fix" && !status) {
-              // reviewer r9: a refused SAVE says so, lists every problem, and keeps the unsaved markers
-              let all_ = {...(e.data.errors || {})};
+            const bq = "#queue?s=pending&batch=" + encodeURIComponent(myB || "__none__");
+            // v0.4.2 #9 (newcomer: no Undo on screen after Approve): the route change cleared the toast; show it again, with Undo
+            const msgU =
+              `✓ #${sid} ${status}.` +
+              (lastSaved ? " Your last edit was saved too." : "") +
+              (pl && pl.length ? ` ${pl.length} left.` : "") +
+              aiNote;
+            if (nx2 !== undefined) {
+              location.hash = "review/" + nx2;
+              setTimeout(() => toast(msgU, 8000, true), 400);
+            } else if (pl) {
               try {
-                const v_ = await post("/api/validate", {fields: collect(), card_id: sid});
-                all_ = {...v_.errors, ...v_.hard, ...all_};
-              } catch {}
-              showErrors(all_, true);
-              await ask({
-                title: "Not saved: fix these first",
-                html: `<ul>${Object.entries(all_)
-                  .map(
-                    ([k, m]) =>
-                      `<li>${esc(m)}${(e.data.errors || {})[k] ? " <b>(blocks saving)</b>" : " (blocks approving later)"}</li>`,
-                  )
-                  .join("")}</ul><p>Nothing was saved. Fix the values marked “blocks saving”, then save again.</p>`,
-                buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
-              });
-              recomputeDirty();
-              const first = $("#fields .f.err input, #fields .f.err textarea");
-              first && first.focus();
+                if (S.cur && S.cur.id === sid) await openCard(sid, {keep: true});
+              } catch {} // round 15 (newcomer r14): the card behind the dialog shows its new status
+              const msg_ = `All done: no pending cards are left in ${S.cur.batch_label || "this batch"}.`;
+              location.hash = bq;
+              setTimeout(
+                () =>
+                  toast(
+                    msg_ + ` (#${sid} ${status}.)` + (lastSaved ? " Your last edit was saved too." : "") + aiNote,
+                    8000,
+                    true,
+                  ),
+                400,
+              );
+            } // after the route change (it clears toasts)   // round 22: a toast, not one more dialog
+            else {
+              toast(`✓ #${sid} ${status}. Couldn't check what is still pending: back to the queue.`, 5000, true);
+              location.hash = bq;
+            }
+          } else {
+            const sp = saved.save_problems || {};
+            let msg = "Changes saved.";
+            if (status === "pending") msg = `Card #${sid} moved back to pending.`;
+            else if (Object.keys(sp).length)
+              msg = "Saved, but it can't be approved yet: " + Object.values(sp).join(" ");
+            toast(saved.notice || msg, saved.notice || Object.keys(sp).length ? 7000 : 4500, true);
+            if (S.cur && S.cur.id === sid && location.hash === "#review/" + sid) await openCard(sid, {keep: true}); // round 12; round 14: keep typing done during the save: never pull the view back to a card the person already left
+            if (Object.keys(sp).length) {
+              showErrors(sp, true);
+              if (S.cur && S.cur.id === sid) confirmBtn(S.cur.overridable, sid, S.cur.hard);
+              // v0.4.1 #8: the Confirm buttons stay after Save
+              focusFirstError();
+            } // reviewer r7
+          }
+          return;
+        } catch (e) {
+          const need = e.data && e.data.need;
+
+          if (need === "confirm_redecide") {
+            const r = await ask({
+              title: "Change an earlier decision?",
+              html: `<p>${esc(e.message)}</p><p class="small">The earlier decision stays in the card's history.</p>`,
+              buttons: [
+                {label: `Yes, mark it ${status}`, cls: "primary", value: 1, primary: true},
+                {label: "Cancel", value: null},
+              ],
+            });
+            if (!r.value) {
+              dlgStopped(r);
               return;
             }
-            if (need === "fix") {
-              try {
-                const v_ = await post("/api/validate", {fields: collect(), card_id: sid});
-                e.data.errors = {...(v_.errors || {}), ...(v_.hard || {}), ...(e.data.errors || {})};
-              } catch {} // round 16: every problem
-              showErrors(e.data.errors, true);
-              await ask({
-                title: "These values can't be approved",
-                html: `<ul>${Object.values(e.data.errors)
-                  .map(m => `<li>${esc(m)}</li>`)
-                  .join(
-                    "",
-                  )}</ul><p>Fix them, then approve. A card needs a first name, a full email (like name@company.com) and phones with 7+ digits.</p>`,
-                buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
-              });
-              const first = $("#fields .f.err input, #fields .f.err textarea");
-              first && first.focus();
-              return;
-            }
-            if (need === "fix_or_override") {
-              showErrors(e.data.errors, true);
-              const r = await ask({
-                title: "Some details are missing or look wrong",
-                html: `<ul>${Object.values(e.data.errors)
-                  .map(m => `<li>${esc(m)}</li>`)
-                  .join("")}</ul><p>Fix them on the form (recommended), or approve anyway and say why.</p>`,
-                buttons: [
-                  {label: "Fix the fields", cls: "primary", value: null, primary: true},
-                  {label: "Approve anyway", value: "override", needInput: true},
-                ],
-                input: {
-                  label: "Reason for approving anyway (at least 3 letters)",
-                  placeholder: "e.g. card has no email, phone confirmed by hand",
-                  required: "A reason is needed to approve anyway.",
-                  max: 300,
-                },
-              });
-              if (r.value !== "override") {
-                const first = $("#fields .f.err input, #fields .f.err textarea");
-                first && first.focus();
-                return;
+            body.confirm_redecide = true;
+            continue;
+          }
+          if (need === "stale" && !body._selfRetry) {
+            // round 14: stale only because of OUR OWN previous save -> send again, no dialog
+            try {
+              const fr = await call("/api/cards/" + sid);
+              if (LASTOK[sid] && LASTOK[sid] === cardSig(fr.card)) {
+                body.version = fr.version;
+                body._selfRetry = 1;
+                continue;
               }
-              body.override_reason = r.input;
-              continue;
-            }
-            if (need === "resolve_duplicate") {
-              await ask({
-                title: "Possible duplicate",
-                html: `<p>${esc(e.message)}</p>`,
-                buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
-              });
-              $("#rDupQ").scrollIntoView({block: "center"});
-              return;
-            }
-            if (need === "crm_choice") {
-              const r = await ask({
-                title: "Already in MC Trade?",
-                html:
-                  `<p><b>${esc(e.data.match.name)}</b>, ${esc(e.data.match.organization)} looks like this person (${esc(e.data.match.why_text || "")}).</p>` +
-                  (e.data.match.sample
-                    ? `<p class="small">Practice contacts only: the card is exported as a <b>new</b> contact.</p>`
-                    : ""),
-                buttons: [
-                  ...(S.cur.dupes.updates_enabled
-                    ? [
-                        {
-                          label: "Same person: update their contact",
-                          cls: "primary",
-                          value: "update_existing",
-                          primary: true,
-                        },
-                      ]
-                    : []),
-                  {
-                    label: "Add as new contact",
-                    value: "create_new",
-                    ...(S.cur.dupes.updates_enabled ? {} : {cls: "primary", primary: true}),
-                  },
-                  {label: "Cancel", value: null},
-                ],
-              });
-              if (!r.value) {
-                dlgStopped(r);
-                return;
-              }
-              body.crm_action = r.value;
-              continue;
-            }
-            // round 13 (part-timer r5): never fail silently: say why in a dialog, not only a short toast
+            } catch {}
+          }
+          if (need === "stale" || need === "wrong_card") {
             await ask({
-              title: status === "approved" ? "Not approved" : status === "rejected" ? "Not rejected" : "Not saved",
-              html: `<p>${esc(e.message)}</p><p class="small">Nothing changed. Your edits are still here.</p>`,
+              title: "The card changed",
+              html: `<p>${esc(e.message)}</p><p class="small">Your edits are still here. Check them and save again.</p>`,
+              buttons: [{label: "Reload the card", cls: "primary", value: 1, primary: true}],
+            });
+            await openCard(sid, {keep: true});
+            return;
+          }
+          if (need === "confirm_cross_batch") {
+            const r = await ask({
+              title: "Same person already approved in another batch?",
+              html:
+                `<p>${esc(e.message)}</p>` +
+                ((e.data.others || []).length > 1 ? `<p>Open: ${e.data.others.map(cardLink).join(", ")}</p>` : "") +
+                `<p class="small">“Approve this one too” doesn't change the other cards.</p>`,
+              // v0.4.6 #1: no "Open" for cards in someone else's batch (the server sends no id for them)
+              buttons: [
+                ...(e.data.other
+                  ? [
+                      {
+                        label:
+                          (e.data.others || []).length > 1
+                            ? `Open the first of these ${e.data.others.length} cards`
+                            : "Open that card",
+                        value: "open",
+                      },
+                    ]
+                  : []),
+                {label: "Different person: approve this one too", value: "go"},
+                {label: "Cancel", cls: "primary", value: null, primary: true, focus: true},
+              ],
+            });
+            if (r.value === "open") {
+              location.hash = "review/" + e.data.other;
+              return;
+            }
+            if (!r.value) {
+              dlgStopped(r);
+              return;
+            }
+            body.confirm_cross_batch = true;
+            continue;
+          }
+          if (need === "true_duplicate") {
+            await ask({
+              title: "Duplicate scan",
+              html: `<p>${esc(e.message)}</p>`,
               buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
             });
             return;
           }
+          if (need === "fix" && !status) {
+            // reviewer r9: a refused SAVE says so, lists every problem, and keeps the unsaved markers
+            let all_ = {...(e.data.errors || {})};
+            try {
+              const v_ = await post("/api/validate", {fields: collect(), card_id: sid});
+              all_ = {...v_.errors, ...v_.hard, ...all_};
+            } catch {}
+            showErrors(all_, true);
+            await ask({
+              title: "Not saved: fix these first",
+              html: `<ul>${Object.entries(all_)
+                .map(
+                  ([k, m]) =>
+                    `<li>${esc(m)}${(e.data.errors || {})[k] ? " <b>(blocks saving)</b>" : " (blocks approving later)"}</li>`,
+                )
+                .join("")}</ul><p>Nothing was saved. Fix the values marked “blocks saving”, then save again.</p>`,
+              buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
+            });
+            recomputeDirty();
+            focusFirstError();
+            return;
+          }
+          if (need === "fix") {
+            try {
+              const v_ = await post("/api/validate", {fields: collect(), card_id: sid});
+              e.data.errors = {...(v_.errors || {}), ...(v_.hard || {}), ...(e.data.errors || {})};
+            } catch {} // round 16: every problem
+            showErrors(e.data.errors, true);
+            await ask({
+              title: "These values can't be approved",
+              html: `<ul>${Object.values(e.data.errors)
+                .map(m => `<li>${esc(m)}</li>`)
+                .join(
+                  "",
+                )}</ul><p>Fix them, then approve. A card needs a first name, a full email (like name@company.com) and phones with 7+ digits.</p>`,
+              buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
+            });
+            focusFirstError();
+            return;
+          }
+          if (need === "fix_or_override") {
+            showErrors(e.data.errors, true);
+            const r = await ask({
+              title: "Some details are missing or look wrong",
+              html: `<ul>${Object.values(e.data.errors)
+                .map(m => `<li>${esc(m)}</li>`)
+                .join("")}</ul><p>Fix them on the form (recommended), or approve anyway and say why.</p>`,
+              buttons: [
+                {label: "Fix the fields", cls: "primary", value: null, primary: true},
+                {label: "Approve anyway", value: "override", needInput: true},
+              ],
+              input: {
+                label: "Reason for approving anyway (at least 3 letters)",
+                placeholder: "e.g. card has no email, phone confirmed by hand",
+                required: "A reason is needed to approve anyway.",
+                max: 300,
+              },
+            });
+            if (r.value !== "override") {
+              focusFirstError();
+              return;
+            }
+            body.override_reason = r.input;
+            continue;
+          }
+          if (need === "resolve_duplicate") {
+            await ask({
+              title: "Possible duplicate",
+              html: `<p>${esc(e.message)}</p>`,
+              buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
+            });
+            $("#rDupQ").scrollIntoView({block: "center"});
+            return;
+          }
+          if (need === "crm_choice") {
+            const r = await ask({
+              title: "Already in MC Trade?",
+              html:
+                `<p><b>${esc(e.data.match.name)}</b>, ${esc(e.data.match.organization)} looks like this person (${esc(e.data.match.why_text || "")}).</p>` +
+                (e.data.match.sample
+                  ? `<p class="small">Practice contacts only: the card is exported as a <b>new</b> contact.</p>`
+                  : ""),
+              buttons: [
+                ...(S.cur.dupes.updates_enabled
+                  ? [
+                      {
+                        label: "Same person: update their contact",
+                        cls: "primary",
+                        value: "update_existing",
+                        primary: true,
+                      },
+                    ]
+                  : []),
+                {
+                  label: "Add as new contact",
+                  value: "create_new",
+                  ...(S.cur.dupes.updates_enabled ? {} : {cls: "primary", primary: true}),
+                },
+                {label: "Cancel", value: null},
+              ],
+            });
+            if (!r.value) {
+              dlgStopped(r);
+              return;
+            }
+            body.crm_action = r.value;
+            continue;
+          }
+          // round 13 (part-timer r5): never fail silently: say why in a dialog, not only a short toast
+          let title = "Not saved";
+          if (status === "approved") title = "Not approved";
+          else if (status === "rejected") title = "Not rejected";
+          await ask({
+            title,
+            html: `<p>${esc(e.message)}</p><p class="small">Nothing changed. Your edits are still here.</p>`,
+            buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
+          });
+          return;
         }
-      },
-    );
+      }
+    });
   } finally {
     S.SAVING = false;
     recomputeDirty();
@@ -2276,12 +2212,10 @@ const step = d => {
   const o = S.cur ? navOrder(S.cur.id) : order(),
     i = o.indexOf(S.cur?.id);
   // opened from a link (not in the current queue list): J/K go to the nearest card of the list by number
-  const n =
-    i >= 0
-      ? o[i + d]
-      : d > 0
-        ? o.filter(x => x > S.cur.id).sort((a, b) => a - b)[0]
-        : o.filter(x => x < S.cur.id).sort((a, b) => b - a)[0];
+  let n;
+  if (i >= 0) n = o[i + d];
+  else if (d > 0) n = o.filter(x => x > S.cur.id).sort((a, b) => a - b)[0];
+  else n = o.filter(x => x < S.cur.id).sort((a, b) => b - a)[0];
   if (n !== undefined) location.hash = "review/" + n;
   else toast(d > 0 ? "No next card in the queue list." : "No previous card in the queue list.");
 };

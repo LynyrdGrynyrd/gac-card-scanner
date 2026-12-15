@@ -33,12 +33,11 @@ async function exportInfo() {
       }
       let keepB = exportInfo.picked ? $("#exBatch").value : ""; // round 22: a fresh visit picks the default below (never a stale empty batch)   // the person may have picked a batch while the list was loading (r15int: "All batches" = "" is a real pick too)
       // round 7 (part-timer r1): your own batches first, and the default is your most recent batch, not "All batches"
-      const cnt = b =>
-        st === "approved_new"
-          ? `${b.ready ?? b.n} ready to export`
-          : st === "approved"
-            ? `${b.approved ?? b.n} approved`
-            : `${plural(b.n, "card")}`;
+      const cnt = b => {
+        if (st === "approved_new") return `${b.ready ?? b.n} ready to export`;
+        if (st === "approved") return `${b.approved ?? b.n} approved`;
+        return `${plural(b.n, "card")}`;
+      };
       // v0.4.6 #7: two batches with the same name are told apart ("Monday (2)"), oldest first
       const dn = {},
         seenN = {};
@@ -54,7 +53,11 @@ async function exportInfo() {
       // v0.4.2 #1: a reviewer can export only their own batches (the server refuses the rest); admins see everyone's
       const adm = S.ME && S.ME.role === "admin",
         others = adm ? bs.filter(b => !b.mine) : [];
-      const rdy0 = b => (st === "approved_new" ? (b.ready ?? b.n) : st === "approved" ? (b.approved ?? b.n) : b.n) > 0,
+      const rdy = b => {
+          if (st === "approved_new") return (b.ready ?? b.n) > 0;
+          if (st === "approved") return (b.approved ?? b.n) > 0;
+          return b.n > 0;
+        },
         old0 = b => (b.started || 0) < Date.now() / 1000 - 14 * 86400;
       // v0.4.6 #7: batches with nothing to export are left out (a reviewer's always, an admin's old ones), except the one in use
       // v0.4.9 #10 (coordinator: ~15 old batches under "All approved"): a reviewer sees recent batches (3 days) or ones with something ready
@@ -64,15 +67,13 @@ async function exportInfo() {
         .filter(b => (adm ? b.mine : b.own))
         .filter(
           b =>
-            (rdy0(b) && recent_(b)) ||
+            (rdy(b) && recent_(b)) ||
             b.batch === exportInfo.last ||
             ($("#exShowAll") && $("#exShowAll").checked) ||
             (adm && !old0(b)),
         );
       // round 8 (part-timer r2): your batches first; other people's only with "Show other people's batches too"
-      const showAll = ($("#exShowAll") && $("#exShowAll").checked) || exportInfo.more,
-        othShown = showAll ? others : others.filter(b => b.batch === keepB);
-      const rdy = b => (st === "approved_new" ? (b.ready ?? b.n) : st === "approved" ? (b.approved ?? b.n) : b.n) > 0;
+      const showAll = ($("#exShowAll") && $("#exShowAll").checked) || exportInfo.more;
       if (SS.exportFrom) {
         const fb_ = bs.find(b => b.batch === SS.exportFrom);
         if (fb_ && fb_.mine && rdy(fb_) && !exportInfo.picked) keepB = SS.exportFrom;
@@ -165,7 +166,7 @@ async function exportInfo() {
       (r.flagged && r.flagged.length
         ? `<span class="flag bad">To check: ${r.flagged.length} (${r.flagged
             .slice(0, 5)
-            .map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`)
+            .map(cardLink)
             .join(", ")}${r.flagged.length > 5 ? " …" : ""}).</span>`
         : ""); // v0.4.1 #4: same count as the preview and the sheet
 
@@ -178,7 +179,7 @@ async function exportInfo() {
         (!eb && r.ok_batches && r.ok_batches.length
           ? `<p>These batches can be exported now: ${r.ok_batches.map(b => `<a href="#" data-xbatch="${esc(b.batch)}">${esc(b.label)}</a> (${b.count})`).join(", ")}</p>`
           : "") +
-        `<details${eb ? " open" : ""}><summary>Review list: ${plural(r.duplicates.length, "card")} with look-alikes</summary><ul>${r.duplicates.map(p => `<li><a href="#review/${p.id}">Card #${p.id}</a>${p.batch ? ` <span class="sub">(${esc(p.batch)})</span>` : ""} may duplicate ${p.with.map(w => `<a href="#review/${w}" aria-label="Open card #${w}">#${w}</a>` + ((p.strong || []).includes(w) ? ` <span class="sub">(duplicate scan: merge or reject one)</span>` : "")).join(", ")}</li>`).join("")}</ul></details>`
+        `<details${eb ? " open" : ""}><summary>Review list: ${plural(r.duplicates.length, "card")} with look-alikes</summary><ul>${r.duplicates.map(p => `<li><a href="#review/${p.id}">Card #${p.id}</a>${p.batch ? ` <span class="sub">(${esc(p.batch)})</span>` : ""} may duplicate ${p.with.map(w => cardLink(w) + ((p.strong || []).includes(w) ? ` <span class="sub">(duplicate scan: merge or reject one)</span>` : "")).join(", ")}</li>`).join("")}</ul></details>`
       : "";
     const pairs = S.ME.role === "admin" ? pairsAll : [];
     if (pairs.length > 1) {
@@ -240,15 +241,11 @@ async function exportInfo() {
     if ($("#exBig")) {
       const n_ = xl_ ? r.rows : r.count;
       $("#exBig").textContent = n_;
-      $("#exBigT").textContent = none_
-        ? "Nothing new to import."
-        : xl_
-          ? n_ === 1
-            ? "row ready"
-            : "rows ready"
-          : n_ === 1
-            ? "card ready"
-            : "cards ready";
+      let t_;
+      if (none_) t_ = "Nothing new to import.";
+      else if (xl_) t_ = n_ === 1 ? "row ready" : "rows ready";
+      else t_ = n_ === 1 ? "card ready" : "cards ready";
+      $("#exBigT").textContent = t_;
     }
     return r;
   } catch (e) {
@@ -310,8 +307,7 @@ $("#exPreview").onclick = async () => {
     };
     const tbl0 = (h, rows) =>
       `<div style="overflow-y:auto;overflow-x:hidden;max-height:40vh"><table class="aidiff pv"><thead><tr>${h.map(x => `<th scope="col">${esc(x)}</th>`).join("")}</tr></thead><tbody>${rows.map(r_ => `<tr>${r_.map(cell).join("")}</tr>`).join("") || `<tr><td colspan="${h.length}">none</td></tr>`}</tbody></table></div>`;
-    const rn = v.row_notes || [],
-      nChk = rn.filter(Boolean).length; // v0.4.2 #3: an MC Trade look-alike is marked, not shown as a plain new profile
+    const rn = v.row_notes || []; // v0.4.2 #3: an MC Trade look-alike is marked, not shown as a plain new profile
     const a = await ask({
       title: "Preview of the MC Trade files",
       html:
@@ -401,9 +397,24 @@ async function loadExportHistory() {
     h
       .map(
         x => `<tr><td>${esc(when(x.ts))}</td><td>${esc(x.initials)}</td><td>${esc(HK[x.kind] || x.kind.toUpperCase())}${x.batch_label ? `<div class="sub">${esc(x.batch_label)}</div>` : ""}</td><td>${x.count}</td>
-    <td>${x.available ? `<a href="/api/exports/${x.id}/download" title="${esc(x.filename)}">Download</a>` + (x.companions || []).map(c => ` · <a href="/api/exports/${x.id}/companion/${c}">${c === "readme.txt" ? "READ-ME" : c === "updates.xlsx" ? "Updates" : c === "summary.xlsx" ? "Summary" : "Extra details"}</a>`).join("") : `<span title="${esc(x.filename)}">File</span> <span class="sub">(${x.mine ? "copy deleted" : "only " + esc(x.initials) + " or an admin can download it"})</span>`}</td></tr>`,
+    <td>${x.available ? `<a href="/api/exports/${x.id}/download" title="${esc(x.filename)}">Download</a>` + (x.companions || []).map(c => ` · <a href="/api/exports/${x.id}/companion/${c}">${compLabel(c)}</a>`).join("") : `<span title="${esc(x.filename)}">File</span> <span class="sub">(${x.mine ? "copy deleted" : "only " + esc(x.initials) + " or an admin can download it"})</span>`}</td></tr>`,
       )
       .join("") || `<tr><td colspan="5">No exports yet.</td></tr>`;
+}
+function cardLink(id) {
+  return `<a href="#review/${id}" aria-label="Open card #${id}">#${id}</a>`;
+}
+function compLabel(c) {
+  switch (c) {
+    case "readme.txt":
+      return "READ-ME";
+    case "updates.xlsx":
+      return "Updates";
+    case "summary.xlsx":
+      return "Summary";
+    default:
+      return "Extra details";
+  }
 }
 $("#exHistEveryone") && ($("#exHistEveryone").onchange = () => loadExportHistory());
 const KIND = {xlsx: "MC Trade import (Excel)", csv: "Spreadsheet (CSV)", vcf: "Contacts (vCard)"};
@@ -478,10 +489,10 @@ async function tileExport(t) {
             ? `<li><b>${v.updates.length}</b> update${v.updates.length === 1 ? "" : "s"} to existing contacts: ${esc(v.updates.map(nm).join(", "))}</li>`
             : "") +
           ((v.update_diff || []).length
-            ? `<li><b>What the updates change in MC Trade</b> (an import overwrites non-blank cells and can't be undone):<div style="overflow:auto;max-height:30vh"><table class="aidiff" data-updiff="1"><thead><tr><th>Card</th><th>Profile</th><th>Field</th><th>Now in MC Trade</th><th>After import</th></tr></thead><tbody>${v.update_diff.map(u => u.fields.map(x => `<tr${x.changes ? ' class="chg"' : ""}><td><a href="#review/${u.card}" aria-label="Open card #${u.card}">#${u.card}</a></td><td>${esc(u.profile_id)}</td><td>${esc(x.field)}</td><td>${x.old === null ? "<i>not in the contacts export: check in MC Trade</i>" : esc(x.old)}</td><td>${x.changes || x.changes === null ? "<b>" + esc(x.new) + "</b>" : esc(x.new)}</td></tr>`).join("")).join("")}</tbody></table></div></li>`
+            ? `<li><b>What the updates change in MC Trade</b> (an import overwrites non-blank cells and can't be undone):<div style="overflow:auto;max-height:30vh"><table class="aidiff" data-updiff="1"><thead><tr><th>Card</th><th>Profile</th><th>Field</th><th>Now in MC Trade</th><th>After import</th></tr></thead><tbody>${v.update_diff.map(u => u.fields.map(x => `<tr${x.changes ? ' class="chg"' : ""}><td>${cardLink(u.card)}</td><td>${esc(u.profile_id)}</td><td>${esc(x.field)}</td><td>${x.old === null ? "<i>not in the contacts export: check in MC Trade</i>" : esc(x.old)}</td><td>${x.changes || x.changes === null ? "<b>" + esc(x.new) + "</b>" : esc(x.new)}</td></tr>`).join("")).join("")}</tbody></table></div></li>`
             : "") +
           ((v.sample_email_matches || []).length
-            ? `<li>${v.sample_email_matches.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}: May already be in MC Trade (test list).</li>`
+            ? `<li>${v.sample_email_matches.map(cardLink).join(", ")}: May already be in MC Trade (test list).</li>`
             : "") +
           (() => {
             const dz = v.decisions || {},
@@ -535,13 +546,7 @@ async function tileExport(t) {
             [sum.repeat_ids || [], "Already exported, so not in this file"],
           ]
             .filter(x => x[0].length)
-            .map(
-              ([ids, t_]) =>
-                `${t_}: ${ids
-                  .slice(0, 5)
-                  .map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`)
-                  .join(", ")}${ids.length > 5 ? " …" : ""}.`,
-            )
+            .map(([ids, t_]) => `${t_}: ${ids.slice(0, 5).map(cardLink).join(", ")}${ids.length > 5 ? " …" : ""}.`)
             .join(" ") +
           (S.ME && S.ME.role === "admin"
             ? ` <label><input type="checkbox" id="exIncChg"> Include anyway</label>`
@@ -562,6 +567,11 @@ async function tileExport(t) {
         : "")
     : "";
   const bl_ = (exportInfo.list || []).find(b => b.batch === $("#exBatch").value);
+  let files = "You'll get one file.";
+  if (kind === "xlsx" && sum && !sum.new && !sum.updated)
+    files = `<b>Nothing new to import: no file is made${S.ME && S.ME.role === "admin" && ((sum.changed_ids || []).length || (sum.repeat_ids || []).length) ? " unless you tick Include anyway" : ""}.</b>`;
+  else if (kind === "xlsx")
+    files = `<b>You'll get ${(sum && sum.ready && sum.ready.files) || (nUpd ? 5 : 4)} files. Import only IMPORT-ME${nUpd ? " (updates separately)" : ""}.</b> NOT-FOR-IMPORT files are for reading.`;
   const r = await ask({
     title: "Ready to save",
     html:
@@ -569,7 +579,7 @@ async function tileExport(t) {
       sheet +
       `<details class="more small"><summary>More</summary>` +
       so +
-      `<p>Format: <b>${KIND[kind]}</b></p><p>Cards: <b>${esc($("#exStatus").selectedOptions[0].textContent)}</b></p><p class="small">${kind === "xlsx" && sum && !sum.new && !sum.updated ? `<b>Nothing new to import: no file is made${S.ME && S.ME.role === "admin" && ((sum.changed_ids || []).length || (sum.repeat_ids || []).length) ? " unless you tick Include anyway" : ""}.</b>` : kind === "xlsx" ? `<b>You'll get ${(sum && sum.ready && sum.ready.files) || (nUpd ? 5 : 4)} files. Import only IMPORT-ME${nUpd ? " (updates separately)" : ""}.</b> NOT-FOR-IMPORT files are for reading.` : "You'll get one file."}</p></details>`,
+      `<p>Format: <b>${KIND[kind]}</b></p><p>Cards: <b>${esc($("#exStatus").selectedOptions[0].textContent)}</b></p><p class="small">${files}</p></details>`,
     buttons: [
       {label: "Cancel", value: null},
       {label: "Save", cls: "primary", value: 1, primary: true},
@@ -634,10 +644,10 @@ async function tileExport(t) {
           (sm.update_rows ? ` (${plural(sm.new_rows, "new contact")}, ${plural(sm.update_rows, "update")})` : "") +
           `.</b>` +
           (sm.left_ids.length
-            ? ` <span class="flag bad">Not imported: ${sm.left_ids.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}.</span>`
+            ? ` <span class="flag bad">Not imported: ${sm.left_ids.map(cardLink).join(", ")}.</span>`
             : "") +
           (sm.possible.length
-            ? ` <span class="flag low">May already be in MC Trade: ${sm.possible.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}.</span>`
+            ? ` <span class="flag low">May already be in MC Trade: ${sm.possible.map(cardLink).join(", ")}.</span>`
             : "")
         : `<b>✓ Exported ${plural(n, "card")}</b>.`) +
       (kind === "xlsx"

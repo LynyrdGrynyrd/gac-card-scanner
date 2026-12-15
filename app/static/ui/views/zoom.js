@@ -37,11 +37,9 @@ function zoomTo(el) {
     zoomReset(el ? "Not found on the photo" : null);
     return;
   }
-  const [x, y, w, h] = b,
-    ar = (img.naturalWidth || 1) / (img.naturalHeight || 1);
+  const [x, y, w, h] = b;
   // fit the box with some room around it; never more than 4x (beyond that the photo is just blur)
   const s = Math.max(1.4, Math.min(4, 0.8 / Math.max(w, h, 0.05)));
-  void ar;
   const cl = (v, lo) => Math.min(0, Math.max(lo, v));
   const tx = cl(0.5 - s * (x + w / 2), 1 - s),
     ty = cl(0.5 - s * (y + h / 2), 1 - s);
@@ -73,4 +71,4 @@ function wireZoom() {
     if (["emails", "phones"].includes(e.target.id) && /Arrow|Home|End/.test(e.key)) zoomTo(e.target);
   });
 }
-export {setBoxes, wireZoom, zoomReset, zoomTo};
+export {setBoxes, wireZoom, zoomReset};
