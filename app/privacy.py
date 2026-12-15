@@ -259,8 +259,10 @@ def _redact(action, detail):
         if action == "edited":
             out["fields"] = sorted(d.keys())
         if action == "decision":
-            out.update({k: True for k in ("bulk",) if d.get(k)})
-            out.update({"override": True} if d.get("override") else {})
+            if d.get("bulk"):
+                out["bulk"] = True
+            if d.get("override"):
+                out["override"] = True
         if action == "merged_from" and d.get("card"):
             out["card"] = d["card"]
         if action == "duplicate_kept_both" and d.get("cards"):
@@ -300,6 +302,7 @@ def _unmerge(x, tid, added, cid, replaced=None):
     if not r:
         return 0
     f = json.loads(r["fields"])
+    replaced = replaced or {}
     n = 0
     for k, v in added.items():
         if k == "note":
@@ -315,10 +318,10 @@ def _unmerge(x, tid, added, cid, replaced=None):
             before = len(f.get(k) or [])
             f[k] = [e for e in f.get(k) or [] if e not in v]
             n += before - len(f[k])
-            if isinstance((replaced or {}).get(k), list):
-                f[k] = list((replaced or {})[k]) + f[k]  # round 9: misread emails the merge replaced
+            if isinstance(replaced.get(k), list):
+                f[k] = list(replaced[k]) + f[k]  # round 9: misread emails the merge replaced
         elif f.get(k) == v:
-            f[k] = (replaced or {}).get(k, "")
+            f[k] = replaced.get(k, "")
             n += 1  # round 8: a merge may have replaced a flagged value
     x.execute("UPDATE cards SET fields=? WHERE id=?", (json.dumps(f), tid))
     return n
@@ -372,25 +375,17 @@ def purge(now=None, who="retention"):
     known = {r[0] for r in U.db().execute("SELECT image FROM cards WHERE image!=''")} | {
         r[0] for r in U.db().execute("SELECT back_image FROM card_meta WHERE back_image IS NOT NULL")
     }
+    cutoff = min(now - di * 86400, now - 3600)  # older than the photo retention and than an hour
     # labelled correction photos follow the photo retention too (the benchmark keeps only what is still allowed)
     if os.path.isdir(U.CORR):
         for fn in os.listdir(U.CORR):
             fp = os.path.join(U.CORR, fn)
-            if (
-                not fn.endswith(".json")
-                and os.path.getmtime(fp) < now - di * 86400
-                and os.path.getmtime(fp) < now - 3600
-            ):
+            if not fn.endswith(".json") and os.path.getmtime(fp) < cutoff:
                 os.remove(fp)
                 res["corrections"] = res.get("corrections", 0) + 1
     for fn in os.listdir(U.UP):
         fp = os.path.join(U.UP, fn)
-        if (
-            fn not in known
-            and os.path.isfile(fp)
-            and os.path.getmtime(fp) < now - di * 86400
-            and os.path.getmtime(fp) < now - 3600
-        ):
+        if fn not in known and os.path.isfile(fp) and os.path.getmtime(fp) < cutoff:
             U.remove_photo(fn)
             res["orphans"] = res.get("orphans", 0) + 1
     for fn in os.listdir(U.THUMBS):  # F08: thumbnails whose photo is gone (e.g. deleted by an older version)
