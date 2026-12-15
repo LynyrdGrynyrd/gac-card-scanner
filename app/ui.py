@@ -1996,10 +1996,11 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
                     else next((i for i in sorted(ex_["ids"]) if i in byid_ and _ex.card_keys(byid_[i]) & ks_), None)
                 )
                 o_ = byid_.get(mid_) if mid_ else None
+                of_ = (o_ or {}).get("fields", {})
                 mine_ = bool(viewer and (ex_.get("user") or "") == viewer.get("username"))
                 x_ = {
                     "card_id": mid_,
-                    "name": f"{(o_ or {}).get('fields', {}).get('first_name') or ''} {(o_ or {}).get('fields', {}).get('last_name') or ''}".strip(),
+                    "name": f"{of_.get('first_name') or ''} {of_.get('last_name') or ''}".strip(),
                     "why": ["same person"],
                     "last_ts": ex_.get("ts"),
                     "last_file": ex_.get("file") if mine_ or viewer is None else None,
@@ -2077,15 +2078,12 @@ def scan_limited(*a, **k):
 
     with SCAN_SEM:
         if OCR_CHILD and not k.get("use_vlm") and isinstance(a[0], (bytes, bytearray)):
-            try:
-                return reader.run_ocr(
-                    bytes(a[0]),
-                    a[1] if len(a) > 1 else k.get("engine"),
-                    key=k.pop("key", None),
-                    vlm_result=k.get("vlm_result"),
-                )
-            except reader.ReaderError:
-                raise
+            return reader.run_ocr(
+                bytes(a[0]),
+                a[1] if len(a) > 1 else k.get("engine"),
+                key=k.pop("key", None),
+                vlm_result=k.get("vlm_result"),
+            )
         k.pop("key", None)
         return pipeline.scan(*a, **k)
 
@@ -2401,14 +2399,10 @@ async def create_job(
             )
             .fetchone()
         )
-        batch = (
-            own_[0]
-            if own_
-            else "B"
-            + time.strftime("%Y%m%d")
-            + "-"
-            + hashlib.sha1(f"{u_.get('id')}|{clean_batch_label(batch_label).lower()}".encode()).hexdigest()[:8]
-        )
+        if own_:
+            batch = own_[0]
+        else:
+            batch = "B" + time.strftime("%Y%m%d") + "-" + hashlib.sha1(f"{u_.get('id')}|{lb_}".encode()).hexdigest()[:8]
     batch = batch_for(batch, batch_label, _who(request))
     claim_batch(batch, u_)
     if _cancelled_since(_who(request), batch, t0):  # round 21: landed just after Cancel -> not scanned
@@ -2532,6 +2526,11 @@ def unique_batch_label(label, batch, extra_taken=()):
     taken = {(r[0] or "").strip().lower() for r in rows} | {str(x).strip().lower() for x in extra_taken if x}
     if label.lower() not in taken:
         return label
+    return _numbered_label(label, taken)
+
+
+def _numbered_label(label, taken):
+    """The first of 'label (2)', 'label (3)' … not in taken (lower-case names)."""
     k = 2
     while f"{label} ({k})".lower() in taken:
         k += 1
@@ -2564,10 +2563,7 @@ def batch_label_for(batch, label):
         return label
     if label.strip().lower() not in used:
         return label
-    k = 2
-    while f"{label} ({k})".lower() in used:
-        k += 1
-    return f"{label} ({k})"
+    return _numbered_label(label, used)
 
 
 async def enqueue_upload(
