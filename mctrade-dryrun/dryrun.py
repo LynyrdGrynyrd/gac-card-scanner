@@ -173,16 +173,11 @@ def read_export(path):
                 f"{path}: not a scanner MC Trade export (expected IndLastName + IndWorkPhone/IndAddress1 columns, got {hdr[:8]}…). Nothing written."
             )
         extra = {}  # round 4+: audit columns live in the companion <name>-extra-columns.csv next to the xlsx
-        base = os.path.splitext(path)[0]
-        base = base[: -len("-UPDATES")] if base.endswith("-UPDATES") else base
+        base = os.path.splitext(path)[0].removesuffix("-UPDATES")
         ep = base + "-extra-columns.csv"  # the UPDATES companion shares the main file's extra-columns CSV
-        if (
-            not os.path.isfile(ep)
-            and "-MCTrade-" in base
-            and "-MCTrade-new-" not in base
-            and os.path.isfile(base.replace("-MCTrade-", "-MCTrade-new-") + "-extra-columns.csv")
-        ):
-            ep = base.replace("-MCTrade-", "-MCTrade-new-") + "-extra-columns.csv"
+        ep_new = base.replace("-MCTrade-", "-MCTrade-new-") + "-extra-columns.csv"
+        if not os.path.isfile(ep) and "-MCTrade-" in base and "-MCTrade-new-" not in base and os.path.isfile(ep_new):
+            ep = ep_new
         if new_layout and os.path.isfile(ep):
             with open(ep, newline="", encoding="utf-8-sig") as fh:
                 for er in csv.DictReader(fh):
@@ -255,6 +250,7 @@ def read_export(path):
         with open(path, newline="", encoding="utf-8-sig") as fh:
             for r in csv.DictReader(fh):
                 r = {k: unguard(v) for k, v in r.items()}
+                all_emails = r.get("all_emails") or ";".join([r.get("email", ""), r.get("email2", "")])
                 rows.append(
                     {
                         "card_id": r.get("id", ""),
@@ -262,13 +258,7 @@ def read_export(path):
                         "last_name": r.get("last_name", ""),
                         "title": r.get("title", ""),
                         "company": r.get("company", ""),
-                        "emails": [
-                            e.strip()
-                            for e in (r.get("all_emails") or ";".join([r.get("email", ""), r.get("email2", "")])).split(
-                                ";"
-                            )
-                            if e.strip()
-                        ],
+                        "emails": [e.strip() for e in all_emails.split(";") if e.strip()],
                         "phones": {
                             "work": r.get("work_phone", ""),
                             "mobile": r.get("mobile_phone", ""),
@@ -378,15 +368,13 @@ def decide(c, people, orgs):
         r_ = ratio(norg(o["org_name"] or o["report_name"]), co)
         if r_ > best:
             best, best_org = r_, o
-    org = (
-        {
+    org = None
+    if best_org and best >= 0.9:
+        org = {
             "profile_id": best_org["profile_id"],
             "name": best_org["org_name"] or best_org["report_name"],
             "score": round(best, 2),
         }
-        if best_org and best >= 0.9
-        else None
-    )
     reasons, dec, target = [], None, None
     email_hits = [x for x in cands if "email exact" in x["why"]]
     strong = [
@@ -406,7 +394,7 @@ def decide(c, people, orgs):
         reasons.append(
             f"{len(email_hits)} MC Trade profiles share this email ({', '.join(x['p']['profile_id'] for x in email_hits)}): a duplicate already exists in MC Trade; merge those first"
         )
-    elif len(strong) == 1 or (strong and strong[0]["score"] - (strong[1]["score"] if len(strong) > 1 else 0) >= 0.3):
+    elif len(strong) == 1 or (len(strong) > 1 and strong[0]["score"] - strong[1]["score"] >= 0.3):
         t = strong[0]
         target = t["p"]
         if truthy(t["p"]["inactive"]):
@@ -634,7 +622,6 @@ def main(argv=None):
             new_ind.append(v)
             if r["c"]["company"] and not r["org"] and norg(r["c"]["company"]) not in org_names:
                 org_names.add(norg(r["c"]["company"]))
-                dom = (r["c"]["emails"] or ["@"])[0].split("@")[-1]
                 new_org.append(
                     {
                         "org_name": r["c"]["company"],
@@ -655,7 +642,7 @@ def main(argv=None):
                 "affcode1": a.affcode,
                 "member_since": "1/1/1900",
             }  # H2: use 1/1/1900 on updates so the existing MemberSince is not overwritten
-            for k, (old, new) in d.items():
+            for k, (_, new) in d.items():
                 row[k] = new  # only changed fields: blank cells never overwrite in MC Trade
             if any(k in d for k in ADDR):  # an address is one unit: send all its parts together
                 for k in ADDR:
@@ -697,15 +684,14 @@ def main(argv=None):
         else "Compared against: " + os.path.basename(a.crm)
     )
     written = []
+    lines_warn = []
     if upd and I.get("profile_id", "").lower() not in hl:
         print(
             f"WARNING: the column set has no '{I.get('profile_id')}' header, so updates cannot be matched. Fix 'individual.profile_id' in column_map.json."
         )
-        lines_warn = [
+        lines_warn.append(
             "WARNING: no Profile ID column in the column set: file C cannot be imported until column_map.json names it."
-        ]
-    else:
-        lines_warn = []
+        )
     for letter, name, side, rows, note in plan:
         if not rows:
             continue
@@ -780,11 +766,12 @@ def main(argv=None):
         "Other candidates",
     ]
     d.append(hdr)
-    for i, h in enumerate(hdr, 1):
-        d.cell(1, i).font = Font(bold=True, color="FFFFFF")
-        d.cell(1, i).fill = PatternFill("solid", fgColor="388A9C")
+    for cell in d[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="388A9C")
     order = {"NEEDS REVIEW": 0, "UPDATE": 1, "CREATE": 2}
-    for r in sorted(res, key=lambda r: (order[r["dec"]], str(r["c"]["card_id"]))):
+    by_dec = sorted(res, key=lambda r: (order[r["dec"]], str(r["c"]["card_id"])))
+    for r in by_dec:
         c, t = r["c"], r["target"]
         d.append(
             [
@@ -831,7 +818,7 @@ def main(argv=None):
         fh.write(
             "| Decision | Card | Name | Company | Reasons | MC Trade profile | Changes |\n|---|---|---|---|---|---|---|\n"
         )
-        for r in sorted(res, key=lambda r: (order[r["dec"]], str(r["c"]["card_id"]))):
+        for r in by_dec:
             c, t = r["c"], r["target"]
             fh.write(
                 f"| {r['dec']} | #{c['card_id']} | {c['first_name']} {c['last_name']} | {c['company']} | {'<br>'.join(r['reasons'])} | "
@@ -846,7 +833,7 @@ def main(argv=None):
         f"<td>{_h.escape(r['c']['first_name'] + ' ' + r['c']['last_name'])}</td><td>{_h.escape(r['c']['company'])}</td>"
         f"<td>{'<br>'.join(_h.escape(x) for x in r['reasons'])}</td><td>{_h.escape(r['target']['profile_id']) if r['target'] else ''}</td>"
         f"<td>{'<br>'.join(_h.escape(f'{k}: {o or chr(8212)} -> {n}') for k, (o, n) in r['diffs'].items())}</td></tr>"
-        for r in sorted(res, key=lambda r: (order[r["dec"]], str(r["c"]["card_id"])))
+        for r in by_dec
     )
     cnt = " · ".join(f"<b>{k}</b> {sum(r['dec'] == k for r in res)}" for k in order)
     with open(os.path.join(run_dir, "match_report.html"), "w") as fh:
