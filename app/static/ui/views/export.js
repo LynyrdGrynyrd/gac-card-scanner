@@ -166,7 +166,7 @@ async function exportInfo() {
       (r.flagged && r.flagged.length
         ? `<span class="flag bad">To check: ${r.flagged.length} (${r.flagged
             .slice(0, 5)
-            .map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`)
+            .map(cardLink)
             .join(", ")}${r.flagged.length > 5 ? " …" : ""}).</span>`
         : ""); // v0.4.1 #4: same count as the preview and the sheet
 
@@ -179,7 +179,7 @@ async function exportInfo() {
         (!eb && r.ok_batches && r.ok_batches.length
           ? `<p>These batches can be exported now: ${r.ok_batches.map(b => `<a href="#" data-xbatch="${esc(b.batch)}">${esc(b.label)}</a> (${b.count})`).join(", ")}</p>`
           : "") +
-        `<details${eb ? " open" : ""}><summary>Review list: ${plural(r.duplicates.length, "card")} with look-alikes</summary><ul>${r.duplicates.map(p => `<li><a href="#review/${p.id}">Card #${p.id}</a>${p.batch ? ` <span class="sub">(${esc(p.batch)})</span>` : ""} may duplicate ${p.with.map(w => `<a href="#review/${w}" aria-label="Open card #${w}">#${w}</a>` + ((p.strong || []).includes(w) ? ` <span class="sub">(duplicate scan: merge or reject one)</span>` : "")).join(", ")}</li>`).join("")}</ul></details>`
+        `<details${eb ? " open" : ""}><summary>Review list: ${plural(r.duplicates.length, "card")} with look-alikes</summary><ul>${r.duplicates.map(p => `<li><a href="#review/${p.id}">Card #${p.id}</a>${p.batch ? ` <span class="sub">(${esc(p.batch)})</span>` : ""} may duplicate ${p.with.map(w => cardLink(w) + ((p.strong || []).includes(w) ? ` <span class="sub">(duplicate scan: merge or reject one)</span>` : "")).join(", ")}</li>`).join("")}</ul></details>`
       : "";
     const pairs = S.ME.role === "admin" ? pairsAll : [];
     if (pairs.length > 1) {
@@ -401,6 +401,9 @@ async function loadExportHistory() {
       )
       .join("") || `<tr><td colspan="5">No exports yet.</td></tr>`;
 }
+function cardLink(id) {
+  return `<a href="#review/${id}" aria-label="Open card #${id}">#${id}</a>`;
+}
 function compLabel(c) {
   switch (c) {
     case "readme.txt":
@@ -486,10 +489,10 @@ async function tileExport(t) {
             ? `<li><b>${v.updates.length}</b> update${v.updates.length === 1 ? "" : "s"} to existing contacts: ${esc(v.updates.map(nm).join(", "))}</li>`
             : "") +
           ((v.update_diff || []).length
-            ? `<li><b>What the updates change in MC Trade</b> (an import overwrites non-blank cells and can't be undone):<div style="overflow:auto;max-height:30vh"><table class="aidiff" data-updiff="1"><thead><tr><th>Card</th><th>Profile</th><th>Field</th><th>Now in MC Trade</th><th>After import</th></tr></thead><tbody>${v.update_diff.map(u => u.fields.map(x => `<tr${x.changes ? ' class="chg"' : ""}><td><a href="#review/${u.card}" aria-label="Open card #${u.card}">#${u.card}</a></td><td>${esc(u.profile_id)}</td><td>${esc(x.field)}</td><td>${x.old === null ? "<i>not in the contacts export: check in MC Trade</i>" : esc(x.old)}</td><td>${x.changes || x.changes === null ? "<b>" + esc(x.new) + "</b>" : esc(x.new)}</td></tr>`).join("")).join("")}</tbody></table></div></li>`
+            ? `<li><b>What the updates change in MC Trade</b> (an import overwrites non-blank cells and can't be undone):<div style="overflow:auto;max-height:30vh"><table class="aidiff" data-updiff="1"><thead><tr><th>Card</th><th>Profile</th><th>Field</th><th>Now in MC Trade</th><th>After import</th></tr></thead><tbody>${v.update_diff.map(u => u.fields.map(x => `<tr${x.changes ? ' class="chg"' : ""}><td>${cardLink(u.card)}</td><td>${esc(u.profile_id)}</td><td>${esc(x.field)}</td><td>${x.old === null ? "<i>not in the contacts export: check in MC Trade</i>" : esc(x.old)}</td><td>${x.changes || x.changes === null ? "<b>" + esc(x.new) + "</b>" : esc(x.new)}</td></tr>`).join("")).join("")}</tbody></table></div></li>`
             : "") +
           ((v.sample_email_matches || []).length
-            ? `<li>${v.sample_email_matches.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}: May already be in MC Trade (test list).</li>`
+            ? `<li>${v.sample_email_matches.map(cardLink).join(", ")}: May already be in MC Trade (test list).</li>`
             : "") +
           (() => {
             const dz = v.decisions || {},
@@ -543,13 +546,7 @@ async function tileExport(t) {
             [sum.repeat_ids || [], "Already exported, so not in this file"],
           ]
             .filter(x => x[0].length)
-            .map(
-              ([ids, t_]) =>
-                `${t_}: ${ids
-                  .slice(0, 5)
-                  .map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`)
-                  .join(", ")}${ids.length > 5 ? " …" : ""}.`,
-            )
+            .map(([ids, t_]) => `${t_}: ${ids.slice(0, 5).map(cardLink).join(", ")}${ids.length > 5 ? " …" : ""}.`)
             .join(" ") +
           (S.ME && S.ME.role === "admin"
             ? ` <label><input type="checkbox" id="exIncChg"> Include anyway</label>`
@@ -647,10 +644,10 @@ async function tileExport(t) {
           (sm.update_rows ? ` (${plural(sm.new_rows, "new contact")}, ${plural(sm.update_rows, "update")})` : "") +
           `.</b>` +
           (sm.left_ids.length
-            ? ` <span class="flag bad">Not imported: ${sm.left_ids.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}.</span>`
+            ? ` <span class="flag bad">Not imported: ${sm.left_ids.map(cardLink).join(", ")}.</span>`
             : "") +
           (sm.possible.length
-            ? ` <span class="flag low">May already be in MC Trade: ${sm.possible.map(i => `<a href="#review/${i}" aria-label="Open card #${i}">#${i}</a>`).join(", ")}.</span>`
+            ? ` <span class="flag low">May already be in MC Trade: ${sm.possible.map(cardLink).join(", ")}.</span>`
             : "")
         : `<b>✓ Exported ${plural(n, "card")}</b>.`) +
       (kind === "xlsx"

@@ -573,6 +573,9 @@ async function bulk(status, btn) {
   }
 }
 // round 17 (newcomer r16 #2): "Approve all 1" read oddly: natural wording for 1 and 2
+function cardLink(id) {
+  return `<a href="#review/${id}" aria-label="Open card #${id}">#${id}</a>`;
+}
 const allN17 = n => `Approve ${n}`; // round 21 (newcomer r20): one approve label
 const cap17 = (xs, f, n = 10) =>
   xs.slice(0, n).map(f).join("") +
@@ -638,10 +641,7 @@ async function bulk_(status, btn, ids) {
     line.push(
       `<li><b>${plural(sk0.length, "card")}</b> can't be approved yet. ${show(
         sk0.length,
-        cap17(
-          sk0,
-          x => `<li><a href="#review/${x.id}" aria-label="Open card #${x.id}">#${x.id}</a>: ${esc(why16(x.why))}</li>`,
-        ),
+        cap17(sk0, x => `<li>${cardLink(x.id)}: ${esc(why16(x.why))}</li>`),
       )}</li>`,
     );
   if (ai0.length) line.push(`<li>${plural(ai0.length, "card")}: AI check not finished (approving cancels it).</li>`);
@@ -649,10 +649,7 @@ async function bulk_(status, btn, ids) {
     line.push(
       `<li>${plural(lk0.length, "card")} may already be in MC Trade. ${show(
         lk0.length,
-        cap17(
-          lk0,
-          w => `<li><a href="#review/${w.id}" aria-label="Open card #${w.id}">#${w.id}</a>: ${esc(why16(w.why))}</li>`,
-        ),
+        cap17(lk0, w => `<li>${cardLink(w.id)}: ${esc(why16(w.why))}</li>`),
       )}</li>`,
     );
   if (decided.length) line.push(`<li>${plural(decided.length, "card")} already decided.</li>`);
@@ -729,7 +726,7 @@ async function bulk_(status, btn, ids) {
       rest = ids_.filter(i => !lk.some(w => w.id === i));
     const a = await ask({
       title: "Same person already approved in another batch?",
-      html: `<p>${esc(ask_.error)}</p><ul>${cap17(lk, w => `<li><a href="#review/${w.id}" aria-label="Open card #${w.id}">#${w.id}</a>: ${esc(w.why)}</li>`)}</ul><p class="small">The same person may go to MC Trade twice. Approving anyway is noted in history.</p>`,
+      html: `<p>${esc(ask_.error)}</p><ul>${cap17(lk, w => `<li>${cardLink(w.id)}: ${esc(w.why)}</li>`)}</ul><p class="small">The same person may go to MC Trade twice. Approving anyway is noted in history.</p>`,
       buttons: [
         ...(rest.length
           ? [{label: `Approve the other ${rest.length}, leave these pending`, cls: "ok", value: "rest"}]
