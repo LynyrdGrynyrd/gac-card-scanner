@@ -3,6 +3,7 @@
 The older checks read only the Content-Length header. A chunked upload (Transfer-Encoding: chunked) has no Content-Length,
 and the handlers then read the whole file into memory before their own size check, so one request could fill RAM or disk.
 This pure-ASGI middleware sits in front of the app and answers 413 as soon as the running total passes the limit."""
+
 from starlette.responses import JSONResponse
 
 
@@ -18,13 +19,16 @@ class BodyLimit:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         limit = self.limit() if callable(self.limit) else self.limit
-        for k, v in scope.get("headers") or []:   # a declared size over the limit is refused before reading anything
+        for k, v in scope.get("headers") or []:  # a declared size over the limit is refused before reading anything
             if k == b"content-length":
                 try:
-                    if int(v) > limit: return await self._refuse(scope, receive, send)
+                    if int(v) > limit:
+                        return await self._refuse(scope, receive, send)
                 except ValueError:
                     pass
-        seen = 0; started = False; over = False
+        seen = 0
+        started = False
+        over = False
 
         async def counted_receive():
             nonlocal seen, over
@@ -32,22 +36,30 @@ class BodyLimit:
             if msg["type"] == "http.request":
                 seen += len(msg.get("body") or b"")
                 if seen > limit:
-                    over = True; raise TooLarge()
+                    over = True
+                    raise TooLarge()
             return msg
 
         async def tracked_send(msg):
             nonlocal started
-            if over:   # FastAPI turns an error while parsing the body into its own 400: answer 413 instead, drop the rest
+            if (
+                over
+            ):  # FastAPI turns an error while parsing the body into its own 400: answer 413 instead, drop the rest
                 if msg["type"] == "http.response.start" and not started:
-                    started = True; await self._refuse(scope, receive, send)
+                    started = True
+                    await self._refuse(scope, receive, send)
                 return
-            if msg["type"] == "http.response.start": started = True
+            if msg["type"] == "http.response.start":
+                started = True
             await send(msg)
 
         try:
             await self.app(scope, counted_receive, tracked_send)
         except TooLarge:
-            if not started: await self._refuse(scope, receive, send)
+            if not started:
+                await self._refuse(scope, receive, send)
 
     async def _refuse(self, scope, receive, send):
-        await JSONResponse({"error": self.message}, 413, headers=self.headers | {"Connection": "close"})(scope, receive, send)
+        await JSONResponse({"error": self.message}, 413, headers=self.headers | {"Connection": "close"})(
+            scope, receive, send
+        )

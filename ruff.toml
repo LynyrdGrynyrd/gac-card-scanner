@@ -1,0 +1,2 @@
+# `ruff format` lays out every Python file (CI checks it). The lint rules CI runs are in CLAUDE.md (`ruff check --isolated`).
+line-length = 120

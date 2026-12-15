@@ -14,16 +14,43 @@ import "./views/review.js";
 import "./views/export.js";
 import "./views/admin.js";
 
-try { localStorage.removeItem("reviewer"); } catch {}
+try {
+  localStorage.removeItem("reviewer");
+} catch {}
 // audit 2026-10 P2: page start-up; every module has been evaluated by now
-call("/api/batches").then(b => S.BATCHES = b).catch(() => {});
-(async () => { await loadMe(); route(); refreshCounts(); refreshUndo(); })();
-fetch("/health").then(r => r.json()).then(h => { const el = $("#appVer"); if (el) el.textContent = `v${h.version || "?"}` + (h.commit && h.commit !== "unknown" && h.commit !== "?" ? ` (${h.commit})` : ""); }).catch(() => {});   // round 11
-setInterval(() => { if (!document.hidden) refreshCounts(); }, 15000);
+call("/api/batches")
+  .then(b => (S.BATCHES = b))
+  .catch(() => {});
+(async () => {
+  await loadMe();
+  route();
+  refreshCounts();
+  refreshUndo();
+})();
+fetch("/health")
+  .then(r => r.json())
+  .then(h => {
+    const el = $("#appVer");
+    if (el)
+      el.textContent =
+        `v${h.version || "?"}` + (h.commit && h.commit !== "unknown" && h.commit !== "?" ? ` (${h.commit})` : "");
+  })
+  .catch(() => {}); // round 11
+setInterval(() => {
+  if (!document.hidden) refreshCounts();
+}, 15000);
 // round 10 (newcomer r9): the upload list updates by itself (a card approved, rejected or merged elsewhere shows its new state)
-setInterval(() => { if (!document.hidden && S.B && (location.hash || "#upload").startsWith("#upload")) refreshBatchCards(); }, 15000);
-window.addEventListener("focus", () => { refreshUndo(); if (S.B && (location.hash || "#upload").startsWith("#upload")) refreshBatchCards(); });   // audit 2026-10: Undo state from other tabs
-$(".skip").onclick = e => { e.preventDefault(); $("#main").focus(); };   // the hash is the router: don't navigate to "#main"
+setInterval(() => {
+  if (!document.hidden && S.B && (location.hash || "#upload").startsWith("#upload")) refreshBatchCards();
+}, 15000);
+window.addEventListener("focus", () => {
+  refreshUndo();
+  if (S.B && (location.hash || "#upload").startsWith("#upload")) refreshBatchCards();
+}); // audit 2026-10: Undo state from other tabs
+$(".skip").onclick = e => {
+  e.preventDefault();
+  $("#main").focus();
+}; // the hash is the router: don't navigate to "#main"
 
 phoneRefresh();
 aiQueueTick();
