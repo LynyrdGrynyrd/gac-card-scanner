@@ -316,6 +316,16 @@ def run_photo(data, fname, key=None):
     return r if isinstance(r, list) else None
 
 
+def _write_parts(parts, out):
+    res = []
+    for k, (jpg, lab) in enumerate(parts):
+        p = os.path.join(out, f"{k}.jpg")
+        with open(p, "wb") as fh:
+            fh.write(jpg)
+        res.append([p, lab])
+    return {"parts": res}
+
+
 def _main(argv):
     from . import formats
 
@@ -332,13 +342,7 @@ def _main(argv):
             del data
             parts = formats.page_parts(im, stem, i + 1, n)
             del im
-            res = []
-            for k, (jpg, lab) in enumerate(parts):
-                p = os.path.join(out, f"{k}.jpg")
-                with open(p, "wb") as fh:
-                    fh.write(jpg)
-                res.append([p, lab])
-            return {"parts": res}
+            return _write_parts(parts, out)
         if mode == "ocr":
             from . import pipeline
 
@@ -351,13 +355,7 @@ def _main(argv):
             parts = formats.expand(data, fname)
             if parts is None:
                 return {"parts": None}
-            res = []
-            for k, (jpg, lab) in enumerate(parts):
-                p = os.path.join(out, f"{k}.jpg")
-                with open(p, "wb") as fh:
-                    fh.write(jpg)
-                res.append([p, lab])
-            return {"parts": res}
+            return _write_parts(parts, out)
     except formats.FormatError as e:
         return {"error": str(e)}
     except MemoryError:
