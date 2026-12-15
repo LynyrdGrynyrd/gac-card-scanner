@@ -220,11 +220,11 @@ def _adj(conf, k, delta, cap=0.97, floor=None):
         return
     if delta > 0 and v < 0.6:
         return  # agreement never un-flags a field the reader already found hard to read
-    conf[k] = (
-        round(min(cap, v + delta), 2)
-        if delta > 0
-        else round(max(floor if floor is not None else 0.0, min(v, v + delta)), 2)
-    )
+    if delta > 0:
+        conf[k] = round(min(cap, v + delta), 2)
+    else:
+        lowest = floor if floor is not None else 0.0
+        conf[k] = round(max(lowest, min(v, v + delta)), 2)
 
 
 def check(f):
