@@ -681,13 +681,12 @@ def build_export(
             res["decisions"][c["id"]] = (mx.LEFT, w_)
         hdr, source, rows, left, upd = res["headers"], res["source"], res["rows"], res["left"], res["updates"]
 
-        def _book(rws):
+        def _xlsx(title, table):
             wb = Workbook()
             ws = wb.active
-            ws.title = "Sheet1"
-            ws.append(hdr)
-            for c, r_ in rws:
-                ws.append(mx.cells(hdr, r_))
+            ws.title = title
+            for rw in table:
+                ws.append(rw)
             for rw in ws.iter_rows():
                 for cell in rw:
                     if isinstance(cell.value, str):
@@ -695,6 +694,9 @@ def build_export(
             b_ = io.BytesIO()
             wb.save(b_)
             return b_.getvalue()
+
+        def _book(rws):
+            return _xlsx("Sheet1", [hdr] + [mx.cells(hdr, r_) for _c, r_ in rws])
 
         body_x = _book(rows)
         fn = _fname("contacts-for-MC-Trade", status, "xlsx", batch_label)
@@ -742,14 +744,14 @@ def build_export(
         _mcn = {i: "May already be in MC Trade (practice contacts only)" for i in _smp} | {
             i: "May already be in MC Trade" for i in res["possible"] if i not in _smp
         }  # v0.4.8 #8: capital M
+        _cap = lambda t_: t_[:1].upper() + t_[1:]
 
         def aud(c, _a=aud):
             a_ = _a(c)
             if c["id"] in _mcn and _mcn[c["id"]] not in a_[-1]:
-                a_[-1] = " | ".join(x for x in (a_[-1], _mcn[c["id"]][0].upper() + _mcn[c["id"]][1:]) if x)
+                a_[-1] = " | ".join(x for x in (a_[-1], _cap(_mcn[c["id"]])) if x)
             return a_
 
-        nflag = sum(1 for c in sel if aud(c)[-1])
         _imp_ids = {c["id"] for c, _ in rows} | {c["id"] for c, _ in upd}
         _flagged = {c["id"] for c in sel if aud(c)[-1]}
         xb_ids = {}
@@ -787,7 +789,6 @@ def build_export(
         _in_rows = {c_["id"] for c_, _ in rows}
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
-        _cap = lambda t_: t_[:1].upper() + t_[1:]
         _wl = [f"Check #{i}: {_cap(' and '.join(v))}." for i, v in sorted(_warn.items())]
         # v0.4.9 #2: the CSV "Check" column carries every note the READ-ME points to ('see the CSV'), the 'Already exported'
         # and contacts-list-only notes included
@@ -811,7 +812,12 @@ def build_export(
                 if t_.lower() not in " | ".join(notes_).lower():
                     notes_.append(t_)
             a[-1] = " | ".join(notes_)
-            inimp = "updates file" if c["id"] in updids else "no" if c["id"] in why else "yes"
+            if c["id"] in updids:
+                inimp = "updates file"
+            elif c["id"] in why:
+                inimp = "no"
+            else:
+                inimp = "yes"
             w.writerow(
                 [
                     safe_cell(x)
@@ -829,24 +835,14 @@ def build_export(
                     + a[1:]
                 ]
             )
-        _named = (
-            set(_warn)
-            | {i for i, _ in conf_[:20]}
-            | set(ovr_)
-            | {i for i, _w, _y in website_warnings(sel, metas, rows + upd, res.get("merged"))}
-            | {k for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
-        )
+        _web = website_warnings(sel, metas, rows + upd, res.get("merged"))
+        _review = {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
+        _named = set(_warn) | {i for i, _ in conf_[:20]} | set(ovr_) | {i for i, _w, _y in _web} | _review
         _more = _flagged - _named
         # v0.4.4 #3 (data-manager M1, reviewer): ONE 'To check' set: the Check-line cards + the cards a person must decide (NEEDS REVIEW).
         # Screen, Save dialog, READ-ME Totals, dry run and Preview all use it.
-        _chk0 = (
-            set(_warn)
-            | {i for i, _ in conf_}
-            | set(ovr_)
-            | _flagged
-            | {i for i, _w, _y in website_warnings(sel, metas, rows + upd, res.get("merged"))}
-        )
-        _tc = _chk0 | {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
+        _chk0 = set(_warn) | {i for i, _ in conf_} | set(ovr_) | _flagged | {i for i, _w, _y in _web}
+        _tc = _chk0 | _review
         # v0.4.5 #8 (data-manager: Why said only "see the READ-ME"): the real reasons, so the summary works on its own
         _why = {i: list(v) for i, v in _warn.items()}
         _cl = {}  # v0.4.7 #9 (data-manager): short why, "Email, website confirmed" (the full lines stay in the READ-ME)
@@ -858,7 +854,7 @@ def build_export(
             _why.setdefault(i, []).append(t_)
         for i in ovr_:
             _why.setdefault(i, []).append("approved with a reason despite a warning")
-        for i, w_, y_ in website_warnings(sel, metas, rows + upd, res.get("merged")):
+        for i, w_, y_ in _web:
             _why.setdefault(i, []).append(f"website {w_}: {y_}")
         for k, v in res["decisions"].items():
             if v[0] == mx.REVIEW:
@@ -880,15 +876,27 @@ def build_export(
             "rows": len(rows) + len(upd),
             "clean": len(_imp_ids - _tc),
             "to_check": len(_imp_ids & _tc),
-            "outside": len(
-                (_tc | {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}) - _in_file - _held_ids
-            ),
+            "outside": len(_tc - _in_file - _held_ids),
             "changed": len(_chg),
             "repeat": len(_rep),
             "fix": len(_fix - _held_ids),
             "waiting": len(_waiting),
             "files": (4 + bool(upd)) if (rows or upd) else 0,
         }
+
+        def _one_file(ids):  # the earlier export these cards were in, when it is the same one for all of them
+            files = {_chg_files[i] for i in ids}
+            return files.pop() if len(files) == 1 else ""
+
+        _chg_from, _rep_from = _one_file(_chg_ids), _one_file(_rep_ids)
+        if res["unknown_cols"]:
+            _tpl_note = f"Template columns the scanner leaves blank: {', '.join(res['unknown_cols'])}."
+        elif tpl_real:
+            _tpl_note = ""
+        else:
+            _tpl_note = (
+                "The column names have not been checked against MC Trade's own import template: test 2 rows first."
+            )
         # v0.4.7 #9 (data-manager L5): no summary row at the end of the CSV (it read as a blank row); the Ready line is in the READ-ME and summary
         readme = "\n".join(
             [
@@ -912,11 +920,7 @@ def build_export(
                             if len(_chg) == 1
                             else CHANGED_WHY.replace("so it is", "so they are").replace("includes it", "includes them")
                         )
-                        + (
-                            f" Sent {sorted(set(_chg_files[i] for i in _chg_ids))[0]}."
-                            if len(set(_chg_files[i] for i in _chg_ids)) == 1
-                            else ""
-                        )
+                        + (f" Sent {_chg_from}." if _chg_from else "")
                     ]
                     if _chg
                     else []
@@ -924,11 +928,7 @@ def build_export(
                 *(
                     [
                         f"{ids3(sorted(_rep_ids))}: Already exported, so not in this file"
-                        + (
-                            f", {sorted(set(_chg_files[i] for i in _rep_ids))[0]}"
-                            if len(set(_chg_files[i] for i in _rep_ids)) == 1
-                            else ""
-                        )
+                        + (f", {_rep_from}" if _rep_from else "")
                         + "."
                     ]
                     if _rep
@@ -966,13 +966,7 @@ def build_export(
                     if upd
                     else ""
                 ),
-                (
-                    f"Template columns the scanner leaves blank: {', '.join(res['unknown_cols'])}."
-                    if res["unknown_cols"]
-                    else ""
-                    if tpl_real
-                    else "The column names have not been checked against MC Trade's own import template: test 2 rows first."
-                ),
+                _tpl_note,
                 (f"Not in this template (CSV only): {', '.join(res['unfilled'])}." if res["unfilled"] else ""),
                 (f"Every row gets the group code '{aff}'. It must already exist in MC Trade." if aff else ""),
                 ("" if _has_web else "Websites: this template has no website column, so websites are only in the CSV."),
@@ -1008,10 +1002,7 @@ def build_export(
                         f"Check, marked different but identical: {len(res['conflicts'])} cards, each exported once (the CSV says which)."
                     ]
                 ),
-                *[
-                    f"Check website: #{i} has {w} ({why}). Compare it with the photo."
-                    for i, w, why in website_warnings(sel, metas, rows + upd, res.get("merged"))
-                ],
+                *[f"Check website: #{i} has {w} ({why}). Compare it with the photo." for i, w, why in _web],
                 # v0.4.2 #4 (coordinator L): plain wording; the same cards are in the sheet's "To check" count
                 # v0.4.3 #8 (data-manager/newcomer): "More notes" counts only cards NOT already named on a Check line above
                 (
@@ -1030,10 +1021,7 @@ def build_export(
         if upd:
             comp["updates.xlsx"] = _book(upd)
         # v0.4.4 #8 (data-manager): the summary sheet is back, as its own workbook (the import file stays one template sheet)
-        _sw = Workbook()
-        _ss = _sw.active
-        _ss.title = "Summary"
-        for rw_ in (
+        _summary_rows = (
             ["GAC Card Scanner export summary (not for import)"],
             [ready_line(_ready)],
             ["Batch", batch_label or "All batches"],
@@ -1065,15 +1053,10 @@ def build_export(
                 if _held
                 else []
             ),
-        ):
-            _ss.append([safe_cell(x) if isinstance(x, str) else x for x in rw_])
-        for rw in _ss.iter_rows():
-            for cell in rw:
-                if isinstance(cell.value, str):
-                    cell.data_type = "s"
-        _sb = io.BytesIO()
-        _sw.save(_sb)
-        comp["summary.xlsx"] = _sb.getvalue()
+        )
+        comp["summary.xlsx"] = _xlsx(
+            "Summary", [[safe_cell(x) if isinstance(x, str) else x for x in rw_] for rw_ in _summary_rows]
+        )
         # round 9 (mctrade-r6): what each update row would overwrite in MC Trade, old value next to new
         _byid = {str(r_["profile_id"]): r_ for r_ in (crm_source.real() or [])}
         _udiff = []
@@ -1146,21 +1129,19 @@ def build_export(
             "in_file_ids": sorted(_in_file),
             "people": sorted(
                 set().union(*[card_keys(c_) for c_ in sel if c_["id"] in _in_file and c_["id"] not in updids])
-            )
-            if _in_file
-            else [],
+            ),
             "waiting_ids": _waiting,
             "left_ids": [c["id"] for c, _ in left if c["id"] not in _in_file and c["id"] not in _held_ids],
             "review": res["review"],
             "possible": res["possible"],
             "crm_real": cinfo["real"],
             "decisions": {str(k): v[0] for k, v in res["decisions"].items()},
-            "counts": mx.counts(res["decisions"]),
+            "counts": cnt_,
             # v0.4.2 #3 (reviewer Med): the preview says which new rows may already be in MC Trade, instead of a plain "new profile"
             "_view": {
-                "headers": [h for h in hdr],
+                "headers": list(hdr),
                 "rows": [mx.cells(hdr, r_) for _, r_ in rows],
-                "row_notes": [(lambda t_: t_[:1].upper() + t_[1:])("; ".join(_warn.get(c["id"], []))) for c, _ in rows],
+                "row_notes": [_cap("; ".join(_warn.get(c["id"], []))) for c, _ in rows],
                 "row_ids": [c["id"] for c, _ in rows],
                 "updates": [mx.cells(hdr, r_) for _, r_ in upd],
                 "update_diff": _udiff,
@@ -1170,10 +1151,7 @@ def build_export(
                     f"#{i}: approved although look-alikes ({_oth_list(i, os_)}) were approved in another batch"
                     for i, os_ in xb_ids.items()
                 ]
-                + [
-                    f"#{i}: check the website {w} ({why})"
-                    for i, w, why in website_warnings(sel, metas, rows + upd, res.get("merged"))
-                ],
+                + [f"#{i}: check the website {w} ({why})" for i, w, why in _web],
             },
         }
         return body_x, MT["xlsx"], fn, comp, summ
