@@ -4214,6 +4214,16 @@ def counts(request: Request, batch: str = ""):
     )
     out = {"mine_pending": 0, "everyone_pending": 0, "batch": {"pending": 0, "approved": 0, "rejected": 0, "all": 0}}
     nob = _no_batch_mine(u_) if sc_ else None
+    # pending, not archived, among your own cards with no batch
+    nob_pending = (
+        sum(
+            1
+            for c_ in (store.get(i) for i in nob)
+            if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
+        )
+        if nob
+        else 0
+    )
     for r in rows:
         if r["s"] == "pending":
             out["everyone_pending"] += r["n"]
@@ -4229,11 +4239,7 @@ def counts(request: Request, batch: str = ""):
                 out["batch"]["all"] += 1
     # v0.4.7 #8: the badge = the pending cards in the batch list (your batches + your cards with no batch)
     if sc_ and nob:
-        out["mine_pending"] += sum(
-            1
-            for c_ in (store.get(i) for i in nob)
-            if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
-        )
+        out["mine_pending"] += nob_pending
     if sc_:  # v0.4.8 #7: a reviewer's badge = the pending cards of the ONE batch the queue shows (that batch, else the newest own one)
         out["own_pending"] = out["mine_pending"]
         bb_ = batch if batch and batch != "\x00" and (batch in mine or batch == "__none__") else None
@@ -4248,26 +4254,20 @@ def counts(request: Request, batch: str = ""):
             )
             bb_ = r_[0] if r_ else None
         if bb_ == "__none__":
-            out["mine_pending"] = sum(
-                1
-                for c_ in (store.get(i) for i in (nob or []))
-                if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
-            )
+            out["mine_pending"] = nob_pending
         elif bb_:
             out["mine_pending"] = next((r["n"] for r in rows if r["b"] == bb_ and r["s"] == "pending"), 0)
         else:
             out["mine_pending"] = 0
         out["badge_batch"] = bb_
-        out["badge_label"] = (
-            (
+        out["badge_label"] = None
+        if bb_ and bb_ != "__none__":
+            r_ = (
                 db()
                 .execute("SELECT batch_label FROM card_meta WHERE batch=? AND batch_label IS NOT NULL LIMIT 1", (bb_,))
                 .fetchone()
-                or [None]
-            )[0]
-            if bb_ and bb_ != "__none__"
-            else None
-        )
+            )
+            out["badge_label"] = r_[0] if r_ else None
         out.pop("everyone_pending")  # v0.4.6 #1: a reviewer gets no totals for other people's batches
     if is_admin(u_):
         out["needs_admin"] = (
@@ -4307,7 +4307,12 @@ def batches(request: Request):
     for r in out:
         oid = batch_owner_id(r["batch"])
         r["mine"] = r["batch"] in mine
-        r["own"] = (r["batch"] in ob_) if ob_ is not None else (oid == uid_ if oid is not None else r["batch"] in own)
+        if ob_ is not None:
+            r["own"] = r["batch"] in ob_
+        elif oid is not None:
+            r["own"] = oid == uid_
+        else:
+            r["own"] = r["batch"] in own
     # v0.4.2 #4 (reviewer: "(0 ready)" next to "2 will be exported"): 'ready' from the export's own card set, not a second SQL rule
     # v0.4.9 #1: 'N ready' is the number of ROWS the import file would get (the Export page's own count, one source)
     try:
@@ -4343,11 +4348,9 @@ def batches(request: Request):
             u_["initials"]: (u_["display"] or u_["initials"])
             for u_ in auth.db().execute("SELECT initials, display FROM users")
         }
-        for (
-            b_,
-            ini_,
-        ) in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-               WHERE h.id=(SELECT MIN(h2.id) FROM card_history h2 JOIN card_meta m2 ON m2.card_id=h2.card_id WHERE m2.batch=m.batch AND h2.action='scanned') GROUP BY m.batch"""):
+        firsts = db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
+               WHERE h.id=(SELECT MIN(h2.id) FROM card_history h2 JOIN card_meta m2 ON m2.card_id=h2.card_id WHERE m2.batch=m.batch AND h2.action='scanned') GROUP BY m.batch""")
+        for b_, ini_ in firsts:
             for r in out:
                 if r["batch"] == b_:
                     r["owner"] = names.get(ini_, ini_)
@@ -4406,11 +4409,11 @@ def _na(m):
 @router.get("/api/cards/{cid}")
 def card_route(cid: CardId, request: Request):
     out = card(cid, getattr(request.state, "user", None))
-    u0 = getattr(request.state, "user", None) or {}
+    u = getattr(request.state, "user", None) or {}
     # v0.4.5 #9: a reviewer never sees other people's export file names or batch names in History
-    if u0.get("role") != "admin":
+    if u.get("role") != "admin":
         for h in out.get("history") or []:
-            if h.get("reviewer") != u0.get("initials") and h.get("action") in (
+            if h.get("reviewer") != u.get("initials") and h.get("action") in (
                 "exported",
                 "exported_list",
                 "redownloaded",
@@ -4425,14 +4428,13 @@ def card_route(cid: CardId, request: Request):
                     "redownloaded": "re-downloaded by another user",
                     "scanned": "scanned by another user",
                 }.get(h["action"], h.get("text"))
-    u = getattr(request.state, "user", None) or {}
-    r = (
-        db()
-        .execute("SELECT vals, version, ts FROM drafts WHERE user_id=? AND card_id=?", (u.get("id"), cid))
-        .fetchone()
-        if u.get("id")
-        else None
-    )
+    r = None
+    if u.get("id"):
+        r = (
+            db()
+            .execute("SELECT vals, version, ts FROM drafts WHERE user_id=? AND card_id=?", (u["id"], cid))
+            .fetchone()
+        )
     if r:  # v0.4.4 #10: your own server-side draft (kept at an idle sign-out; the browser copy is cleared at every sign-out)
         try:
             out["my_draft"] = {"vals": json.loads(r["vals"]), "version": r["version"], "ts": r["ts"] * 1000}
@@ -4499,22 +4501,7 @@ def _apply_fields(f, body_fields):
             ]
             if old == v:
                 continue
-        elif (
-            k in f
-            and isinstance(f[k], str)
-            or k
-            in (
-                "first_name",
-                "last_name",
-                "title",
-                "company",
-                "website",
-                "address",
-                "department",
-                "credentials",
-                "other_address",
-            )
-        ):
+        elif k in f and isinstance(f[k], str) or k in TEXT_FIELDS:
             if v is not None and not isinstance(v, str):
                 continue  # review 2026-11: a number or dict is never a text value (its str() form also got past FIELD_MAX)
             v = str(v or "").strip()
@@ -4589,16 +4576,15 @@ def _update(cid, request, body, internal=False):
         why_, bad_ = clean_reason(body.get("override_reason"))
         # hard problems are reported first (approval_check); a bad reason is refused only where a reason is needed
         body = dict(body, override_reason="" if bad_ else why_, _reason_bad=bad_)
-    # client can't hide an edit (skeptic R6-2)
-    body = {k: v for k, v in body.items() if k != "_via_ai"} if isinstance(body, dict) else body
-    if isinstance(body, dict) and isinstance(body.get("note"), str):
-        body["note"] = clean_note(body["note"])  # skeptic R9-3
-    if isinstance(body, dict):
-        for k_ in ("confirm_cross_batch", "confirm_redecide"):  # round 11 (skeptic R10-2)
-            if k_ in body:
-                body[k_] = body[k_] is True
     if not isinstance(body, dict):
         return JSONResponse({"error": "Send a JSON object."}, 422)
+    # client can't hide an edit (skeptic R6-2)
+    body = {k: v for k, v in body.items() if k != "_via_ai"}
+    if isinstance(body.get("note"), str):
+        body["note"] = clean_note(body["note"])  # skeptic R9-3
+    for k_ in ("confirm_cross_batch", "confirm_redecide"):  # round 11 (skeptic R10-2)
+        if k_ in body:
+            body[k_] = body[k_] is True
     shape = fields_shape_problem(body.get("fields"))
     if shape:
         return JSONResponse({"error": shape, "need": "fix"}, 422)
@@ -4680,8 +4666,6 @@ def _update(cid, request, body, internal=False):
     st = body.get("status")
     st = st if st in ("pending", "approved", "rejected") else None
     # dry-run the checks before taking a snapshot so refused requests don't create undo entries
-    import copy
-
     f2 = copy.deepcopy(f)
     changes = _apply_fields(f2, body.get("fields") or {})
     # round 13 (reviewer r11, R10 regression): a save that BLANKS the first name is refused (a card read without one can still be saved)
@@ -4805,15 +4789,15 @@ def _update(cid, request, body, internal=False):
         refused = merge_refusal(c, f2, merge_tgt, None if internal else request.state.user)
         if refused:
             return JSONResponse(refused, 422)
-    label = {"approved": "Approve", "rejected": "Reject", "pending": "Move to pending"}.get(
-        st, "Edit"
-    ) + f" card #{cid}"
     if merge_tgt:
         label = f"Merge card #{cid} into #{merge_tgt['id']}"
     elif body.get("crm_action") and not st:
         label = f"MC Trade choice on card #{cid}"
     elif body.get("dup_resolution") and not st:
         label = f"Keep-both choice on card #{cid}"
+    else:
+        verb = {"approved": "Approve", "rejected": "Reject", "pending": "Move to pending"}.get(st, "Edit")
+        label = f"{verb} card #{cid}"
     # round 14 (skeptic r12): a save that changes nothing makes no undo entry
     _noop = (
         not changes
@@ -4892,8 +4876,6 @@ def _update(cid, request, body, internal=False):
             if add:
                 tf[k] = tf.get(k, []) + add
                 filled[k] = add
-        title_note = ""
-        # v0.4.4 #2: every value not kept (title included) is in `unkept` above; no second 'Also titled' line
         nums = {_digits(p["number"]) for p in tf.get("phones", [])}
         # round 9 (coordinator r3 N1): a truncated copy of a number already there ("555-0165" vs "(330) 555-0165") is not added
         addp = [
@@ -4918,8 +4900,7 @@ def _update(cid, request, body, internal=False):
             tf["phones"] = keep_p + addp
             filled["phones"] = addp
         dn = (body.get("note") if body.get("note") is not None else c.get("note") or "").strip()
-        if title_note and title_note not in dn:
-            dn = (dn + " | " + title_note).strip(" |")
+        # v0.4.4 #2: every value not kept (title included) is in `unkept` above; no second 'Also titled' line
         for u_ in unkept:
             if u_ not in dn:
                 dn = (dn + " | Also: " + u_).strip(" |")
@@ -4976,11 +4957,7 @@ def _update(cid, request, body, internal=False):
         xb = [
             x for x in _cross_batch(c | {"fields": f}, f, cs_x, metas_x) if {"same email", "same phone"} & set(x["why"])
         ]
-        ka_ = (
-            {int(x) for x in body["keep_apart"] if str(x).isdigit()}
-            if isinstance(body.get("keep_apart"), list)
-            else set()
-        )
+        ka_ = _keep_apart_ids(body)
         xb_ = (
             [x["card_id"] for x in xb]
             if body.get("confirm_cross_batch")
@@ -5005,9 +4982,9 @@ def _update(cid, request, body, internal=False):
             print("correction capture failed:", e)
         errs_now = validate(f)
         why = (body.get("override_reason") or "").strip()
-        if not why and not changes and c["status"] == "approved" and meta(cid).get("override") and errs_now:
-            pass  # re-sent, nothing changed: keep the reason
-        else:
+        # re-sent, nothing changed: keep the reason
+        keep_why = not why and not changes and c["status"] == "approved" and meta(cid).get("override") and errs_now
+        if not keep_why:
             set_meta(
                 cid,
                 override=json.dumps({"reason": why, "problems": list(errs_now.values()), "by": rv})
@@ -5030,11 +5007,9 @@ def _update(cid, request, body, internal=False):
         exp_notice = True  # v0.4.8 #3: say it at save time
     else:
         exp_notice = False
-    moved = (
-        _recheck_approved(cid, f, rv, "edited after approval")
-        if changes and not st and c["status"] == "approved"
-        else False
-    )
+    moved = False
+    if changes and not st and c["status"] == "approved":
+        moved = _recheck_approved(cid, f, rv, "edited after approval")
     if not st and (note or "") != (c.get("note") or ""):
         with db() as conn:
             conn.execute("UPDATE cards SET note=? WHERE id=?", (note, cid))
@@ -5112,6 +5087,12 @@ def scrub_refusal(ref, user, c=None):
 STALE_DUP = re.compile(r"\s*\|?\s*Duplicate of #\d+ \(details merged\)")
 
 
+def _keep_apart_ids(body):
+    """The card numbers listed in body['keep_apart'] ('none of these are the same person'); empty unless it is a list."""
+    ka = body.get("keep_apart")
+    return {int(x) for x in ka if str(x).isdigit()} if isinstance(ka, list) else set()
+
+
 def approval_check(c, f2, body, changes=None):
     """The one validator for approving a card. Returns a JSONResponse refusing it, or None."""
     cid = c["id"]
@@ -5169,9 +5150,7 @@ def approval_check(c, f2, body, changes=None):
     # round 7: approved cards in OTHER batches with the same email or the same phone (any format; skeptic R7-4) need an explicit
     # confirm. A same-photo match alone only warns (it is shown in the box; newcomer r7 F2). Kept-apart pairs were already decided.
     kept_ = _kept(metas.get(cid) or {})
-    ka_ = (
-        {int(x) for x in body["keep_apart"] if str(x).isdigit()} if isinstance(body.get("keep_apart"), list) else set()
-    )
+    ka_ = _keep_apart_ids(body)
     other = (
         []
         if (metas.get(cid) or {}).get("dup_resolution") == "keep_both"
