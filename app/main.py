@@ -3,7 +3,7 @@ from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import JSONResponse, FileResponse
 from . import store
 from fastapi.staticfiles import StaticFiles
-from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates
+from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, reader as _reader
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app):
@@ -79,10 +79,8 @@ def _ai_up():
         _AI.update(t=time.time(), up=_ui.ai_available())
     return _AI["up"]
 _STARTED = time.time()
-def _rss_mb():
-    try:
-        with open("/proc/self/status") as fh: return int(fh.read().split("VmRSS:")[1].split()[0]) // 1024
-    except Exception: return None
+def _rss_mb():   # whole MB, None if unknown; reader reads it on Linux, Windows and macOS (a /proc-only copy left the guard off on the desktop apps)
+    return int(_reader._rss_mb(os.getpid())) or None
 def _mem_watch():
     """v0.4.5 #1 guard: if the process grows past GAC_MAX_RSS_MB (default 1500), drop the look-alike caches, hand memory
     back to the system and log it, so a future leak shows up in the log instead of an OOM kill."""

@@ -89,3 +89,11 @@ def test_no_switched_off_conditions():
     hits = [f"{os.path.basename(p)}:{i}" for p in glob.glob(os.path.join(ROOT, "app", "*.py"))
             for i, ln in enumerate(open(p, encoding="utf-8"), 1) if re.search(r"\bif (True|False):|\band False\b|\bor True\b", ln.split("  #")[0])]
     assert not hits, hits
+
+def test_health_reports_memory_on_every_system(env):
+    """Knot 2: app/main.py read memory from /proc only, so on Windows and macOS the memory guard never fired and /health
+    said rss_mb null. It now uses reader._rss_mb, which reads memory on all three."""
+    import app.main
+    from fastapi.testclient import TestClient
+    r = TestClient(app.main.app).get("/health").json()["rss_mb"]
+    assert isinstance(r, int) and r > 0, r
