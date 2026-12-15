@@ -311,7 +311,7 @@ def template_info():
 
 
 def _check_contacts(data, ext):
-    """-> (rows, n_people). A real MC Trade contacts export (Profile Selector / Query Tool: .xlsx or .csv). Raises ValueError."""
+    """-> (rows, n_people, skipped_sample_rows). A real MC Trade contacts export (Profile Selector / Query Tool: .xlsx or .csv). Raises ValueError."""
     import tempfile
 
     if not data or len(data) > 20 * 1024 * 1024:
