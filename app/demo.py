@@ -190,7 +190,10 @@ def wipe(reseed=True):
                     c.execute(f'DELETE FROM "{t}"')
         for d in (ui.UP, ui.EXP, ui.THUMBS, ui.INBOX, ui.DONE):
             for p in glob.glob(os.path.join(d, "*")):
-                (shutil.rmtree if os.path.isdir(p) else os.remove)(p)
+                if os.path.isdir(p):
+                    shutil.rmtree(p)
+                else:
+                    os.remove(p)
         _STATE["last_wipe"] = time.time()
         return seed() if reseed else 0
 
@@ -207,11 +210,9 @@ def _loop():
 
 def start():
     """Called once at app start when GAC_DEMO=1."""
-    from . import auth
+    from . import auth, ui
 
     for d in ("UP", "EXP", "THUMBS", "INBOX", "DONE"):
-        from . import ui
-
         os.makedirs(getattr(ui, d), exist_ok=True)
     auth.set_setting("corrections_enabled", "0")
     ensure_user()

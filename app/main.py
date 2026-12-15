@@ -1,6 +1,6 @@
 import os, contextlib, threading, time
 from fastapi import FastAPI, UploadFile, File, Form
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, Response
 from . import store
 from fastapi.staticfiles import StaticFiles
 from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, reader as _reader
@@ -10,8 +10,6 @@ from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, re
 async def _lifespan(_app):
     # Everything with side effects runs here, when uvicorn SERVES the app, never on import (round 6; audit 2026-10 P2: the
     # AI-helper autostart and the public demo's wipe + re-seed used to run at import too, e.g. in any script importing app.main)
-    from . import ai_helper as _aih, demo as _demo
-
     _startup_checks()
     _ai_banner()
     _aih.autostart()
@@ -41,8 +39,6 @@ _HELP_PDFS = {
 # round 8 (newcomer r8): the printable guides open in the browser (inline), they are not forced to download
 @app.get("/static/ui/GAC-Card-Scanner-{which}-Guide.pdf", include_in_schema=False)
 def help_pdf(which: str):
-    from fastapi.responses import Response
-
     n = _HELP_PDFS.get(which)
     if not n:
         return Response(status_code=404)
@@ -68,9 +64,7 @@ from .bodylimit import BodyLimit as _BodyLimit
 
 
 def _body_limit():  # the public demo's smaller per-photo cap counts real bytes too (plus form overhead)
-    from . import demo as _d
-
-    return min(_auth.MAX_BODY, _d.max_bytes() + 64 * 1024) if _d.enabled() else _auth.MAX_BODY
+    return min(_auth.MAX_BODY, _demo.max_bytes() + 64 * 1024) if _demo.enabled() else _auth.MAX_BODY
 
 
 # added last = runs first, before any body is read
@@ -85,7 +79,7 @@ def _ingest(data: bytes, engine: str, ext=".jpg"):
     # Audit 2026-10 P2: the same ingest as the /ui upload queue (ui.ingest -> ui.scan_limited: QR/vCard + OCR + rules, the
     # vision model NOT run here), so a card added through /api/scan also gets its photo hash, file name and history row
     # (the duplicate-photo check used to miss these cards).
-    import hashlib
+    import hashlib, json
 
     cid, src = _ui.ingest(
         data,
@@ -93,7 +87,7 @@ def _ingest(data: bytes, engine: str, ext=".jpg"):
         ext,
         meta_kw={"sha256": hashlib.sha256(data).hexdigest(), "filename": "api-scan" + ext},
     )
-    _ui.set_meta(cid, field_sources=__import__("json").dumps(src))
+    _ui.set_meta(cid, field_sources=json.dumps(src))
     _ui.log(cid, "API", "scanned", None, "pending", {"file": "api-scan" + ext, "via": "/api/scan"})
     return cid
 
@@ -126,8 +120,6 @@ _AI = {"t": 0, "up": False}
 def _ai_up():
     """Round 20 (a): a cached 'online' is kept for 5 s only, and 'offline' is never cached, so /health says offline as soon
     as nothing answers on VLM_URL (it said online for up to 30 s after the AI stopped)."""
-    import time
-
     if not (_AI["up"] and time.time() - _AI["t"] < 5):
         _AI.update(t=time.time(), up=_ui.ai_available())
     return _AI["up"]
@@ -158,30 +150,25 @@ def _mem_watch():
 @app.get("/health")
 def health():
     up = _ai_up()
-    from . import updates as _up
-
     # v0.4.6 #8 (part-timer: two commits): ONE commit, the public release's when this folder came from one
-    bi = dict(_up.build_info())
-    cm = bi.pop("public_commit", None) or _up.current_commit()
-    return {
+    bi = dict(_updates.build_info())
+    cm = bi.pop("public_commit", None) or _updates.current_commit()
+    h = {
         "ok": True,
-        "version": _up.current_version(),
+        "version": _updates.current_version(),
         "commit": cm,
         **bi,
         "ai_checker": "online" if up else "offline",
         "uptime_s": int(time.time() - _STARTED),
         "rss_mb": _rss_mb(),
-        **(
-            {}
-            if up
-            else {
-                "ai_note": "AI check is off right now. Scanning still works.",
-                "ai_hint": "Start it from Admin > Settings > AI helper (desktop app) or start-ai-checker.command (VLM_URL "
-                + os.getenv("VLM_URL", "http://127.0.0.1:8090")
-                + ").",
-            }
-        ),
     }
+    if not up:
+        h["ai_note"] = "AI check is off right now. Scanning still works."
+        h["ai_hint"] = (
+            "Start it from Admin > Settings > AI helper (desktop app) or start-ai-checker.command "
+            f"(VLM_URL {os.getenv('VLM_URL', 'http://127.0.0.1:8090')})."
+        )
+    return h
 
 
 def _startup_checks():
@@ -202,7 +189,6 @@ def _startup_checks():
 
 def _ai_banner():
     """Say at startup whether the optional AI double-check is reachable, so a missing checker is noticed at once."""
-    import threading
 
     def run():
         up = _ai_up()
@@ -223,16 +209,12 @@ from . import demo as _demo
 @app.get("/api/demo")
 def demo_info():
     """Public: lets a page/script know whether this is the public demo (no secrets beyond the published demo login)."""
+    if not _demo.enabled():
+        return {"demo": False}
     return {
-        "demo": _demo.enabled(),
-        **(
-            {
-                "banner": _demo.BANNER_TEXT,
-                "wipe_hours": _demo.wipe_hours(),
-                "max_cards": _demo.max_cards(),
-                "max_mb": _demo.max_bytes() // (1024 * 1024),
-            }
-            if _demo.enabled()
-            else {}
-        ),
+        "demo": True,
+        "banner": _demo.BANNER_TEXT,
+        "wipe_hours": _demo.wipe_hours(),
+        "max_cards": _demo.max_cards(),
+        "max_mb": _demo.max_bytes() // (1024 * 1024),
     }
