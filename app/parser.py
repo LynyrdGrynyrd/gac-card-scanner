@@ -168,6 +168,12 @@ DEPT = re.compile(
 )
 DEPT_HEAD = re.compile(r"\b(school|college|department|institute|center|centre|division|faculty)$", re.I)
 CRED = r"(?i:MBA|M\.B\.A\.|PhD|Ph\.D\.?|CPA|CFP|Esq\.?|Jr\.?|Sr\.?|III|II|IV|PE|P\.E\.|MD|M\.D\.|RN|SPHR|SHRM-CP|PMP|CFA|JD|J\.D\.|DDS|DO|LCSW|A\.M\.|CFP\S*)"
+
+
+def _drop_creds(s):
+    return re.sub(rf",?\s*\b(?:{CRED})(?=\W|$)\.?\S*", "", s)
+
+
 PTYPES = [
     ("fax", r"\b(f|fax|facsimile|telefax)\b"),
     ("mobile", r"\b(c|cell|cel[li1]|cellular|m|mob|mobil|mobile|hp|handy|portable)\b"),
@@ -176,6 +182,15 @@ PTYPES = [
 ]
 OLD_EXCH = re.compile(r"(?:\(\d{3}\)\s*)?\b[A-Z][A-Za-z]{1,9}\s?\d-\d{4}\b")
 GENERIC_PHONE = re.compile(r"(?<![\w/])\+?\(?\d[\d ()./-]{4,}\d(?![\w])")
+
+
+def _ptype(s):
+    """The phone type whose label pattern appears in s, or None."""
+    for k, p in PTYPES:
+        if re.search(p, s):
+            return k
+    return None
+
 
 PARTICLES = {"van", "de", "von", "der", "den", "da", "di", "la", "le", "du", "del", "della", "dos"}
 
@@ -266,20 +281,19 @@ ACRONYMS = {
 }
 
 
-def _tc(s):
+def _tc_word(w):
     # round 22 (reviewer r21): job-title acronyms such as CFO stay in capitals ('Cfo' was a misread look)
-    return (
-        " ".join(
-            w
-            if re.sub(r"[^A-Z]", "", w) in ACRONYMS and w.isupper()
-            else w.capitalize()
-            if (w.isupper() and len(w) > 2 and not re.search(r"\d", w))
-            else w
-            for w in s.split()
-        )
-        if s.isupper()
-        else s
-    )
+    if re.sub(r"[^A-Z]", "", w) in ACRONYMS and w.isupper():
+        return w
+    if w.isupper() and len(w) > 2 and not re.search(r"\d", w):
+        return w.capitalize()
+    return w
+
+
+def _tc(s):
+    if not s.isupper():
+        return s
+    return " ".join(_tc_word(w) for w in s.split())
 
 
 _LOOK = re.compile(r"(?<![A-Za-z])[\(\d][\dOoIl|()\-. ]{6,}\d(?![A-Za-z])")
@@ -313,27 +327,14 @@ def _phones(lines, used):
         if re.fullmatch(r"(19|20)\d{2}", d) or re.fullmatch(r"\d{5}-\d{4}", num.strip()):
             return
         seen.add(d)
-        prefix = ln[:start].lower()
-        t = None
-        lab = prefix[-14:]
+        lab = ln[:start].lower()[-14:]
         cut = max(lab.rfind(c) for c in "0123456789") + 1
         lab = lab[cut:]
         # audit 2026-10: 'P 330… / F 330…' - after an earlier number the label is the text after the '/', not before it ('P/F' alone keeps the first)
-        lab = (
-            (lab.rsplit("/", 1)[1] if cut and re.search(r"[a-z]", lab.rsplit("/", 1)[1]) else lab.split("/")[0])
-            if "/" in lab
-            else lab
-        )
-        for k, p in PTYPES:
-            if re.search(p, lab):
-                t = k
-                break
-        if t is None:
-            suf = ln[end : end + 12].lower()
-            for k, p in PTYPES:
-                if re.search(p, suf):
-                    t = k
-                    break
+        if "/" in lab:
+            after = lab.rsplit("/", 1)[1]
+            lab = after if cut and re.search(r"[a-z]", after) else lab.split("/")[0]
+        t = _ptype(lab) or _ptype(ln[end : end + 12].lower())
         out.append({"type": t or "work", "number": num.strip(), "valid": len(d) >= 10})
         used.add(i)
 
@@ -476,9 +477,19 @@ def parse(text: str, meta=None) -> dict:
                 re.search(r"(?:https?:\s*//\s*|www\.\s*)[a-z0-9-]+\s+$", lc[: m.start()], re.I)
             ) and not re.match(r"(https?://|www\.)", m.group(0), re.I)
     conf["emails"] = 0.95 if f["emails"] else 0
-    conf["website"] = (0.45 if web_cut else 0.85) if f["website"] else 0
+    if not f["website"]:
+        conf["website"] = 0
+    elif web_cut:
+        conf["website"] = 0.45
+    else:
+        conf["website"] = 0.85
     f["phones"] = _phones(lines, used)
-    conf["phones"] = 0.9 if f["phones"] and all(p["valid"] for p in f["phones"]) else (0.5 if f["phones"] else 0)
+    if not f["phones"]:
+        conf["phones"] = 0
+    elif all(p["valid"] for p in f["phones"]):
+        conf["phones"] = 0.9
+    else:
+        conf["phones"] = 0.5
     # labels. A label sharing its line with the address ("Mailing address: PO Box 12") counts like a label on its own line:
     # the label text is dropped, and an other-address label (visitors, deliveries …) starts the other address on that line
     inline_other = set()
@@ -587,16 +598,21 @@ def parse(text: str, meta=None) -> dict:
             key=lambda bl: (sum(kinds[i] for i in bl) + (3 if any(US_ZIP.search(lines[i]) for i in bl) else 0), -bl[0]),
         )
         # a street line directly before the block in the same column joins it
-        order = (
-            sorted(best, key=lambda i: (0 if (STREET.search(lines[i]) and not US_ZIP.search(lines[i])) else 1, i))
-            if any(US_ZIP.search(lines[i]) or CITY_ST_ZIP.search(lines[i]) for i in best)
-            else best
-        )
+        order = best
+        if any(US_ZIP.search(lines[i]) or CITY_ST_ZIP.search(lines[i]) for i in best):
+            order = sorted(
+                best, key=lambda i: (0 if (STREET.search(lines[i]) and not US_ZIP.search(lines[i])) else 1, i)
+            )
         f["address"] = ", ".join(dict.fromkeys(clean_addr(lines[i]) for i in order if clean_addr(lines[i])))
         used |= set(best)
     elif f["other_address"]:
         f["address"], f["other_address"] = f["other_address"], ""  # the only address on the card is the address
-    conf["address"] = 0.85 if US_ZIP.search(f["address"]) else (0.5 if f["address"] else 0)
+    if US_ZIP.search(f["address"]):
+        conf["address"] = 0.85
+    elif f["address"]:
+        conf["address"] = 0.5
+    else:
+        conf["address"] = 0
     # department
     for i, l in enumerate(lines):
         if i in used:
@@ -610,11 +626,10 @@ def parse(text: str, meta=None) -> dict:
             break
     conf["department"] = 0.7 if f["department"] else 0
     # ---- name
-    local = re.sub(r"[^a-z]", "", f["emails"][0].split("@")[0].lower()) if f["emails"] else ""
     locals_ = [re.sub(r"[^a-z]", "", e.split("@")[0]) for e in f["emails"]]
 
     def name_tokens(l):
-        l = re.sub(rf",?\s*\b(?:{CRED})(?=\W|$)\.?\S*", "", l)
+        l = _drop_creds(l)
         l = re.sub(r"^(mr|mrs|ms|dr|prof|brig\.? gen|gen|col|capt|hon|rev)\.?\s+", "", l, flags=re.I)
         l = re.split(r"\s*&\s*|\s+and\s+", l)[0]
         l = re.sub(r"[^\w.'\s-]+\S*$", "", l).strip()
@@ -623,7 +638,7 @@ def parse(text: str, meta=None) -> dict:
 
     def name_parts(l):
         """audit 2026-10: 'John Smith, CEO' -> name + inline title; 'Smith, John' -> 'John Smith'; 'John & Jane Smith' -> two people."""
-        s = re.sub(rf",?\s*\b(?:{CRED})(?=\W|$)\.?\S*", "", l).strip(" ,")
+        s = _drop_creds(l).strip(" ,")
         if s.count(",") == 1:
             a, b = [x.strip() for x in s.split(",")]
             if a and b and TITLE.search(b) and not TITLE.search(a) and not COMPANY.search(l) and len(b.split()) <= 6:
@@ -699,7 +714,7 @@ def parse(text: str, meta=None) -> dict:
             s_ += 0.5
         if COMPANY.search(l):
             s_ -= 4
-        if TITLE.search(re.sub(rf",?\s*\b(?:{CRED})(?=\W|$)\.?\S*", "", core)):
+        if TITLE.search(_drop_creds(core)):
             s_ -= 3
         if DEPT.search(l) or LABEL.match(l):
             s_ -= 4
@@ -712,6 +727,8 @@ def parse(text: str, meta=None) -> dict:
         s_ += min(max(relh(i) - 1, 0), 1.0)
         s_ -= 0.05 * i
         cands.append((s_ + (0.001 if emailhit or _first_name(w[0].strip(".")) else 0), i, w, single_join))
+    name_i = None
+    conf["name"] = 0
     if cands:
         s_, bi, best, sj = max(cands)
         if s_ > -1:
@@ -747,12 +764,6 @@ def parse(text: str, meta=None) -> dict:
                 )  # audit 2026-10: two people on one card ('John & Jane Smith'): flag it
             name_i = bi + (1 if sj else 0)
             name_title = inline_t.get(bi, "")
-        else:
-            name_i = None
-            conf["name"] = 0
-    else:
-        name_i = None
-        conf["name"] = 0
 
     # ---- title: lexicon line near the name, else the line right after the name
     def title_ok(j, strict):
@@ -812,7 +823,12 @@ def parse(text: str, meta=None) -> dict:
             j += 1
         f["title"] = _tc(f["title"]).replace(" ,", ",")
         f["title"] = re.sub(r"\s*\((.*)\)", r" (\1)", f["title"]).strip()
-    conf["title"] = 0.75 if f["title"] and TITLE.search(f["title"]) else (0.5 if f["title"] else 0)
+    if not f["title"]:
+        conf["title"] = 0
+    elif TITLE.search(f["title"]):
+        conf["title"] = 0.75
+    else:
+        conf["title"] = 0.5
     # ---- company: score candidates
     doms = []
     for src in ([f["website"]] if f["website"] else []) + f["emails"]:
