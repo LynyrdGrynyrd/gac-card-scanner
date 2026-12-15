@@ -56,13 +56,12 @@ def own_batches(u):
     """v0.4.6 #1: the batches a person owns, by the same rule as the export check (exporting._batch_refused): the batch_owners
     row (user id); for a batch nobody claimed, the user whose initials scanned its first card."""
     owners = {r[0]: r[1] for r in db().execute("SELECT batch, user_id FROM batch_owners")}
-    first = {}
-    for (
-        b_,
-        rv_,
-    ) in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-          WHERE m.batch IS NOT NULL ORDER BY h.id DESC"""):
-        first[b_] = rv_
+    # newest first, so each batch keeps the initials of its first scan
+    first = {
+        b_: rv_
+        for b_, rv_ in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
+          WHERE m.batch IS NOT NULL ORDER BY h.id DESC""")
+    }
     by_ini = {}
     for r_ in auth.db().execute("SELECT id, initials FROM users"):
         by_ini.setdefault(str(r_[1] or "").upper(), []).append(r_[0])
@@ -74,8 +73,10 @@ def own_batches(u):
         else:
             rv_ = first.get(b_) or ""
             ids_ = by_ini.get(rv_.upper(), [])
-            oid = ids_[0] if rv_ and len(ids_) == 1 else None
-            ok = oid == uid if oid is not None else bool(rv_) and rv_ == ini
+            if rv_ and len(ids_) == 1:
+                ok = ids_[0] == uid
+            else:
+                ok = bool(rv_) and rv_ == ini
         if ok:
             out.add(b_)
     return out
@@ -186,11 +187,11 @@ def scrub_history(hist, vis):
                     dt[k_] = keep
                     if n_:
                         dt[k_ + "_hidden"] = n_
-            if "note" in dt and isinstance(dt["note"], str):
+            if isinstance(dt.get("note"), str):
                 dt["note"] = re.sub(
                     r"#\d+", lambda m_: m_.group(0) if int(m_.group(0)[1:]) in vis else "a card", dt["note"]
                 )
-            if "card" in dt and isinstance(dt["card"], int) and dt["card"] not in vis:
+            if isinstance(dt.get("card"), int) and dt["card"] not in vis:
                 dt["card"] = None
                 h["text"] = h.get("text") or (h.get("action") or "").replace("_", " ")
             # v0.4.8 #4 (skeptic N4): every other card number in the detail data too ("details merged from #35", undo "Merge card #266 into #1")
@@ -260,12 +261,9 @@ CardId = Annotated[int, BeforeValidator(_path_id)]  # used for every {cid} path 
 
 
 def bad_id_response(e):
+    got = "bytes" if isinstance(e.value, bytes) else json.dumps(e.value)[:40]
     return JSONResponse(
-        {
-            "error": f"{e.what} must be a whole card number (1 to {MAX_CARD_ID}); got {json.dumps(e.value)[:40] if not isinstance(e.value, (bytes,)) else 'bytes'}.",
-            "need": "bad_id",
-        },
-        422,
+        {"error": f"{e.what} must be a whole card number (1 to {MAX_CARD_ID}); got {got}.", "need": "bad_id"}, 422
     )
 
 
@@ -276,12 +274,10 @@ DATA = paths.DATA
 UP = os.path.join(DATA, "uploads")
 EXP = os.path.join(DATA, "exports")
 
-INBOX = os.path.join(
-    DATA, "inbox"
-)  # accepted-but-not-yet-read uploads; survives a crash/restart and is re-queued at start
-DONE = os.path.join(
-    DATA, "jobs_done"
-)  # small result records so an open browser can still look a job up after a restart (24 h)
+# accepted-but-not-yet-read uploads; survives a crash/restart and is re-queued at start
+INBOX = os.path.join(DATA, "inbox")
+# small result records so an open browser can still look a job up after a restart (24 h)
+DONE = os.path.join(DATA, "jobs_done")
 for _d in (UP, EXP, INBOX, DONE):
     os.makedirs(_d, exist_ok=True)
 
@@ -311,10 +307,19 @@ META_COLS = [
 ]
 
 
+def _add_column(c, table, col, typ):
+    if col in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    except Exception as e:  # another thread added it first
+        if "duplicate column" not in str(e):
+            raise
+
+
 def _init_ui(c):
     c.execute("""CREATE TABLE IF NOT EXISTS card_meta(card_id INTEGER PRIMARY KEY, batch TEXT, batch_label TEXT,
       filename TEXT, sha256 TEXT, archived INTEGER DEFAULT 0, dup_resolution TEXT, crm_action TEXT, exported REAL)""")
-    have = {r[1] for r in c.execute("PRAGMA table_info(card_meta)")}
     for col, typ in (
         ("field_sources", "TEXT"),
         ("image_deleted", "REAL"),
@@ -327,54 +332,22 @@ def _init_ui(c):
         ("ai_rejected", "TEXT"),
         ("needs_admin", "TEXT"),
     ):
-        if col not in have:
-            try:
-                c.execute(f"ALTER TABLE card_meta ADD COLUMN {col} {typ}")
-            except Exception as e:  # another thread added it first
-                if "duplicate column" not in str(e):
-                    raise
+        _add_column(c, "card_meta", col, typ)
     c.execute("""CREATE TABLE IF NOT EXISTS card_history(id INTEGER PRIMARY KEY, card_id INTEGER, ts REAL, reviewer TEXT,
       action TEXT, from_status TEXT, to_status TEXT, detail TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, username TEXT, label TEXT,
       snapshot TEXT, undone REAL)""")
     c.execute("""CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY, ts REAL, username TEXT, initials TEXT, kind TEXT,
       filter TEXT, count INTEGER, filename TEXT, card_ids TEXT, stored TEXT)""")
-    if "batch_label" not in {r[1] for r in c.execute("PRAGMA table_info(exports)")}:
-        try:
-            c.execute("ALTER TABLE exports ADD COLUMN batch_label TEXT")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
-    if "people" not in {
-        r[1] for r in c.execute("PRAGMA table_info(exports)")
-    }:  # v0.4.8 #2: who is in each MC Trade import file
-        try:
-            c.execute("ALTER TABLE exports ADD COLUMN people TEXT")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
-    if "listed_ids" not in {
-        r[1] for r in c.execute("PRAGMA table_info(exports)")
-    }:  # v0.4.12: every card the export's files list
-        try:
-            c.execute("ALTER TABLE exports ADD COLUMN listed_ids TEXT")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
-    if "refused" not in {
-        r[1] for r in c.execute("PRAGMA table_info(actions)")
-    }:  # v0.4.4 #10: an action Undo can no longer take back
-        try:
-            c.execute("ALTER TABLE actions ADD COLUMN refused REAL")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
+    _add_column(c, "exports", "batch_label", "TEXT")
+    _add_column(c, "exports", "people", "TEXT")  # v0.4.8 #2: who is in each MC Trade import file
+    _add_column(c, "exports", "listed_ids", "TEXT")  # v0.4.12: every card the export's files list
+    _add_column(c, "actions", "refused", "REAL")  # v0.4.4 #10: an action Undo can no longer take back
     c.execute(
         "CREATE TABLE IF NOT EXISTS drafts(user_id INTEGER, card_id INTEGER, vals TEXT, version TEXT, ts REAL, PRIMARY KEY(user_id, card_id))"
     )  # v0.4.4 #10
-    c.execute(
-        "CREATE TABLE IF NOT EXISTS batch_owners(batch TEXT PRIMARY KEY, user_id INTEGER, ts REAL)"
-    )  # v0.4.3 #8: owner by user id
+    # v0.4.3 #8: owner by user id
+    c.execute("CREATE TABLE IF NOT EXISTS batch_owners(batch TEXT PRIMARY KEY, user_id INTEGER, ts REAL)")
     for name, ix in (
         ("ix_hist_card", "card_history(card_id, id)"),
         ("ix_hist_action", "card_history(action, reviewer)"),
@@ -683,14 +656,10 @@ def fields_shape_problem(fields):
         return None
     if not isinstance(fields, dict):
         return "fields must be an object of card values."
-    for k in TEXT_FIELDS + (
-        "x_department",
-        "x_credentials",
-        "x_other_address",
-    ):  # review 2026-11: the aliases _apply_fields takes, too (a dict there was saved as its str() form)
-        n = k.removeprefix("x_")
+    # review 2026-11: the aliases _apply_fields takes, too (a dict there was saved as its str() form)
+    for k in TEXT_FIELDS + ("x_department", "x_credentials", "x_other_address"):
         if fields.get(k) is not None and not isinstance(fields[k], str):
-            return f"{LABEL.get(n, n.replace('_', ' ').capitalize())} must be text."
+            return f"{_field_label(k.removeprefix('x_'))} must be text."
     for k in ("emails", "social"):
         v = fields.get(k)
         if v is not None and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
@@ -702,20 +671,24 @@ def fields_shape_problem(fields):
     ):
         return "Phone numbers must be a list of {type, number} with text values."
 
-    def _texts(
-        k, v
-    ):  # exactly what _apply_fields can turn into card text (the shapes were checked above); anything else it ignores
+    # exactly what _apply_fields can turn into card text (the shapes were checked above); anything else it ignores
+    def _texts(k, v):
         if isinstance(v, str):
             return [v]  # under any key: it also takes x_department and any text value the card already has
         if k in ("emails", "social"):
             return v or []
-        return [p.get(x, "") for p in v or [] for x in ("type", "number")] if k == "phones" else []
+        if k == "phones":
+            return [p.get(x, "") for p in v or [] for x in ("type", "number")]
+        return []
 
     for k, v in fields.items():
-        n = k.removeprefix("x_")
         if any(len(x) > FIELD_MAX for x in _texts(k, v)):
-            return f"{LABEL.get(n, n.replace('_', ' ').capitalize())} is too long (at most {FIELD_MAX} characters)."
+            return f"{_field_label(k.removeprefix('x_'))} is too long (at most {FIELD_MAX} characters)."
     return None
+
+
+def _field_label(k):
+    return LABEL.get(k, k.replace("_", " ").capitalize())
 
 
 def payload_problems(fields):
@@ -723,25 +696,7 @@ def payload_problems(fields):
     only the values being sent are checked. HTML, formula text, invisible characters, impossible emails/phones."""
     if not isinstance(fields, dict) or not fields:
         return {}
-    f = {
-        k: v
-        for k, v in fields.items()
-        if k
-        in (
-            "first_name",
-            "last_name",
-            "title",
-            "company",
-            "website",
-            "address",
-            "department",
-            "credentials",
-            "other_address",
-            "emails",
-            "phones",
-            "social",
-        )
-    }
+    f = {k: v for k, v in fields.items() if k in TEXT_FIELDS + ("emails", "phones", "social")}
     out = {}
     from . import mctrade_export as _mx
 
@@ -767,24 +722,23 @@ def hard_errors(f):
     bad = [f"{e} ({email_syntax(e)})" for e in f.get("emails", []) if email_syntax(e)]
     if bad:
         err["emails"] = "Not a valid email address: " + ", ".join(bad) + ". Fix or delete it."
-    _hasl = lambda n: bool(
-        re.search(r"[A-Za-z]", _mx_ext_strip(n))
-    )  # round 24 (mctrade-admin r23 L1): '33o-555-0100' has a letter, not a missing area code
-    letp = [p["number"] for p in f.get("phones", []) if _hasl(p.get("number"))]
+    letp = [p["number"] for p in f.get("phones", []) if _phone_has_letter(p.get("number"))]
+    badp = [
+        p["number"]
+        for p in f.get("phones", [])
+        if not _phone_has_letter(p.get("number")) and len(_digits(p.get("number"))) < 7
+    ]
     if letp:
         err["phones"] = (
             "Phone " + ", ".join(f"“{x}”" for x in letp) + " has a letter in it. Check the photo and fix it."
         )
-    badp = [
-        p["number"] for p in f.get("phones", []) if not _hasl(p.get("number")) and len(_digits(p.get("number"))) < 7
-    ]
-    if letp:
-        pass
     elif badp:
         err["phones"] = "Not a phone number (too few digits): " + ", ".join(badp) + ". Fix or delete it."
     else:  # round 23 (mctrade-admin r22 M3): '555-0100' (7 digits, no area code) can't go to MC Trade
         shortp = [
-            p["number"] for p in f.get("phones", []) if not _hasl(p.get("number")) and phone_no_area(p.get("number"))
+            p["number"]
+            for p in f.get("phones", [])
+            if not _phone_has_letter(p.get("number")) and phone_no_area(p.get("number"))
         ]
         if shortp:
             err["phones"] = (
@@ -803,9 +757,8 @@ def hard_errors(f):
 
 _MIXNUM = re.compile(r"\b\d+[oOlI]+(?:\d+[A-Za-z]*|\b|(?=[A-Z]))")  # round 21: '38ooEmbassy Pkwy' too
 _GARB_SYM = re.compile(r"[@#%|¦~€!$^*_=<>{}\\\[\]]")
-_GARB_MIX = re.compile(
-    r"(?<=[A-Za-z])[01]{1,2}(?=[A-Za-z])|\b[01](?=[a-z]{2})"
-)  # 0/O and 1/l swaps inside or starting a word: 'J0hn', 'Gr0up', 'Mar1a', '0livia'; 'Test3', 'Person0', 'Manager1792' are not swaps
+# 0/O and 1/l swaps inside or starting a word: 'J0hn', 'Gr0up', 'Mar1a', '0livia'; 'Test3', 'Person0', 'Manager1792' are not swaps
+_GARB_MIX = re.compile(r"(?<=[A-Za-z])[01]{1,2}(?=[A-Za-z])|\b[01](?=[a-z]{2})")
 _GARB_LOOK = re.compile(r"\b(?:[A-Z][a-z]*[Il][a-z]*\|)|[a-z]\|[a-z]")
 
 
@@ -865,16 +818,12 @@ def lookalike_word(v, title_words=True):
     return None
 
 
-def _pl_name_misread(v):
-    from . import plausibility as _pl
-
-    return _pl.name_misread(v)
-
-
 def garbled_errors(f):
     """Round 20 (coordinator r19): misreads that reached the export with only a soft hint now BLOCK approval until fixed:
     a house number with a letter in it ('118o S Main St'), a garbled website ('wwwsummit…', 'wvw.c0m.xq'), and an email
     domain that is 1-2 letters off the website ('pembertn.com' vs 'pemberton.com')."""
+    from . import plausibility as _pl
+
     err = {}
     for k, lab in (
         ("first_name", "First name"),
@@ -886,50 +835,36 @@ def garbled_errors(f):
         v_ = f.get(k)
         if k in ("company", "department"):
             v_ = re.sub(r"!+\s*$", "", str(v_ or ""))  # 'Yahoo!' is a real name
-        if k in ("company", "department"):
-            v_ = re.sub(
-                r"(?<=[A-Za-z])\*(?=[A-Za-z])", "", v_
-            )  # round 23 (mctrade-admin r22 M1): 'E*Trade' is a real name
+            # round 23 (mctrade-admin r22 M1): 'E*Trade' is a real name
+            v_ = re.sub(r"(?<=[A-Za-z])\*(?=[A-Za-z])", "", v_)
         if k in ("title", "company", "department"):
-            v_ = re.sub(
-                r"(?<=\S) \| (?=\S)", " ", str(v_ or "")
-            )  # v0.4.7 #6: 'Manager | Sales' (a separator), not 'Sa|es'
-        if k in ("title", "company", "department"):
-            v_ = re.sub(
-                r"(?<=[a-z])\|(?=[A-Z][a-z])", " ", str(v_ or "")
-            )  # v0.4.8 #9: 'Owner|Founder' is a separator too
+            # v0.4.7 #6: 'Manager | Sales' (a separator), not 'Sa|es'
+            v_ = re.sub(r"(?<=\S) \| (?=\S)", " ", str(v_ or ""))
+            # v0.4.8 #9: 'Owner|Founder' is a separator too
+            v_ = re.sub(r"(?<=[a-z])\|(?=[A-Z][a-z])", " ", v_)
         bad = name_garbled(v_, allow_digits=(k == "title"))
-        if not bad and k in (
-            "first_name",
-            "last_name",
-        ):  # round 23 (part-timer r22 HIGH): 'Morg4n': a digit in a name is always a misread
+        # round 23 (part-timer r22 HIGH): 'Morg4n': a digit in a name is always a misread
+        if not bad and k in ("first_name", "last_name"):
             m_ = re.search(r"\d", str(v_ or ""))
             bad = m_.group(0) if m_ else None
-        nm_ = (
-            None if bad else _pl_name_misread(v_)
-        )  # v0.4.9 #9: 'Rnbert' in any of these fields; 'Rnjak', 'Nrupen' are real names
-        if not bad and k in (
-            "title",
-            "company",
-            "department",
-        ):  # v0.4.6 #5: a digit standing in for a letter ('Rubb3r', 'L3gal', 'Own3r')
+        # v0.4.9 #9: 'Rnbert' in any of these fields; 'Rnjak', 'Nrupen' are real names
+        nm_ = None if bad else _pl.name_misread(v_)
+        # v0.4.6 #5: a digit standing in for a letter ('Rubb3r', 'L3gal', 'Own3r')
+        if not bad and k in ("title", "company", "department"):
             bad = digit_for_letter(v_)
-        if (
-            not bad and k == "title"
-        ):  # round 22 (newcomer r21): 'Acc0unt Manager' (a 0/1 inside a word); '1st', 'Level 3' are fine
+        # round 22 (newcomer r21): 'Acc0unt Manager' (a 0/1 inside a word); '1st', 'Level 3' are fine
+        if not bad and k == "title":
             m_ = re.search(r"(?<=[A-Za-z])[01]{1,2}(?=[A-Za-z])", str(v_ or ""))
             bad = m_.group(0) if m_ else None
+        ek = "name" if k == "first_name" else k
         if bad:
-            err["name" if k == "first_name" else k] = (
-                f"{lab} “{f.get(k)}” has “{bad}” in it: a misread. Check the photo and fix it."
-            )
+            err[ek] = f"{lab} “{f.get(k)}” has “{bad}” in it: a misread. Check the photo and fix it."
         elif nm_:
-            err["name" if k == "first_name" else k] = (
-                f"{lab} “{f.get(k)}”: “{nm_[0]}” looks misread (“{nm_[1]}”?). Check the photo and fix it."
-            )
-        elif k in ("title", "company", "department") and lookalike_word(v_, title_words=(k != "company")):
-            w_, g_ = lookalike_word(v_, title_words=(k != "company"))
-            err[k] = f"{lab} “{f.get(k)}”: “{w_}” looks misread (“{g_}”?). Check the photo and fix it."
+            err[ek] = f"{lab} “{f.get(k)}”: “{nm_[0]}” looks misread (“{nm_[1]}”?). Check the photo and fix it."
+        elif k in ("title", "company", "department"):
+            lw_ = lookalike_word(v_, title_words=(k != "company"))
+            if lw_:
+                err[k] = f"{lab} “{f.get(k)}”: “{lw_[0]}” looks misread (“{lw_[1]}”?). Check the photo and fix it."
     for p_ in f.get("phones") or []:
         n_ = str((p_ or {}).get("number") or "")
         if re.search(
@@ -940,14 +875,12 @@ def garbled_errors(f):
             break
     for k in ("address", "other_address"):
         v = str(f.get(k) or "")
-        m = _MIXNUM.search(v) or re.search(
-            r"\b[A-Za-z]+0[A-Za-z]*\b|\bl\d+\b", v
-        )  # round 21 (mctrade-admin r20): S0uth, l18
+        # round 21 (mctrade-admin r20): S0uth, l18
+        m = _MIXNUM.search(v) or re.search(r"\b[A-Za-z]+0[A-Za-z]*\b|\bl\d+\b", v)
         if m:
             err[k] = f"“{m.group(0)}” has letters mixed with digits. Check the photo."
-        elif re.match(
-            r"^\s*[a-z]\s+(?:[NSEW]\.?\s+)?[A-Z]", v
-        ):  # round 22: 'g W Exchange St' (house number read as a letter)
+        # round 22: 'g W Exchange St' (house number read as a letter)
+        elif re.match(r"^\s*[a-z]\s+(?:[NSEW]\.?\s+)?[A-Z]", v):
             err[k] = (
                 f"{LABEL[k]} starts with “{v.strip()[0]}” where the house number should be."  # v0.4.6 #8: short, no quoted address
             )
@@ -955,70 +888,56 @@ def garbled_errors(f):
             m = re.search(r"[|¦~€!$^*_=<>{}\\\[\]]", v)  # round 22: garbled symbols in the address
             if m:
                 err[k] = f"{LABEL[k]} has “{m.group(0)}” in it: a misread."
-    if "company" not in err and f.get(
-        "company"
-    ):  # round 22 (newcomer r21): a gibberish company ('Higneniscdaie CoffeeCa') blocks
+    # round 22 (newcomer r21): a gibberish company ('Higneniscdaie CoffeeCa') blocks
+    if "company" not in err and f.get("company"):
         try:
-            if company_gibberish(
-                f.get("company")
-            ):  # round 23 (r22 reviewer/newcomer/datamanager): 'CoffeeCo.' is run-together, not gibberish
+            # round 23 (r22 reviewer/newcomer/datamanager): 'CoffeeCo.' is run-together, not gibberish
+            if company_gibberish(f.get("company")):
                 err["company"] = f"Company “{f.get('company')}” looks misread. Check the photo."
         except Exception:
             pass
     w = str(f.get("website") or "").strip()
+    wd = _site_domain(w)
     ems = [e for e in f.get("emails") or [] if "@" in str(e)]
-    for e in (
-        ems
-    ):  # round 22 (datamanager r21 M2): a lost dot is caught with no website too ('…hardwexample.com', '…comcom.com')
-        ed = str(e).lower().rsplit("@", 1)[-1].strip()
-        sld = ed.rsplit(".", 1)[0].split(".")[-1]
-        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", sld)
-        wd0 = re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0] if w else ""
-        wd0 = wd0[4:] if wd0.startswith("www.") else wd0
-        if m_ and _lost_dot(m_, ed, [wd0]):  # v0.4.1 #8: 'bestexample.com' is a real name
+    eds = [str(e).lower().rsplit("@", 1)[-1].strip() for e in ems]
+    # round 22 (datamanager r21 M2): a lost dot is caught with no website too ('…hardwexample.com', '…comcom.com')
+    for ed in eds:
+        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", ed.rsplit(".", 1)[0].split(".")[-1])
+        if m_ and _lost_dot(m_, ed, [wd]):  # v0.4.1 #8: 'bestexample.com' is a real name
             err["emails"] = f"Email domain “{ed}” looks like a dot is missing. Check the photo and fix it."
             break
-    if w and "website" not in err:  # round 24 (datamanager r23 M1): the website gets the same lost-dot check as emails
-        wd = re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0]
-        wd = wd[4:] if wd.startswith("www.") else wd
-        sldw = wd.rsplit(".", 1)[0].split(".")[-1]
-        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", sldw)
-        if "." in wd and m_ and _lost_dot(m_, wd, [str(e).lower().rsplit("@", 1)[-1].strip() for e in ems]):
+    if w:
+        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", wd.rsplit(".", 1)[0].split(".")[-1])
+        # round 24 (datamanager r23 M1): the website gets the same lost-dot check as emails
+        if "." in wd and m_ and _lost_dot(m_, wd, eds):
             err["website"] = f"Website “{w}” looks like a dot is missing. Check the photo and fix it."
-    if "website" in err:
-        pass
-    elif w and (
-        re.match(r"^(https?://)?(www(?![.\d])|wvw\.|vvww?\.)", w, re.I) or ".." in w or not plausible_site(w, ems)
-    ):
-        err["website"] = f"Website “{w}” looks misread. Check the photo and fix it, or clear it."
-    elif w:
-        d = re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0]
-        d = d[4:] if d.startswith("www.") else d
-        for e in ems:
-            ed = str(e).lower().rsplit("@", 1)[-1].strip()
-            if ed == d or ed.endswith("." + d) or d.endswith("." + ed):
-                continue
-            # round 21 (datamanager r20 HIGH): a dot lost in the domain ('firestoneparkhardwexample.com' vs 'example.com')
-            if len(d) >= 6 and (ed.endswith(d) or ed.replace(".", "") == d.replace(".", "")):
-                err["emails"] = (
-                    f"Email domain “{ed}” looks like the website “{d}” with a dot missing: a misread. Fix it (e.g. “…{ed[: -len(d)] if ed.endswith(d) else ''}.{d}”)."
-                )
-                break
-            a_, b_ = ed.rsplit(".", 1)[0], d.rsplit(".", 1)[0]
-            if a_.replace("-", "") == b_.replace("-", ""):
-                continue  # acmegroup.com vs acme-group.com
-            dd = (
-                _lev(a_, b_) if a_ and b_ else 9
-            )  # 'same' vs 'acme' is two companies; 'pembertn' vs 'pemberton' is a misread
-            if dd == 1 and min(len(a_), len(b_)) >= 5 or dd == 2 and min(len(a_), len(b_)) >= 8:
-                err.setdefault(
-                    "emails",
-                    f"Email domain “{ed}” and website “{d}” differ by a letter or two: one is misread. Fix the wrong one.",
-                )
-                break
-    ok = valid_confirmations(
-        f
-    )  # round 23: only confirmations that pass today's rules (re-checked everywhere, also at export)
+        elif re.match(r"^(https?://)?(www(?![.\d])|wvw\.|vvww?\.)", w, re.I) or ".." in w or not plausible_site(w, ems):
+            err["website"] = f"Website “{w}” looks misread. Check the photo and fix it, or clear it."
+        else:
+            for ed in eds:
+                if ed == wd or ed.endswith("." + wd) or wd.endswith("." + ed):
+                    continue
+                # round 21 (datamanager r20 HIGH): a dot lost in the domain ('firestoneparkhardwexample.com' vs 'example.com')
+                if len(wd) >= 6 and (ed.endswith(wd) or ed.replace(".", "") == wd.replace(".", "")):
+                    head = ed[: -len(wd)] if ed.endswith(wd) else ""
+                    err["emails"] = (
+                        f"Email domain “{ed}” looks like the website “{wd}” with a dot missing: a misread. Fix it (e.g. “…{head}.{wd}”)."
+                    )
+                    break
+                a_, b_ = ed.rsplit(".", 1)[0], wd.rsplit(".", 1)[0]
+                if a_.replace("-", "") == b_.replace("-", ""):
+                    continue  # acmegroup.com vs acme-group.com
+                # 'same' vs 'acme' is two companies; 'pembertn' vs 'pemberton' is a misread
+                dd = _lev(a_, b_) if a_ and b_ else 9
+                shorter = min(len(a_), len(b_))
+                if (dd == 1 and shorter >= 5) or (dd == 2 and shorter >= 8):
+                    err.setdefault(
+                        "emails",
+                        f"Email domain “{ed}” and website “{wd}” differ by a letter or two: one is misread. Fix the wrong one.",
+                    )
+                    break
+    # round 23: only confirmations that pass today's rules (re-checked everywhere, also at export)
+    ok = valid_confirmations(f)
     for k in list(err):  # round 21 (mctrade-admin r20): a reviewer said 'This is correct' for exactly this value
         fk = "first_name" if k == "name" else k
         if fk in ok and json.dumps(f.get(fk), sort_keys=True) == ok[fk]:
@@ -1026,10 +945,16 @@ def garbled_errors(f):
     return err
 
 
-def _mx_ext_strip(n):
+def _site_domain(w):
+    """'https://www.Acme.com/about' -> 'acme.com'."""
+    return re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0].removeprefix("www.")
+
+
+# round 24 (mctrade-admin r23 L1): '33o-555-0100' has a letter, not a missing area code
+def _phone_has_letter(n):
     from . import mctrade_export as _mx
 
-    return _mx.EXT.sub("", str(n or ""))
+    return bool(re.search(r"[A-Za-z]", _mx.EXT.sub("", str(n or ""))))
 
 
 def phone_no_area(n):
@@ -1121,11 +1046,16 @@ def valid_confirmations(f):
             continue
         if k in ADMIN_OVERRIDE and m.get("role") != "admin":
             continue
-        vs = f.get(fk) if isinstance(f.get(fk), str) else json.dumps(f.get(fk))
-        if re.search(r"(^|[\s\"])[=+@]|^\s*-|<[a-z/!]", vs or "", re.I):
+        if _formula_or_html(f.get(fk)):
             continue
         out[fk] = val
     return out
+
+
+def _formula_or_html(v):
+    """A value (a list or dict as its JSON text) that a spreadsheet could run as a formula, or that holds HTML."""
+    vs = v if isinstance(v, str) else json.dumps(v)
+    return bool(re.search(r"(^|[\s\"])[=+@]|^\s*-|<[a-z/!]", vs, re.I))
 
 
 # round 22: phones are never overridable (a letter in a phone number is never right)
@@ -1146,9 +1076,8 @@ def _lost_dot(m_, dom=None, others=()):
 
 
 OVERRIDABLE = ("name", "last_name", "title", "company", "department", "address", "other_address", "website", "emails")
-ADMIN_OVERRIDE = OVERRIDABLE + (
-    "first_name",
-)  # v0.4.5 #2 (user rule): ONLY admins confirm ANY blocked field; reviewer confirmations never count
+# v0.4.5 #2 (user rule): ONLY admins confirm ANY blocked field; reviewer confirmations never count
+ADMIN_OVERRIDE = OVERRIDABLE + ("first_name",)
 
 
 def overridable(f):
@@ -1160,11 +1089,8 @@ def overridable(f):
     out = []
     for k in g:
         fk = "first_name" if k == "name" else k
-        if k in OVERRIDABLE and k not in cp and fk not in cp:
-            v = f.get(fk)
-            vs = json.dumps(v) if not isinstance(v, str) else v
-            if not re.search(r"(^|[\s\"])[=+@]|^\s*-|<[a-z/!]", vs, re.I):
-                out.append(k)
+        if k in OVERRIDABLE and k not in cp and fk not in cp and not _formula_or_html(f.get(fk)):
+            out.append(k)
     return out
 
 
@@ -1212,9 +1138,8 @@ def low_fields(f, src=None):
     done = {k for k, v in (src or {}).items() if str(v).startswith(("edited", "confirmed"))}
     if "first_name" in done or "last_name" in done:
         done.add("name")
-    ok_addr = ((f.get("confidence") or {}).get("address") or 1) >= 0.45 and address_validates(
-        f.get("address")
-    )  # a very poor read (< 45 %) is still listed
+    # a very poor read (< 45 %) is still listed
+    ok_addr = ((f.get("confidence") or {}).get("address") or 1) >= 0.45 and address_validates(f.get("address"))
     out = [
         k
         for k in (f.get("needs_review") or [])
@@ -1226,12 +1151,10 @@ def low_fields(f, src=None):
         val = f.get(n) if n != "name" else (f.get("first_name") or f.get("last_name"))
         if (val or n in ("name", "company", "emails")) and n not in out:
             out.append(n)
-    for k, v in (
-        src or {}
-    ).items():  # AIFILL: every field the AI set stays "Check" until a person edits it (the source then becomes edited:*)
-        n = (
-            "name" if k in ("first_name", "last_name") else k
-        )  # the one "name" flag stays while EITHER part is still the AI's
+    # AIFILL: every field the AI set stays "Check" until a person edits it (the source then becomes edited:*)
+    for k, v in (src or {}).items():
+        # the one "name" flag stays while EITHER part is still the AI's
+        n = "name" if k in ("first_name", "last_name") else k
         if str(v).startswith("ai") and n != "social" and n not in out:
             out.append(n)  # social has no Check mark on the screen
     return out
@@ -1245,9 +1168,8 @@ def _low_after_ai(f, src, m):
         det = json.loads(m.get("ai_detail") or "{}")
     except Exception:
         det = {}
-    if (
-        m.get("ai_status") == "checked" and not det.get("diff") and det.get("finished") and not det.get("applied")
-    ):  # AIFILL: an applied reading keeps its Check flags (rules and model may still disagree)
+    # AIFILL: an applied reading keeps its Check flags (rules and model may still disagree)
+    if m.get("ai_status") == "checked" and not det.get("diff") and det.get("finished") and not det.get("applied"):
         try:  # reviewer r8: a rule-based hint (Rnbber, Mian ...) keeps its field flagged whatever the AI said
             from . import plausibility as _pl
 
@@ -1420,20 +1342,15 @@ def dupes(c, others, metas):
 def _dupes(c, others, metas, crm):
     f = c["fields"]
     m = metas.get(c["id"]) or {}
-    rej = (
-        c["status"] == "rejected"
-    )  # round 14 (reviewer r12): a rejected card keeps its look-alike hints, incl. rejected ones
+    # round 14 (reviewer r12): a rejected card keeps its look-alike hints, incl. rejected ones
+    rej = c["status"] == "rejected"
     _gone = lambda o: (
         (metas.get(o["id"]) or {}).get("archived")
         or str((metas.get(o["id"]) or {}).get("dup_resolution") or "").startswith("merged_into")
     )
     # round 15 (reviewer r14): a pending card still shows rejected look-alikes as hints (never blocking). Before, bulk-rejecting
     # one twin dropped "May be the same person as #N" from the other card.
-    rows = [
-        _as_row(o)
-        for o in others
-        if o["id"] != c["id"] and not _gone(o) and not (metas.get(o["id"]) or {}).get("archived")
-    ]
+    rows = [_as_row(o) for o in others if o["id"] != c["id"] and not _gone(o)]
     # round 7 (coordinator r1 #3): a very similar name + the same company counts too (the email/phone may be misread or missing)
     q = [
         d | {"card_id": int(d["profile_id"].split(":")[1])}
@@ -1470,10 +1387,7 @@ def _dupes(c, others, metas, crm):
         same = [
             o["id"]
             for o in others
-            if o["id"] != c["id"]
-            and (metas.get(o["id"]) or {}).get("sha256") == h
-            and not (metas.get(o["id"]) or {}).get("archived")
-            and not _gone(o)
+            if o["id"] != c["id"] and (metas.get(o["id"]) or {}).get("sha256") == h and not _gone(o)
         ]
         for sid in same:
             hit = next((d for d in q if d["card_id"] == sid), None)
@@ -1491,9 +1405,8 @@ def _dupes(c, others, metas, crm):
                         "why": ["same photo"],
                     },
                 )
-    q.sort(
-        key=lambda d: ("same photo" not in d["why"], -d["score"], d["card_id"])
-    )  # one order everywhere (newcomer r7 F4)
+    # one order everywhere (newcomer r7 F4)
+    q.sort(key=lambda d: ("same photo" not in d["why"], -d["score"], d["card_id"]))
     res = m.get("dup_resolution")
     # round 14: a rejected card keeps its look-alikes as hints (never blocking, see below) so it does not read "Looks good"
     _sc = scanners([c["id"]] + [x["card_id"] for x in q]) if q else {}
@@ -1515,9 +1428,8 @@ def _dupes(c, others, metas, crm):
         x["blocking"] = (x["strong"] or x["same_batch"]) and not rej and not other_rej  # a rejected twin only warns
         # v0.4.3 #8: Same (merge) toward your own OLDER batch only on a strong match (same photo, email or phone)
         x["can_same"] = x["same_user"] and x["same_batch"]  # v0.4.5 #3: Same (merge) only inside the current batch
-        if (
-            x["can_same"] and not x["same_batch"]
-        ):  # v0.4.4 #1: both batches must have the same owner (user id), as the server checks
+        # v0.4.4 #1: both batches must have the same owner (user id), as the server checks
+        if x["can_same"] and not x["same_batch"]:
             o1, o2 = batch_owner_id(m.get("batch")), batch_owner_id(om.get("batch"))
             x["can_same"] = o1 is not None and o1 == o2
     open_q = [x for x in q if not x["kept_apart"]]
@@ -1689,23 +1601,24 @@ def is_true_duplicate(x, m, om):
     same_batch = bool(m.get("batch")) and m.get("batch") == om.get("batch")
     if "same photo" in x.get("why", []):
         return same_batch  # a deliberate "Scan it anyway" in another batch can be kept apart
-    return (
-        same_batch
-        and m.get("batch") == om.get("batch")
-        and any(w in ("email exact", "phone exact") for w in x.get("why", []))
-    )
+    return same_batch and any(w in ("email exact", "phone exact") for w in x.get("why", []))
 
 
 WHY = {"email exact": "same email", "phone exact": "same phone", "same photo": "same photo uploaded"}
 
 
+def _why_text(w):
+    if w in WHY:
+        return WHY[w]
+    if w.startswith("name"):
+        return "similar name"
+    if w.startswith("org"):
+        return "similar company"
+    return w
+
+
 def _why(ws):  # round 16 (reviewer r15 #4): each reason once ('same email, same phone', never twice)
-    return ", ".join(
-        dict.fromkeys(
-            WHY.get(w, "similar name" if w.startswith("name") else "similar company" if w.startswith("org") else w)
-            for w in ws or []
-        )
-    )
+    return ", ".join(dict.fromkeys(_why_text(w) for w in ws or []))
 
 
 LABEL = {
@@ -1756,9 +1669,8 @@ def attention(c, d, cards=None, names=None):
     # round 13 (reviewer r11): decided cards keep their checks and hints (a rejected card no longer turns "Looks good")
     # re-checked live, so a fix by the reviewer clears it
     from . import consistency
-    import copy as _cp
 
-    for fl in consistency.check(_cp.deepcopy(f))[1]:
+    for fl in consistency.check(copy.deepcopy(f))[1]:
         r.append({"code": "consistency", "field": fl["fields"][0], "text": fl["text"]})
     try:
         from . import plausibility
@@ -1792,12 +1704,18 @@ def attention(c, d, cards=None, names=None):
         ["Missing: " + ", ".join(miss)] if miss else []
     )
     if parts_:
+        if lows_:
+            first_ = lows_[0]
+        elif "Company" in miss:
+            first_ = "company"
+        elif "Email" in miss:
+            first_ = "emails"
+        else:
+            first_ = "website"
         r.append(
             {
                 "code": "low" if lows_ else "missing",
-                "field": lows_[0]
-                if lows_
-                else ("company" if "Company" in miss else "emails" if "Email" in miss else "website"),
+                "field": first_,
                 "fields": lows_,
                 "text": " · ".join(parts_) + ". Check the photo.",
             }
@@ -1833,12 +1751,10 @@ def attention(c, d, cards=None, names=None):
             }
         )
     ob_ = [x for x in nb if not x.get("same_batch")]
-    hid_ = (
-        [] if decided else [x for x in d.get("_hidden") or [] if not x.get("kept_apart")]
-    )  # v0.4.6 #1: other people's cards, as a count
-    if (
-        not d["unresolved_queue"] and (ob_ or hid_) and c["status"] == "pending"
-    ):  # round 21: short; the Seen-before box has the details
+    # v0.4.6 #1: other people's cards, as a count
+    hid_ = [] if decided else [x for x in d.get("_hidden") or [] if not x.get("kept_apart")]
+    # round 21: short; the Seen-before box has the details
+    if not d["unresolved_queue"] and (ob_ or hid_) and c["status"] == "pending":
         # v0.4.6 #6 (newcomer): only when the company or email is the same; a similar name alone stays in the look-alike box
         if any(_same_co_or_email(x) for x in ob_ + hid_):
             r.append(
@@ -1848,58 +1764,40 @@ def attention(c, d, cards=None, names=None):
         hid_ = []
     if hid_ and not d["unresolved_queue"]:
         r.append({"code": "dup_other", "text": f"Looks like {plural(len(hid_), 'card')} {_ob(len(hid_))}"})
+    # only a decided card gets here: a pending card's other-batch look-alikes were summed up above
     if not d["unresolved_queue"] and ob_:
-        op = ob_
-        rej_all = all(x.get("other_status") == "rejected" for x in op)
+        rej_all = all(x.get("other_status") == "rejected" for x in ob_)
         tag = ", ".join(t for t in ("rejected" if rej_all else "", "another batch") if t)
-        if (
-            c["status"] != "pending" and len(op) > 3
-        ):  # round 22 (part-timer r21): a decided card shows a count, not 28 card numbers
-            r.append({"code": "dup_other", "text": f"Looks like {plural(len(op), 'other card')} ({tag})"})
+        # round 22 (part-timer r21): a decided card shows a count, not 28 card numbers
+        if len(ob_) > 3:
+            r.append({"code": "dup_other", "text": f"Looks like {plural(len(ob_), 'other card')} ({tag})"})
         else:
+            tail = ": a hint only, it doesn't block" if rej_all and c["status"] != "rejected" else ""
             r.append(
                 {
                     "code": "dup_other",
                     "text": ("May be the same person as card " if rej_all else "Looks like card ")
-                    + _ids10(x["card_id"] for x in op)
+                    + _ids10(x["card_id"] for x in ob_)
                     + f" ({tag})"
-                    + (
-                        ": a hint only, it doesn't block"
-                        if rej_all and c["status"] != "rejected"
-                        else ""
-                        if c["status"] != "pending"
-                        else ": check before approving"
-                    ),
+                    + tail,
                 }
             )
     if d["crm"] and not d["crm_action"]:
         r.append({"code": "dup_crm", "text": f"May already be in MC Trade: {d['crm'][0]['name']}"})
     elif d["crm"] and "email exact" not in (d["crm"][0].get("why") or []) and c["status"] == "pending":
+        chose = "update that contact" if d["crm_action"] == "update_existing" else "add as new"
+        r.append({"code": "dup_crm", "text": f"Similar to MC Trade contact {d['crm'][0]['name']} (you chose: {chose})"})
+    # newcomer r8 N6: still an MC Trade email match after 'add as new'
+    elif d["crm"] and "email exact" in (d["crm"][0].get("why") or []):
+        # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
+        same_ = "same email; practice contacts only" if crm_source.real() is None else "same email"
         r.append(
             {
                 "code": "dup_crm",
-                "text": f"Similar to MC Trade contact {d['crm'][0]['name']} (you chose: {'update that contact' if d['crm_action'] == 'update_existing' else 'add as new'})",
+                "field": "emails",
+                "text": f"May already be in MC Trade: {d['crm'][0]['name']} ({same_}). The export lists it under To check.",
             }
         )
-    elif d["crm"] and "email exact" in (
-        d["crm"][0].get("why") or []
-    ):  # newcomer r8 N6: still an MC Trade email match after 'add as new'
-        if crm_source.real() is None:  # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
-            r.append(
-                {
-                    "code": "dup_crm",
-                    "field": "emails",
-                    "text": f"May already be in MC Trade: {d['crm'][0]['name']} (same email; practice contacts only). The export lists it under To check.",
-                }
-            )
-        else:
-            r.append(
-                {
-                    "code": "dup_crm",
-                    "field": "emails",
-                    "text": f"May already be in MC Trade: {d['crm'][0]['name']} (same email). The export lists it under To check.",
-                }
-            )
     m = d.get("meta") or {}
     if m.get("ai_rejected"):  # reviewer r8: 'Keep current' over an AI suggestion is not 'Looks good'
         # round 16 (coordinator r15 #3): a field the person has since set to the AI's value themselves is no longer "kept"
@@ -1937,28 +1835,28 @@ def attention(c, d, cards=None, names=None):
     nm = _nm(f)
     if nm and " " in nm and c["status"] in ("pending", "approved"):
         _la = {x["card_id"] for x in d.get("queue") or []}
-        pool = (names or {}).get(nm) if names is not None else [x for x in (cards or []) if _nm(x.get("fields")) == nm]
+        hidden_ = {y["card_id"] for y in d.get("_hidden") or []}
+        pool = names.get(nm) if names is not None else [x for x in (cards or []) if _nm(x.get("fields")) == nm]
         twins = [
             x
             for x in (pool or [])
-            if x["id"] != c["id"]
-            and x["id"] not in _la
-            and x["id"] not in {y["card_id"] for y in d.get("_hidden") or []}
-            and x["status"] != "rejected"
+            if x["id"] != c["id"] and x["id"] not in _la and x["id"] not in hidden_ and x["status"] != "rejected"
         ]
         vis_ = d.get("_vis")  # v0.4.6 #1: a reviewer gets a count for other people's cards
         tv = [x for x in twins if vis_ is None or x["id"] in vis_]
         th = len(twins) - len(tv)
         if twins:
+            who = []
+            if tv:
+                who.append("card " + ", ".join("#" + str(x["id"]) for x in tv[:5]))
+            if th:
+                who.append(plural(th, "card") + " " + _ob(th))
             r.append(
                 {
                     "code": "same_name",
                     "field": "name",
                     "text": "Same first and last name as "
-                    + ", ".join(
-                        ["card " + ", ".join("#" + str(x["id"]) for x in tv[:5])] * bool(tv)
-                        + [plural(th, "card") + " " + _ob(th)] * bool(th)
-                    )
+                    + ", ".join(who)
                     + ": MC Trade may merge them. Check they are different people.",
                 }
             )
@@ -2072,9 +1970,8 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         "needs_admin": _na(m),
     }
     try:
-        out["blocked"] = c["status"] == "pending" and bool(
-            hard_errors(f)
-        )  # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
+        # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
+        out["blocked"] = c["status"] == "pending" and bool(hard_errors(f))
     except Exception:
         out["blocked"] = False
     if full:
@@ -2099,10 +1996,11 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
                     else next((i for i in sorted(ex_["ids"]) if i in byid_ and _ex.card_keys(byid_[i]) & ks_), None)
                 )
                 o_ = byid_.get(mid_) if mid_ else None
+                of_ = (o_ or {}).get("fields", {})
                 mine_ = bool(viewer and (ex_.get("user") or "") == viewer.get("username"))
                 x_ = {
                     "card_id": mid_,
-                    "name": f"{(o_ or {}).get('fields', {}).get('first_name') or ''} {(o_ or {}).get('fields', {}).get('last_name') or ''}".strip(),
+                    "name": f"{of_.get('first_name') or ''} {of_.get('last_name') or ''}".strip(),
                     "why": ["same person"],
                     "last_ts": ex_.get("ts"),
                     "last_file": ex_.get("file") if mine_ or viewer is None else None,
@@ -2124,21 +2022,18 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
                     }
                 out["exported_elsewhere"] = [x_]
         out["dup_decided"] = m.get("dup_resolution") == "keep_both"
-        out["kept_n"] = len(
-            _kept(m)
-        )  # v0.4.4 #3 (reviewer: page 34 vs History 12): the page counts what History logged
+        # v0.4.4 #3 (reviewer: page 34 vs History 12): the page counts what History logged
+        out["kept_n"] = len(_kept(m))
         try:  # round 22: hard blocks + which of them 'This is correct' may confirm, so the card shows them (and the button) on open
-            hard_ = hard_errors(
-                f
-            )  # the page hides admin-only ones (ADMIN_OVERRIDE) for reviewers; the server checks the role anyway
+            # the page hides admin-only ones (ADMIN_OVERRIDE) for reviewers; the server checks the role anyway
+            hard_ = hard_errors(f)
             out |= {
                 "hard": hard_,
                 "overridable": [k for k in overridable(f) if k in hard_],
                 "admin_override": list(ADMIN_OVERRIDE),
             }
-            _cm = (
-                f.get("confirmed_meta") if isinstance(f.get("confirmed_meta"), dict) else {}
-            )  # round 23: confirmed values are marked on Review
+            # round 23: confirmed values are marked on Review
+            _cm = f.get("confirmed_meta") if isinstance(f.get("confirmed_meta"), dict) else {}
             out["confirmed"] = {
                 k: {"by": _cm[k].get("by"), "reason": _cm[k].get("reason")} for k in valid_confirmations(f)
             }
@@ -2183,15 +2078,12 @@ def scan_limited(*a, **k):
 
     with SCAN_SEM:
         if OCR_CHILD and not k.get("use_vlm") and isinstance(a[0], (bytes, bytearray)):
-            try:
-                return reader.run_ocr(
-                    bytes(a[0]),
-                    a[1] if len(a) > 1 else k.get("engine"),
-                    key=k.pop("key", None),
-                    vlm_result=k.get("vlm_result"),
-                )
-            except reader.ReaderError:
-                raise
+            return reader.run_ocr(
+                bytes(a[0]),
+                a[1] if len(a) > 1 else k.get("engine"),
+                key=k.pop("key", None),
+                vlm_result=k.get("vlm_result"),
+            )
         k.pop("key", None)
         return pipeline.scan(*a, **k)
 
@@ -2277,9 +2169,8 @@ def drop_caches():
     _trim_mem()
 
 
-DEAD_JOBS: set = (
-    set()
-)  # audit 2026-10 F09: jobs from before a demo wipe; a worker still reading one never creates its card
+# audit 2026-10 F09: jobs from before a demo wipe; a worker still reading one never creates its card
+DEAD_JOBS: set = set()
 
 
 def reset_jobs():
@@ -2483,12 +2374,10 @@ async def create_job(
     data = await image.read()
     fname = image.filename or "photo"
     u_ = request.state.user
-    if (
-        batch and u_.get("role") != "admin" and not demo.enabled()
-    ):  # v0.4.3 #8 (skeptic L2): no cards into another person's batch
-        oid = batch_owner_id(
-            batch
-        )  # v0.4.4: checked BEFORE the label may reroute it, so both paths refuse the same way
+    # v0.4.3 #8 (skeptic L2): no cards into another person's batch
+    if batch and u_.get("role") != "admin" and not demo.enabled():
+        # v0.4.4: checked BEFORE the label may reroute it, so both paths refuse the same way
+        oid = batch_owner_id(batch)
         if oid is not None and oid != u_.get("id"):
             return JSONResponse(
                 {
@@ -2497,9 +2386,8 @@ async def create_job(
                 },
                 403,
             )
-    if not batch and clean_batch_label(
-        batch_label or ""
-    ):  # v0.4.7 #7 (mctrade-admin N6): a name with no batch id makes (or reuses) a batch
+    # v0.4.7 #7 (mctrade-admin N6): a name with no batch id makes (or reuses) a batch
+    if not batch and clean_batch_label(batch_label or ""):
         # v0.4.8 #12 (skeptic N7): your OWN batch with this name is reused (no "(2)" twin); otherwise a new one
         lb_ = clean_batch_label(batch_label).lower()
         own_ = (
@@ -2511,14 +2399,10 @@ async def create_job(
             )
             .fetchone()
         )
-        batch = (
-            own_[0]
-            if own_
-            else "B"
-            + time.strftime("%Y%m%d")
-            + "-"
-            + hashlib.sha1(f"{u_.get('id')}|{clean_batch_label(batch_label).lower()}".encode()).hexdigest()[:8]
-        )
+        if own_:
+            batch = own_[0]
+        else:
+            batch = "B" + time.strftime("%Y%m%d") + "-" + hashlib.sha1(f"{u_.get('id')}|{lb_}".encode()).hexdigest()[:8]
     batch = batch_for(batch, batch_label, _who(request))
     claim_batch(batch, u_)
     if _cancelled_since(_who(request), batch, t0):  # round 21: landed just after Cancel -> not scanned
@@ -2642,6 +2526,11 @@ def unique_batch_label(label, batch, extra_taken=()):
     taken = {(r[0] or "").strip().lower() for r in rows} | {str(x).strip().lower() for x in extra_taken if x}
     if label.lower() not in taken:
         return label
+    return _numbered_label(label, taken)
+
+
+def _numbered_label(label, taken):
+    """The first of 'label (2)', 'label (3)' … not in taken (lower-case names)."""
     k = 2
     while f"{label} ({k})".lower() in taken:
         k += 1
@@ -2674,10 +2563,7 @@ def batch_label_for(batch, label):
         return label
     if label.strip().lower() not in used:
         return label
-    k = 2
-    while f"{label} ({k})".lower() in used:
-        k += 1
-    return f"{label} ({k})"
+    return _numbered_label(label, used)
 
 
 async def enqueue_upload(
@@ -2850,9 +2736,8 @@ def _enqueue_one(data, fname, engine, batch, batch_label, allow_duplicate, who, 
     if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"):
         ext = ".jpg"
     with JLOCK:
-        if t0 is not None and _cancelled_since(
-            who, batch, t0
-        ):  # round 23: Cancel was pressed while this upload was on its way
+        # round 23: Cancel was pressed while this upload was on its way
+        if t0 is not None and _cancelled_since(who, batch, t0):
             return JSONResponse({"error": "Not scanned: the upload was cancelled.", "cancelled": True}, 409)
         ahead = sum(1 for j in JOBS.values() if j["state"] in ("queued", "reading") and j.get("kind") != "pdf")
         JOBS[jid] = {
@@ -2876,18 +2761,12 @@ def _enqueue_one(data, fname, engine, batch, batch_label, allow_duplicate, who, 
     with open(os.path.join(INBOX, jid + ".json"), "w") as fh:
         json.dump(args, fh)
     POOL.submit(_run, jid, None, **args)
-    return {
-        "job": jid,
-        "state": "queued",
-        "ahead": ahead,
-        "batch": batch,
-        "batch_label": batch_label,
-    }  # v0.4.3 #8: the page shows the stored name
+    # v0.4.3 #8: the page shows the stored name
+    return {"job": jid, "state": "queued", "ahead": ahead, "batch": batch, "batch_label": batch_label}
 
 
-SPLIT_POOL = ThreadPoolExecutor(
-    max_workers=1
-)  # round 20: PDFs are rendered here, one page at a time, never in a request
+# round 20: PDFs are rendered here, one page at a time, never in a request
+SPLIT_POOL = ThreadPoolExecutor(max_workers=1)
 CALM_POISON = "This file stopped the scanner while it was being read, so it was set aside. Save it as JPG or a smaller PDF and try again."
 
 
@@ -2896,9 +2775,8 @@ def _enqueue_pdf(data, fname, n, engine, batch, batch_label, allow_duplicate, wh
         return JSONResponse({"error": "Not scanned: the upload was cancelled.", "cancelled": True}, 409)
     from . import demo
 
-    if (
-        demo.enabled()
-    ):  # audit 2026-10 P1 (F09): a PDF in the public demo reads only as many pages as the cap still allows
+    # audit 2026-10 P1 (F09): a PDF in the public demo reads only as many pages as the cap still allows
+    if demo.enabled():
         n = min(n, demo.capacity_left())
         if n <= 0:
             return JSONResponse({"error": f"Public demo is full ({demo.max_cards()} cards)."}, 429)
@@ -3092,9 +2970,8 @@ async def cancel_jobs(request: Request):
     n = 0
     bt = str(body.get("batch") or "")
     with JLOCK:
-        if (
-            body.get("all_waiting") is True and bt
-        ):  # round 21 (part-timer r20): Cancel stops EVERY waiting card of the batch
+        # round 21 (part-timer r20): Cancel stops EVERY waiting card of the batch
+        if body.get("all_waiting") is True and bt:
             CANCELLED_BATCH[(me, bt)] = time.time()
             ids = list(
                 dict.fromkeys(
@@ -3227,9 +3104,8 @@ def list_jobs(request: Request, ids: str = "", batch: str = ""):
     avg = sum(done[-10:]) / len(done[-10:]) if done else None
     for j in js:
         j.pop("sha", None)
-    if scoped(u_) and any(
-        j.get("card") for j in js
-    ):  # v0.4.6 #1: a reviewer's scan results name no other person's card
+    # v0.4.6 #1: a reviewer's scan results name no other person's card
+    if scoped(u_) and any(j.get("card") for j in js):
         vis_ = visible_ids(u_)
         cards_, metas_ = _active()
         for j in js:
@@ -3259,22 +3135,19 @@ def list_jobs(request: Request, ids: str = "", batch: str = ""):
 # (app/merge.py rules). It only changes cards that are still pending and not edited by a person; otherwise it is skipped.
 import queue as _queue, itertools as _it
 
-AI_Q: "_queue.PriorityQueue" = (
-    _queue.PriorityQueue()
-)  # (priority, seq, cid, why): 0 = asked for by a person, 1 = background
+# (priority, seq, cid, why): 0 = asked for by a person, 1 = background
+AI_Q: "_queue.PriorityQueue" = _queue.PriorityQueue()
 AI_SEQ = _it.count()
 AI_WAIT: dict = {}  # cid -> (priority, seq) while waiting
 
-BACK_BUSY = (
-    threading.Event()
-)  # round 15 (reviewer r14): back-of-card OCR pauses the AI queue so it is not stuck ~5 min behind
+# round 15 (reviewer r14): back-of-card OCR pauses the AI queue so it is not stuck ~5 min behind
+BACK_BUSY = threading.Event()
 AI_TIMES: list = []  # recent run times (s), for the progress estimate
 AI_RUNNING: dict = {}
 AI_TURN: dict = {}  # batch -> checks queued so far (round-robin priority)
 AI_RETRIES: dict = {}  # cid -> automatic retries after connection refused
-AI_MAX_WAIT = int(
-    os.environ.get("AI_MAX_WAIT", "14400")
-)  # background checks waiting longer than this are skipped (AIFILL: every card is read, ~3 min each on the office laptop: a 38-card stack needs ~1 h 45 min, so 30 min skipped most of it)
+# background checks waiting longer than this are skipped (AIFILL: every card is read, ~3 min each on the office laptop: a 38-card stack needs ~1 h 45 min, so 30 min skipped most of it)
+AI_MAX_WAIT = int(os.environ.get("AI_MAX_WAIT", "14400"))
 
 
 def _ai_worker():
@@ -3300,14 +3173,17 @@ def _ai_worker_step():
         det = json.loads(m.get("ai_detail") or "{}")
     except Exception:
         c, m, det = None, {}, {}
-    why_skip = None
+    manual = bool(det.get("manual"))
     if not c or c["status"] != "pending":
         why_skip = "the card was already decided"
-    manual = bool(det.get("manual"))
-    if not why_skip and not manual and m.get("exported"):
+    elif manual:
+        why_skip = None
+    elif m.get("exported"):
         why_skip = "the card was already exported"
-    elif not why_skip and not manual and time.time() - (det.get("queued_at") or time.time()) > AI_MAX_WAIT:
+    elif time.time() - (det.get("queued_at") or time.time()) > AI_MAX_WAIT:
         why_skip = "the AI was busy for too long"
+    else:
+        why_skip = None
     if why_skip:
         if c:
             set_meta(cid, ai_status="skipped", ai_detail=json.dumps({"why": why, "note": why_skip}))
@@ -3327,21 +3203,23 @@ def ai_progress(cid):
     """Where a card is in the AI line and how long a check usually takes."""
     w = AI_WAIT.get(cid)
     typical = round(sum(AI_TIMES) / len(AI_TIMES)) if AI_TIMES else None
-    ahead = sum(1 for v in list(AI_WAIT.values()) if w and v < w) if w else 0
+    ahead = sum(1 for v in list(AI_WAIT.values()) if v < w) if w else 0
     run_for = round(time.time() - AI_RUNNING["since"]) if AI_RUNNING.get("since") else 0
     busy = run_for > max(2 * (typical or 45), 120)  # the model is slow right now (e.g. shared with other jobs)
     t = typical or 60  # round 14: same default as the header (measured ~1 card/min on the pilot box)
     if w:
-        eta = (
-            ahead * t + (max(5, t - run_for) if AI_RUNNING.get("since") else 0) + t
-        )  # waiting: line ahead + the running one + itself
+        # waiting: line ahead + the running one + itself
+        eta = ahead * t + (max(5, t - run_for) if AI_RUNNING.get("since") else 0) + t
+        position = ahead + 1
     elif AI_RUNNING.get("cid") == cid:
         eta = max(5, t - run_for)
+        position = 0
     else:
         eta = None
+        position = None
     return {
         "ahead": ahead,
-        "position": (ahead + 1) if w else (0 if AI_RUNNING.get("cid") == cid else None),
+        "position": position,
         "typical_seconds": typical,
         "eta_seconds": round(eta) if eta is not None else None,
         "busy": busy,
@@ -3395,7 +3273,7 @@ def ai_reason(f):
     def _proven(x):
         try:
             if x == "emails":
-                d_ = re.sub(r"^[a-z]+://", "", str(f.get("website") or "").lower()).split("/")[0].removeprefix("www.")
+                d_ = _site_domain(str(f.get("website") or ""))
                 return (
                     bool(d_)
                     and bool(f.get("emails"))
@@ -3475,9 +3353,8 @@ def maybe_ai_check(cid, force=False):
         .fetchone()
     )
     b = "u:" + (r_[0] if r_ and r_[0] else (meta(cid).get("batch") or ""))
-    AI_TURN[b] = (
-        max(AI_TURN.get(b, 0), min((v[0] for v in list(AI_WAIT.values())), default=0)) + 1
-    )  # a late starter joins at the current turn
+    # a late starter joins at the current turn
+    AI_TURN[b] = max(AI_TURN.get(b, 0), min((v[0] for v in list(AI_WAIT.values())), default=0)) + 1
     prio = max(0, AI_TURN[b] - (3 if force else 0))
     key = (prio, next(AI_SEQ))
     if cid in AI_WAIT and AI_WAIT[cid][0] <= key[0] and not force:
@@ -3526,9 +3403,8 @@ def _ai_blocker(cid, c, v0):
 _nv = lambda v: (
     None if v is None or (isinstance(v, (str, list)) and not v) else v
 )  # only None, "" and [] are empty (0 and False are values)
-_same = lambda a, b: (
-    json.dumps(_nv(a), sort_keys=True, default=str) == json.dumps(_nv(b), sort_keys=True, default=str)
-)  # compared as JSON text: False is not 0
+# compared as JSON text: False is not 0
+_same = lambda a, b: json.dumps(_nv(a), sort_keys=True, default=str) == json.dumps(_nv(b), sort_keys=True, default=str)
 _AI_META = (
     "confidence",
     "overall_confidence",
@@ -3560,10 +3436,8 @@ def _ai_apply(cid, c, r, why, secs):
         return False  # a re-read without the core keys is not a reading to store: suggestions instead
     if fields_shape_problem({k: v for k, v in g.items() if k in TEXT_FIELDS + ("emails", "phones", "social")}):
         return False  # the shape every written value must have
-    for k in (
-        "address",
-        "other_address",
-    ):  # a line break in the AI's address is a separator, never glue ('State RdCuyahoga')
+    # a line break in the AI's address is a separator, never glue ('State RdCuyahoga')
+    for k in ("address", "other_address"):
         if isinstance(g.get(k), str):
             g[k] = re.sub(r"\s*[\r\n]+\s*", ", ", g[k]).strip(" ,")
     changed = {
@@ -3629,18 +3503,16 @@ def _ai_run(cid, why):
             why_not = "touched:" + blk  # cheap pre-check: no re-OCR for a card that will only get suggestions
         else:
             try:
-                r = (
-                    scan_limited(data, None, vlm_result=v) or None
-                )  # the pipeline's own merge and the steps after it (outside the lock)
+                # the pipeline's own merge and the steps after it (outside the lock)
+                r = scan_limited(data, None, vlm_result=v) or None
             except Exception as e:
                 print(f"AI apply: re-read failed on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
             if r is None:
                 why_not = "reread_failed"
         secs = round(time.time() - started, 1)
         with WRITE_LOCK, store.tx():
-            if (
-                meta(cid).get("ai_status") != "checking"
-            ):  # cancelled meanwhile (the card was approved/rejected during the check)
+            # cancelled meanwhile (the card was approved/rejected during the check)
+            if meta(cid).get("ai_status") != "checking":
                 log(
                     cid, "AI", "ai_checked", detail={"changed": {}, "suggested": [], "seconds": secs, "cancelled": True}
                 )
@@ -3659,10 +3531,8 @@ def _ai_run(cid, why):
                 print(f"AI reading not applied on card {cid}: {why_not}", flush=True)
             f = c["fields"]
             g = merge.merge(f, v, c["raw_text"] or "")
-            for k in (
-                "address",
-                "other_address",
-            ):  # a line break in the AI's address is a separator, never glue ('State RdCuyahoga')
+            # a line break in the AI's address is a separator, never glue ('State RdCuyahoga')
+            for k in ("address", "other_address"):
                 if isinstance(g.get(k), str):
                     g[k] = re.sub(r"\s*[\r\n]+\s*", ", ", g[k]).strip(" ,")
             from . import consistency as _cons, plausibility as _plaus
@@ -3713,17 +3583,15 @@ def _ai_run(cid, why):
         refused = (
             "refused" in str(e).lower() or "urlerror" in type(e).__name__.lower() or "connection" in str(e).lower()
         )
-        print(
-            f"AI check error on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True
-        )  # technical detail: console only
+        # technical detail: console only
+        print(f"AI check error on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
         # round 20 (a): never show 'URLError Errno 111' on a card
-        msg = (
-            "The AI was too busy to answer. Nothing changed. Try again later."
-            if slow
-            else AI_OFF
-            if refused
-            else "The AI check hit a problem. Nothing changed. Scanning still works."
-        )
+        if slow:
+            msg = "The AI was too busy to answer. Nothing changed. Try again later."
+        elif refused:
+            msg = AI_OFF
+        else:
+            msg = "The AI check hit a problem. Nothing changed. Scanning still works."
         n = AI_RETRIES.get(cid, 0)
         if refused and n < 3:  # round 7: the AI server restarting -> retry by itself, and say so
             AI_RETRIES[cid] = n + 1
@@ -3778,9 +3646,8 @@ def ai_check_now(cid: CardId, request: Request):
     u = (getattr(request.state, "user", None) or {}).get("id")
     now = time.time()
     t_ = [x for x in AI_MANUAL.get(u, []) if now - x < AI_MANUAL_WINDOW]
-    again = (
-        cid in AI_WAIT or meta(cid).get("ai_status") == "checking"
-    )  # round 14: asking again for a card already in line is never limited
+    # round 14: asking again for a card already in line is never limited
+    again = cid in AI_WAIT or meta(cid).get("ai_status") == "checking"
     if len(t_) >= AI_MANUAL_MAX and not again:
         return JSONResponse(
             {
@@ -3837,9 +3704,8 @@ def _ai_decide(cid, request, body):
         det = json.loads(m.get("ai_detail") or "{}")
     except Exception:
         det = {}
-    if det.get(
-        "applied"
-    ):  # the AI filled this card in: there is nothing to decide, a person edits the field to change it
+    # the AI filled this card in: there is nothing to decide, a person edits the field to change it
+    if det.get("applied"):
         return JSONResponse(
             {
                 "error": "The AI already filled this card in: nothing to decide. Edit a field to change it.",
@@ -3856,9 +3722,8 @@ def _ai_decide(cid, request, body):
         if k not in diff or choice not in ("accept", "reject"):
             continue
         # a suggestion expires once decided, once the card is decided, or once the value it was made for has changed (R6-6)
-        if choice == "reject" and k in (
-            det.get("decided") or {}
-        ):  # skeptic R8-6: already decided -> stale, like a repeated accept
+        # skeptic R8-6: already decided -> stale, like a repeated accept
+        if choice == "reject" and k in (det.get("decided") or {}):
             stale.append(k)
             continue
         if (
@@ -3890,13 +3755,11 @@ def _ai_decide(cid, request, body):
             },
             409,
         )
-    if fields and payload_problems(fields):
-        return JSONResponse(
-            {"error": "The AI value can't be used: " + "; ".join(payload_problems(fields).values()), "need": "fix"}, 422
-        )
-    if fields and not body.get(
-        "record_only"
-    ):  # record_only: the browser put the value in the form; the person saves it
+    bad = payload_problems(fields)
+    if bad:
+        return JSONResponse({"error": "The AI value can't be used: " + "; ".join(bad.values()), "need": "fix"}, 422)
+    # record_only: the browser put the value in the form; the person saves it
+    if fields and not body.get("record_only"):
         r = _update(cid, request, {"fields": fields, "note": c.get("note")}, internal=True)
         if isinstance(r, JSONResponse):
             return r
@@ -3907,9 +3770,9 @@ def _ai_decide(cid, request, body):
     except Exception:
         rej = {}
     for k, ch in made.items():
-        if ch == "reject" and not str(src.get(k, "")).startswith("edited"):
-            src[k] = "confirmed:" + rv
         if ch == "reject":
+            if not str(src.get(k, "")).startswith("edited"):
+                src[k] = "confirmed:" + rv
             rej[k] = diff[k]["to"]
     set_meta(cid, ai_rejected=json.dumps(rej))
     set_meta(cid, field_sources=json.dumps(src))
@@ -3993,13 +3856,9 @@ def validate_api(request: Request, body: dict = Body(...)):
         pass
     hard = hard_errors(f)
     adm = (getattr(request.state, "user", None) or {}).get("role") == "admin"
-    over = [k for k in overridable(f) if k in hard and (adm or k not in ADMIN_OVERRIDE)]
-    return {
-        "errors": validate(f),
-        "hard": hard,
-        "overridable": over,
-        "admin_can": [k for k in overridable(f) if k in hard],
-    }  # v0.4.7 #4: what an admin could confirm
+    admin_can = [k for k in overridable(f) if k in hard]  # v0.4.7 #4: what an admin could confirm
+    over = [k for k in admin_can if adm or k not in ADMIN_OVERRIDE]
+    return {"errors": validate(f), "hard": hard, "overridable": over, "admin_can": admin_can}
 
 
 @router.post("/api/cards/{cid}/confirm-correct")
@@ -4021,9 +3880,8 @@ def confirm_correct(cid: CardId, request: Request, body: dict = Body(...)):
         u = request.state.user
         f = c["fields"]
         g = garbled_errors({**f, "confirmed_ok": {}})
-        soft_ = (
-            k == "company" and k not in g and company_soft_hint(f)
-        )  # v0.4.1 #8 (reviewer #5): a company that only LOOKS misread can be confirmed too
+        # v0.4.1 #8 (reviewer #5): a company that only LOOKS misread can be confirmed too
+        soft_ = k == "company" and k not in g and company_soft_hint(f)
         if soft_:
             g = dict(g, company=soft_)
         # v0.4.7 #4 (skeptic F6): "An admin needs to confirm this." only when there IS something to confirm on the saved card
@@ -4058,15 +3916,10 @@ def confirm_correct(cid: CardId, request: Request, body: dict = Body(...)):
         val = json.dumps(f.get(fk), sort_keys=True)
         cm = dict(f.get("confirmed_meta") or {})
         if ok.get(fk) == val and fk in valid_confirmations(f):
-            return {
-                "ok": True,
-                "field": fk,
-                "already": True,
-                "version": card_version(c),
-            }  # replay: no duplicate audit rows
-        why_, bad_ = clean_reason(
-            body.get("reason") or ""
-        )  # round 23 (datamanager r22 H1): a reason is always required
+            # replay: no duplicate audit rows
+            return {"ok": True, "field": fk, "already": True, "version": card_version(c)}
+        # round 23 (datamanager r22 H1): a reason is always required
+        why_, bad_ = clean_reason(body.get("reason") or "")
         if bad_:
             return JSONResponse(
                 {
@@ -4181,15 +4034,10 @@ def na_reason(hard, f=None):
             cv = clip(v, max(8, 38 - len(bad_[-1]))).rstrip("…").rstrip() + " … " + bad_[-1]
         return LABEL.get(fk, fk) + f" “{cv}”"
 
-    return (
-        ", ".join(dict.fromkeys(one(k) for k in hard))
-        + ": "
-        + (
-            "looks misread"
-            if all("misread" in str(v) or "missing" in str(v) for v in hard.values())
-            else "check the photo"
-        )
-    )
+    fields_ = ", ".join(dict.fromkeys(one(k) for k in hard))
+    if all("misread" in str(v) or "missing" in str(v) for v in hard.values()):
+        return fields_ + ": looks misread"
+    return fields_ + ": check the photo"
 
 
 def na_settle(cid, who="system"):
@@ -4214,13 +4062,14 @@ def na_sweep():
     """v0.4.8 #6 (mctrade-admin: #906 still counted in "4 waiting for admin"): at start, flags with nothing left to confirm come off."""
     n = 0
     try:
-        for (cid,) in (
+        rows = (
             db()
             .execute(
                 "SELECT m.card_id FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.needs_admin IS NOT NULL AND c.status='pending'"
             )
             .fetchall()
-        ):
+        )
+        for (cid,) in rows:
             with WRITE_LOCK, store.tx():
                 if na_settle(cid):
                     n += 1
@@ -4275,9 +4124,8 @@ def cards(request: Request, status: str | None = None, batch: str | None = None,
         return JSONResponse(
             {"error": "status must be pending, approved, rejected, or empty (all).", "need": "bad_status"}, 422
         )
-    if not _LIST_SEM.acquire(
-        timeout=30
-    ):  # v0.4.5 #1 guard: a few list builds at a time; the rest wait (or get a calm 503)
+    # v0.4.5 #1 guard: a few list builds at a time; the rest wait (or get a calm 503)
+    if not _LIST_SEM.acquire(timeout=30):
         return JSONResponse({"error": "The server is busy. Try again in a moment.", "need": "busy"}, 503)
     try:
         return _cards(request, status, batch, archived)
@@ -4292,9 +4140,8 @@ def _cards(request, status, batch, archived):
     cs, metas = _active(include_archived=archived)
     u_ = getattr(request.state, "user", None)
     vis = visible_ids(u_)
-    if (
-        vis is not None and batch and batch != "__none__" and batch not in own_batches(u_)
-    ):  # v0.4.6 #1: another person's batch
+    # v0.4.6 #1: another person's batch
+    if vis is not None and batch and batch != "__none__" and batch not in own_batches(u_):
         return JSONResponse({"error": "That batch belongs to someone else.", "need": "not_your_batch"}, 403)
 
     # round 15 (manager r14: ~6 s under load): filter BEFORE the expensive enrich, so a one-batch queue only enriches its own cards
@@ -4367,6 +4214,16 @@ def counts(request: Request, batch: str = ""):
     )
     out = {"mine_pending": 0, "everyone_pending": 0, "batch": {"pending": 0, "approved": 0, "rejected": 0, "all": 0}}
     nob = _no_batch_mine(u_) if sc_ else None
+    # pending, not archived, among your own cards with no batch
+    nob_pending = (
+        sum(
+            1
+            for c_ in (store.get(i) for i in nob)
+            if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
+        )
+        if nob
+        else 0
+    )
     for r in rows:
         if r["s"] == "pending":
             out["everyone_pending"] += r["n"]
@@ -4380,14 +4237,9 @@ def counts(request: Request, batch: str = ""):
             if c_ and not (meta(c_["id"]) or {}).get("archived"):
                 out["batch"][c_["status"]] = out["batch"].get(c_["status"], 0) + 1
                 out["batch"]["all"] += 1
-    if (
-        sc_ and nob
-    ):  # v0.4.7 #8: the badge = the pending cards in the batch list (your batches + your cards with no batch)
-        out["mine_pending"] += sum(
-            1
-            for c_ in (store.get(i) for i in nob)
-            if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
-        )
+    # v0.4.7 #8: the badge = the pending cards in the batch list (your batches + your cards with no batch)
+    if sc_ and nob:
+        out["mine_pending"] += nob_pending
     if sc_:  # v0.4.8 #7: a reviewer's badge = the pending cards of the ONE batch the queue shows (that batch, else the newest own one)
         out["own_pending"] = out["mine_pending"]
         bb_ = batch if batch and batch != "\x00" and (batch in mine or batch == "__none__") else None
@@ -4402,26 +4254,20 @@ def counts(request: Request, batch: str = ""):
             )
             bb_ = r_[0] if r_ else None
         if bb_ == "__none__":
-            out["mine_pending"] = sum(
-                1
-                for c_ in (store.get(i) for i in (nob or []))
-                if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
-            )
+            out["mine_pending"] = nob_pending
         elif bb_:
             out["mine_pending"] = next((r["n"] for r in rows if r["b"] == bb_ and r["s"] == "pending"), 0)
         else:
             out["mine_pending"] = 0
         out["badge_batch"] = bb_
-        out["badge_label"] = (
-            (
+        out["badge_label"] = None
+        if bb_ and bb_ != "__none__":
+            r_ = (
                 db()
                 .execute("SELECT batch_label FROM card_meta WHERE batch=? AND batch_label IS NOT NULL LIMIT 1", (bb_,))
                 .fetchone()
-                or [None]
-            )[0]
-            if bb_ and bb_ != "__none__"
-            else None
-        )
+            )
+            out["badge_label"] = r_[0] if r_ else None
         out.pop("everyone_pending")  # v0.4.6 #1: a reviewer gets no totals for other people's batches
     if is_admin(u_):
         out["needs_admin"] = (
@@ -4456,13 +4302,17 @@ def batches(request: Request):
         )
     }
     uid_ = request.state.user.get("id")  # v0.4.3 #8: ownership by user id; initials only for batches nobody claimed
-    ob_ = (
-        own_batches(request.state.user) if scoped(request.state.user) else None
-    )  # v0.4.7 #8: the same rule as the badge and the queue
+    # v0.4.7 #8: the same rule as the badge and the queue
+    ob_ = own_batches(request.state.user) if scoped(request.state.user) else None
     for r in out:
         oid = batch_owner_id(r["batch"])
         r["mine"] = r["batch"] in mine
-        r["own"] = (r["batch"] in ob_) if ob_ is not None else (oid == uid_ if oid is not None else r["batch"] in own)
+        if ob_ is not None:
+            r["own"] = r["batch"] in ob_
+        elif oid is not None:
+            r["own"] = oid == uid_
+        else:
+            r["own"] = r["batch"] in own
     # v0.4.2 #4 (reviewer: "(0 ready)" next to "2 will be exported"): 'ready' from the export's own card set, not a second SQL rule
     # v0.4.9 #1: 'N ready' is the number of ROWS the import file would get (the Export page's own count, one source)
     try:
@@ -4498,11 +4348,9 @@ def batches(request: Request):
             u_["initials"]: (u_["display"] or u_["initials"])
             for u_ in auth.db().execute("SELECT initials, display FROM users")
         }
-        for (
-            b_,
-            ini_,
-        ) in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-               WHERE h.id=(SELECT MIN(h2.id) FROM card_history h2 JOIN card_meta m2 ON m2.card_id=h2.card_id WHERE m2.batch=m.batch AND h2.action='scanned') GROUP BY m.batch"""):
+        firsts = db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
+               WHERE h.id=(SELECT MIN(h2.id) FROM card_history h2 JOIN card_meta m2 ON m2.card_id=h2.card_id WHERE m2.batch=m.batch AND h2.action='scanned') GROUP BY m.batch""")
+        for b_, ini_ in firsts:
             for r in out:
                 if r["batch"] == b_:
                     r["owner"] = names.get(ini_, ini_)
@@ -4561,12 +4409,11 @@ def _na(m):
 @router.get("/api/cards/{cid}")
 def card_route(cid: CardId, request: Request):
     out = card(cid, getattr(request.state, "user", None))
-    u0 = getattr(request.state, "user", None) or {}
-    if (
-        u0.get("role") != "admin"
-    ):  # v0.4.5 #9: a reviewer never sees other people's export file names or batch names in History
+    u = getattr(request.state, "user", None) or {}
+    # v0.4.5 #9: a reviewer never sees other people's export file names or batch names in History
+    if u.get("role") != "admin":
         for h in out.get("history") or []:
-            if h.get("reviewer") != u0.get("initials") and h.get("action") in (
+            if h.get("reviewer") != u.get("initials") and h.get("action") in (
                 "exported",
                 "exported_list",
                 "redownloaded",
@@ -4581,14 +4428,13 @@ def card_route(cid: CardId, request: Request):
                     "redownloaded": "re-downloaded by another user",
                     "scanned": "scanned by another user",
                 }.get(h["action"], h.get("text"))
-    u = getattr(request.state, "user", None) or {}
-    r = (
-        db()
-        .execute("SELECT vals, version, ts FROM drafts WHERE user_id=? AND card_id=?", (u.get("id"), cid))
-        .fetchone()
-        if u.get("id")
-        else None
-    )
+    r = None
+    if u.get("id"):
+        r = (
+            db()
+            .execute("SELECT vals, version, ts FROM drafts WHERE user_id=? AND card_id=?", (u["id"], cid))
+            .fetchone()
+        )
     if r:  # v0.4.4 #10: your own server-side draft (kept at an idle sign-out; the browser copy is cleared at every sign-out)
         try:
             out["my_draft"] = {"vals": json.loads(r["vals"]), "version": r["version"], "ts": r["ts"] * 1000}
@@ -4655,22 +4501,7 @@ def _apply_fields(f, body_fields):
             ]
             if old == v:
                 continue
-        elif (
-            k in f
-            and isinstance(f[k], str)
-            or k
-            in (
-                "first_name",
-                "last_name",
-                "title",
-                "company",
-                "website",
-                "address",
-                "department",
-                "credentials",
-                "other_address",
-            )
-        ):
+        elif k in f and isinstance(f[k], str) or k in TEXT_FIELDS:
             if v is not None and not isinstance(v, str):
                 continue  # review 2026-11: a number or dict is never a text value (its str() form also got past FIELD_MAX)
             v = str(v or "").strip()
@@ -4745,17 +4576,15 @@ def _update(cid, request, body, internal=False):
         why_, bad_ = clean_reason(body.get("override_reason"))
         # hard problems are reported first (approval_check); a bad reason is refused only where a reason is needed
         body = dict(body, override_reason="" if bad_ else why_, _reason_bad=bad_)
-    body = (
-        {k: v for k, v in body.items() if k != "_via_ai"} if isinstance(body, dict) else body
-    )  # client can't hide an edit (skeptic R6-2)
-    if isinstance(body, dict) and isinstance(body.get("note"), str):
-        body["note"] = clean_note(body["note"])  # skeptic R9-3
-    if isinstance(body, dict):
-        for k_ in ("confirm_cross_batch", "confirm_redecide"):  # round 11 (skeptic R10-2)
-            if k_ in body:
-                body[k_] = body[k_] is True
     if not isinstance(body, dict):
         return JSONResponse({"error": "Send a JSON object."}, 422)
+    # client can't hide an edit (skeptic R6-2)
+    body = {k: v for k, v in body.items() if k != "_via_ai"}
+    if isinstance(body.get("note"), str):
+        body["note"] = clean_note(body["note"])  # skeptic R9-3
+    for k_ in ("confirm_cross_batch", "confirm_redecide"):  # round 11 (skeptic R10-2)
+        if k_ in body:
+            body[k_] = body[k_] is True
     shape = fields_shape_problem(body.get("fields"))
     if shape:
         return JSONResponse({"error": shape, "need": "fix"}, 422)
@@ -4772,9 +4601,8 @@ def _update(cid, request, body, internal=False):
                 },
                 422,
             )
-        if not store.get(mi) or (
-            not internal and not can_see(request.state.user, mi)
-        ):  # v0.4.6 #1: another person's card is 'not found'
+        # v0.4.6 #1: another person's card is 'not found'
+        if not store.get(mi) or (not internal and not can_see(request.state.user, mi)):
             return JSONResponse({"error": f"Card #{mi} to merge into was not found.", "need": "merge_missing"}, 422)
         if meta(mi).get("archived"):
             return JSONResponse(
@@ -4819,9 +4647,8 @@ def _update(cid, request, body, internal=False):
             **({"note": body["note"]} if isinstance(body.get("note"), str) and body["note"] else {}),
         }
     )
-    if (
-        bad and body.get("status") == "approved"
-    ):  # list everything that blocks approval together (not one problem per try)
+    # list everything that blocks approval together (not one problem per try)
+    if bad and body.get("status") == "approved":
         try:
             bad = {**hard_errors({**f, **(body.get("fields") or {})}), **bad}
         except Exception:
@@ -4839,8 +4666,6 @@ def _update(cid, request, body, internal=False):
     st = body.get("status")
     st = st if st in ("pending", "approved", "rejected") else None
     # dry-run the checks before taking a snapshot so refused requests don't create undo entries
-    import copy
-
     f2 = copy.deepcopy(f)
     changes = _apply_fields(f2, body.get("fields") or {})
     # round 13 (reviewer r11, R10 regression): a save that BLANKS the first name is refused (a card read without one can still be saved)
@@ -4879,9 +4704,8 @@ def _update(cid, request, body, internal=False):
         k in bf
         for k in ("first_name", "last_name", "title", "company", "website", "address", "emails", "phones", "social")
     )
-    if (
-        len(wiped) >= 2 and _form and body.get("_allow_blank") is not True
-    ):  # a whole form sent (the page), not a deliberate partial API edit
+    # a whole form sent (the page), not a deliberate partial API edit
+    if len(wiped) >= 2 and _form and body.get("_allow_blank") is not True:
         return JSONResponse(
             {
                 "error": "This save would clear "
@@ -4917,9 +4741,8 @@ def _update(cid, request, body, internal=False):
                 },
                 409,
             )
-    if st == "approved" and not body.get(
-        "merge_into"
-    ):  # EVERY approval (new or re-sent on an approved card) is checked
+    # EVERY approval (new or re-sent on an approved card) is checked
+    if st == "approved" and not body.get("merge_into"):
         refused = approval_check(c, f2, body, changes)
         if refused is not None:
             return refused if internal else scrub_refusal(refused, request.state.user, c)
@@ -4961,21 +4784,20 @@ def _update(cid, request, body, internal=False):
         return JSONResponse(
             {"error": f"Card #{cid} is already merged into #{merge_tgt['id']}.", "need": "merge_done"}, 409
         )
-    if (
-        merge_tgt
-    ):  # v0.4.1 #2 (skeptic M1): only into a listed look-alike, and only between cards the same person scanned
+    # v0.4.1 #2 (skeptic M1): only into a listed look-alike, and only between cards the same person scanned
+    if merge_tgt:
         refused = merge_refusal(c, f2, merge_tgt, None if internal else request.state.user)
         if refused:
             return JSONResponse(refused, 422)
-    label = {"approved": "Approve", "rejected": "Reject", "pending": "Move to pending"}.get(
-        st, "Edit"
-    ) + f" card #{cid}"
     if merge_tgt:
         label = f"Merge card #{cid} into #{merge_tgt['id']}"
     elif body.get("crm_action") and not st:
         label = f"MC Trade choice on card #{cid}"
     elif body.get("dup_resolution") and not st:
         label = f"Keep-both choice on card #{cid}"
+    else:
+        verb = {"approved": "Approve", "rejected": "Reject", "pending": "Move to pending"}.get(st, "Edit")
+        label = f"{verb} card #{cid}"
     # round 14 (skeptic r12): a save that changes nothing makes no undo entry
     _noop = (
         not changes
@@ -4995,12 +4817,10 @@ def _update(cid, request, body, internal=False):
             src[k] = "edited:" + rv
         set_meta(cid, field_sources=json.dumps(src))
     if body.get("crm_action") in ("update_existing", "create_new"):
-        set_meta(
-            cid, crm_action=body["crm_action"]
-        )  # (update_existing is refused earlier unless an admin switched it on)
-        log(
-            cid, rv, "mc_trade_choice", detail=body["crm_action"]
-        )  # manager-r8 L-r8-5: this call sat inside the comment
+        # (update_existing is refused earlier unless an admin switched it on)
+        set_meta(cid, crm_action=body["crm_action"])
+        # manager-r8 L-r8-5: this call sat inside the comment
+        log(cid, rv, "mc_trade_choice", detail=body["crm_action"])
     if body.get("keep_apart") or body.get("dup_resolution") == "keep_both":
         cs_, metas_ = _active()
         ids = _keep_ids(c, f2, cs_, metas_, body)
@@ -5011,9 +4831,8 @@ def _update(cid, request, body, internal=False):
         filled = {}
         replaced = {}
         unkept = []
-        mk_ = (
-            body.get("merge_keep") if isinstance(body.get("merge_keep"), dict) else {}
-        )  # v0.4.3 #6: the person may choose per field
+        # v0.4.3 #6: the person may choose per field
+        mk_ = body.get("merge_keep") if isinstance(body.get("merge_keep"), dict) else {}
 
         def _bad(k, v):  # v0.4.5 #8: a value that fails a check (misread, garbled) is not copied into the note
             try:
@@ -5026,7 +4845,7 @@ def _update(cid, request, body, internal=False):
             pk = merge_pick(tf, f, k)
             if pk and mk_.get(k) in ("src", "tgt") and f.get(k):
                 pk = mk_[k]
-            lab_ = LABEL.get(k, k.replace("_", " ").capitalize())
+            lab_ = _field_label(k)
             if pk == "src":
                 if tf.get(k):
                     replaced[k] = tf[k]
@@ -5039,17 +4858,15 @@ def _update(cid, request, body, internal=False):
                 unkept.append(f"{lab_}: {f[k]}")  # v0.4.3 #6: never dropped silently; it goes to the note
         for k in ("emails", "social"):
             add = [x for x in f.get(k, []) if x not in tf.get(k, [])]
-            if (
-                add and k == "emails"
-            ):  # round 9 (part-timer r3): a misread email is REPLACED by the valid look-alike, not kept beside it
+            # round 9 (part-timer r3): a misread email is REPLACED by the valid look-alike, not kept beside it
+            if add and k == "emails":
                 keep_, rep_ = email_replacements(tf, add, f)
                 # round 11 (coordinator r4 N1): a near-copy of an email the target keeps is a misread, not a second address
                 add = [
                     a_ for a_ in add if any(a_ == n_ for _, n_ in rep_) or not email_is_misread_copy(a_, keep_, tf, f)
                 ]
-                add = [
-                    a_ for a_ in add if any(a_ == n_ for _, n_ in rep_) or not email_fails_check(a_, tf, f)
-                ]  # round 12 (coordinator r4 #3)
+                # round 12 (coordinator r4 #3)
+                add = [a_ for a_ in add if any(a_ == n_ for _, n_ in rep_) or not email_fails_check(a_, tf, f)]
                 if rep_:
                     replaced["emails"] = [o_ for o_, _ in rep_]
                     sc_ = (f.get("confidence") or {}).get("emails")
@@ -5059,8 +4876,6 @@ def _update(cid, request, body, internal=False):
             if add:
                 tf[k] = tf.get(k, []) + add
                 filled[k] = add
-        title_note = ""
-        # v0.4.4 #2: every value not kept (title included) is in `unkept` above; no second 'Also titled' line
         nums = {_digits(p["number"]) for p in tf.get("phones", [])}
         # round 9 (coordinator r3 N1): a truncated copy of a number already there ("555-0165" vs "(330) 555-0165") is not added
         addp = [
@@ -5085,8 +4900,7 @@ def _update(cid, request, body, internal=False):
             tf["phones"] = keep_p + addp
             filled["phones"] = addp
         dn = (body.get("note") if body.get("note") is not None else c.get("note") or "").strip()
-        if title_note and title_note not in dn:
-            dn = (dn + " | " + title_note).strip(" |")
+        # v0.4.4 #2: every value not kept (title included) is in `unkept` above; no second 'Also titled' line
         for u_ in unkept:
             if u_ not in dn:
                 dn = (dn + " | Also: " + u_).strip(" |")
@@ -5095,11 +4909,8 @@ def _update(cid, request, body, internal=False):
             with db() as conn:
                 conn.execute("UPDATE cards SET note=? WHERE id=?", (tn, merge_tgt["id"]))
             filled["note"] = dn
-        for k_ in (
-            "confirmed_ok",
-            "confirmed_meta",
-            "confirmed_by",
-        ):  # round 23: a merged-in value is never 'confirmed'
+        # round 23: a merged-in value is never 'confirmed'
+        for k_ in ("confirmed_ok", "confirmed_meta", "confirmed_by"):
             if isinstance(tf.get(k_), dict):
                 tf[k_] = {x: y for x, y in tf[k_].items() if x not in filled and x not in replaced}
         store.update(merge_tgt["id"], fields=tf)
@@ -5122,40 +4933,31 @@ def _update(cid, request, body, internal=False):
         st = "rejected"
         note = f"Duplicate of #{merge_tgt['id']} (details merged)"
         set_meta(cid, dup_resolution=f"merged_into:{merge_tgt['id']}")
-    if (
-        st == "approved" and not merge_tgt and STALE_DUP.search(note or "")
-    ):  # re-approved after a merge: the note is no longer true
+    # re-approved after a merge: the note is no longer true
+    if st == "approved" and not merge_tgt and STALE_DUP.search(note or ""):
         note = STALE_DUP.sub("", note).strip(" |")
         set_meta(cid, dup_resolution=None)
     store.update(cid, fields=f, status=st, reviewer=rv if st else c.get("reviewer"), note=note)
     na_settle(cid, rv)
-    if not internal and getattr(
-        request.state, "user", None
-    ):  # v0.4.4 #10: saved, so your server-side draft of this card is done
+    # v0.4.4 #10: saved, so your server-side draft of this card is done
+    if not internal and getattr(request.state, "user", None):
         with db() as c_:
             c_.execute("DELETE FROM drafts WHERE user_id=? AND card_id=?", (request.state.user["id"], cid))
-    if st in ("approved", "rejected") and meta(cid).get("ai_status") in (
-        "queued",
-        "checking",
-    ):  # part-timer r2: cancel cleanly, running or not
+    # part-timer r2: cancel cleanly, running or not
+    if st in ("approved", "rejected") and meta(cid).get("ai_status") in ("queued", "checking"):
         AI_WAIT.pop(cid, None)
         set_meta(
             cid,
             ai_status="skipped",
             ai_detail=json.dumps({"note": "the card was decided before the AI check finished (check cancelled)"}),
         )
-    if (
-        st == "approved"
-    ):  # every approval past a cross-batch look-alike leaves a confirm row (also via 'none are the same person')
+    # every approval past a cross-batch look-alike leaves a confirm row (also via 'none are the same person')
+    if st == "approved":
         cs_x, metas_x = _active()
         xb = [
             x for x in _cross_batch(c | {"fields": f}, f, cs_x, metas_x) if {"same email", "same phone"} & set(x["why"])
         ]
-        ka_ = (
-            {int(x) for x in body["keep_apart"] if str(x).isdigit()}
-            if isinstance(body.get("keep_apart"), list)
-            else set()
-        )
+        ka_ = _keep_apart_ids(body)
         xb_ = (
             [x["card_id"] for x in xb]
             if body.get("confirm_cross_batch")
@@ -5180,9 +4982,9 @@ def _update(cid, request, body, internal=False):
             print("correction capture failed:", e)
         errs_now = validate(f)
         why = (body.get("override_reason") or "").strip()
-        if not why and not changes and c["status"] == "approved" and meta(cid).get("override") and errs_now:
-            pass  # re-sent, nothing changed: keep the reason
-        else:
+        # re-sent, nothing changed: keep the reason
+        keep_why = not why and not changes and c["status"] == "approved" and meta(cid).get("override") and errs_now
+        if not keep_why:
             set_meta(
                 cid,
                 override=json.dumps({"reason": why, "problems": list(errs_now.values()), "by": rv})
@@ -5205,11 +5007,9 @@ def _update(cid, request, body, internal=False):
         exp_notice = True  # v0.4.8 #3: say it at save time
     else:
         exp_notice = False
-    moved = (
-        _recheck_approved(cid, f, rv, "edited after approval")
-        if changes and not st and c["status"] == "approved"
-        else False
-    )
+    moved = False
+    if changes and not st and c["status"] == "approved":
+        moved = _recheck_approved(cid, f, rv, "edited after approval")
     if not st and (note or "") != (c.get("note") or ""):
         with db() as conn:
             conn.execute("UPDATE cards SET note=? WHERE id=?", (note, cid))
@@ -5228,9 +5028,8 @@ def _update(cid, request, body, internal=False):
         _ai_settle(cid, saved=True)
     if st in ("approved", "rejected") and meta(cid).get("needs_admin"):
         set_meta(cid, needs_admin=None)  # v0.4.6 #3: decided = handled
-    out = card(
-        cid, None if internal else request.state.user
-    )  # (audit 2026-10 P2: a never-firing "stale after save" check was removed; the check under WRITE_LOCK above is the real one)
+    # (audit 2026-10 P2: a never-firing "stale after save" check was removed; the check under WRITE_LOCK above is the real one)
+    out = card(cid, None if internal else request.state.user)
     if not st and changes:
         out["save_problems"] = validate(f) | hard_errors(f)  # saved, but tell the person what still blocks approval
     if exp_notice and not moved:
@@ -5286,6 +5085,12 @@ def scrub_refusal(ref, user, c=None):
 
 
 STALE_DUP = re.compile(r"\s*\|?\s*Duplicate of #\d+ \(details merged\)")
+
+
+def _keep_apart_ids(body):
+    """The card numbers listed in body['keep_apart'] ('none of these are the same person'); empty unless it is a list."""
+    ka = body.get("keep_apart")
+    return {int(x) for x in ka if str(x).isdigit()} if isinstance(ka, list) else set()
 
 
 def approval_check(c, f2, body, changes=None):
@@ -5345,9 +5150,7 @@ def approval_check(c, f2, body, changes=None):
     # round 7: approved cards in OTHER batches with the same email or the same phone (any format; skeptic R7-4) need an explicit
     # confirm. A same-photo match alone only warns (it is shown in the box; newcomer r7 F2). Kept-apart pairs were already decided.
     kept_ = _kept(metas.get(cid) or {})
-    ka_ = (
-        {int(x) for x in body["keep_apart"] if str(x).isdigit()} if isinstance(body.get("keep_apart"), list) else set()
-    )
+    ka_ = _keep_apart_ids(body)
     other = (
         []
         if (metas.get(cid) or {}).get("dup_resolution") == "keep_both"
@@ -5413,7 +5216,7 @@ def email_replacements(tf, add, sf=None):
 
     keep_, rep = [], []
     ct = (tf.get("confidence") or {}).get("emails")
-    cs = ((sf or {}).get("confidence") or {}).get("emails") if sf else None
+    cs = (sf.get("confidence") or {}).get("emails") if sf else None
     site = re.sub(r"^(https?://)?(www\.)?", "", (tf.get("website") or (sf or {}).get("website") or "").lower()).split(
         "/"
     )[0]
@@ -5430,8 +5233,8 @@ def email_replacements(tf, add, sf=None):
         )
         if bad:
             rep.append((t_, twin))
-            continue
-        keep_.append(t_)
+        else:
+            keep_.append(t_)
     return keep_, rep
 
 
@@ -5483,10 +5286,11 @@ def merge_pick(tf, sf, k):
     tf = dict(tf, confirmed_ok={})
     t2["confirmed_ok"] = {}  # round 23 (mctrade-admin r22 H1): a confirmation never rides a merge
     # round 20 (coordinator r19): a garbled value never replaces a clean one ('118o' over '1180')
-    if k in garbled_errors(t2) and k not in garbled_errors(tf) and a:
-        return "tgt"
-    if k in garbled_errors(t2) and not a:
-        return None
+    if k in garbled_errors(t2):
+        if not a:
+            return None
+        if k not in garbled_errors(tf):
+            return "tgt"
     # round 12 (coordinator r4 #3): the other card's value is taken only when it passes validation and plausibility
     if k != "title" and _field_flagged(t2, k):
         return "tgt" if a else None
@@ -5494,9 +5298,8 @@ def merge_pick(tf, sf, k):
         return "src"
     if _field_flagged(tf, k) and not _field_flagged(t2, k):
         return "src"
-    if k in ("address", "company", "department") and not _field_flagged(
-        t2, k
-    ):  # v0.4.3 #6 (coordinator/data-manager): the fuller value wins
+    # v0.4.3 #6 (coordinator/data-manager): the fuller value wins
+    if k in ("address", "company", "department") and not _field_flagged(t2, k):
         wa, wb = set(re.sub(r"\W+", " ", str(a).lower()).split()), set(re.sub(r"\W+", " ", str(b).lower()).split())
         if wa < wb:
             return "src"
@@ -5537,66 +5340,45 @@ def merge_preview(cid: CardId, request: Request, body: dict = Body(...)):
     if shape:
         return JSONResponse({"error": shape, "need": "fix"}, 422)
     f = body.get("fields") or (store.get(cid) or {}).get("fields") or {}
+    tf = t["fields"]
+    _sq = lambda v: re.sub(r"\s+|(?<=\w),(?=\s)", "", str(v or "").lower())
+    _ws = lambda v: " ".join(str(v or "").replace(" ,", ",").split()).lower()
     out = []
     for k in ("first_name", "last_name", "title", "company", "website", "address", "department"):
-        pk = merge_pick(t["fields"], f, k)
-        _sq = lambda v: re.sub(r"\s+|(?<=\w),(?=\s)", "", str(v or "").lower())
-        _ws = lambda v: " ".join(str(v or "").replace(" ,", ",").split()).lower()
-        if pk == "tgt" and t["fields"].get(k) and _ws(t["fields"].get(k)) == _ws(f.get(k)):
+        pk = merge_pick(tf, f, k)
+        if pk == "tgt" and tf.get(k) and _ws(tf.get(k)) == _ws(f.get(k)):
             continue  # round 13: only extra spaces / capitals differ
-        if (
-            pk and t["fields"].get(k) and _sq(t["fields"].get(k)) == _sq(f.get(k))
-        ):  # round 14 (coordinator r6): words joined/split: shown, not hidden
+        # round 14 (coordinator r6): words joined/split: shown, not hidden
+        if pk and tf.get(k) and _sq(tf.get(k)) == _sq(f.get(k)):
             # v0.4.1 #5 (datamanager #5): the row says what the merge REALLY keeps (it said "kept: #703's" while this card's was used)
-            out.append(
-                {
-                    "field": k,
-                    "target": t["fields"].get(k) or "",
-                    "this": f.get(k) or "",
-                    "keep": pk,
-                    "why": "spacing" if pk == "tgt" else "fuller",
-                    "to_note": False,
-                }
-            )
+            row = {"why": "spacing" if pk == "tgt" else "fuller", "to_note": False}
+        elif pk:
+            # round 13 (coordinator r5 N3): the real reason the other value wins
+            why = ""
+            if pk == "src" and tf.get(k):
+                why = "fails_check" if _field_flagged(tf, k) else "fuller"
+            if k == "title":
+                to_note = (f.get(k) or "").lower() not in (tf.get(k) or "").lower()
+            else:
+                to_note = bool(tf.get(k))
+            row = {"why": why, "to_note": to_note and pk == "tgt"}
+        else:
             continue
-        if pk:
-            out.append(
-                {
-                    "field": k,
-                    "target": t["fields"].get(k) or "",
-                    "this": f.get(k) or "",
-                    "keep": pk,
-                    # round 13 (coordinator r5 N3): the real reason the other value wins
-                    "why": "fails_check"
-                    if pk == "src" and t["fields"].get(k) and _field_flagged(t["fields"], k)
-                    else ("fuller" if pk == "src" and t["fields"].get(k) else ""),
-                    "to_note": (
-                        k == "title"
-                        and (f.get(k) or "").lower() not in (t["fields"].get(k) or "").lower()
-                        or k != "title"
-                        and bool(t["fields"].get(k))
-                    )
-                    and pk == "tgt",
-                }
-            )
-    add = [x for x in f.get("emails") or [] if x not in (t["fields"].get("emails") or [])]
-    keep_, rep = email_replacements(
-        t["fields"], add, f
-    )  # round 11 (part-timer r4): the preview says REPLACE for a misread email
+        out.append({"field": k, "target": tf.get(k) or "", "this": f.get(k) or "", "keep": pk} | row)
+    add = [x for x in f.get("emails") or [] if x not in (tf.get("emails") or [])]
+    # round 11 (part-timer r4): the preview says REPLACE for a misread email
+    keep_, rep = email_replacements(tf, add, f)
     drop = [
         a_
         for a_ in add
         if not any(a_ == n_ for _, n_ in rep)
-        and (email_is_misread_copy(a_, keep_, t["fields"], f) or email_fails_check(a_, t["fields"], f))
+        and (email_is_misread_copy(a_, keep_, tf, f) or email_fails_check(a_, tf, f))
     ]
+    # round 13 (coordinator r5 N2)
     why_ = {
-        a_.lower(): (
-            "misread"
-            if email_is_misread_copy(a_, keep_, t["fields"], f) and (t["fields"].get("emails") or [])
-            else "fails_check"
-        )
+        a_.lower(): "misread" if email_is_misread_copy(a_, keep_, tf, f) and (tf.get("emails") or []) else "fails_check"
         for a_ in drop
-    }  # round 13 (coordinator r5 N2)
+    }
     return {
         "rows": out,
         "email_replace": [{"old": o_, "new": n_} for o_, n_ in rep],
@@ -5621,9 +5403,8 @@ def _cross_batch(c, f, cs, metas):
         }
 
     def em(fl):
-        return {
-            mctrade_sync.norm_email(e) for e in fl.get("emails") or [] if (e or "").strip()
-        }  # v0.4.9 #3: '+tag' ignored
+        # v0.4.9 #3: '+tag' ignored
+        return {mctrade_sync.norm_email(e) for e in fl.get("emails") or [] if (e or "").strip()}
 
     e0, p0, out = em(f), ph(f), []
     _sent = sent_ids()
@@ -5646,9 +5427,8 @@ def _cross_batch(c, f, cs, metas):
 
 
 def _req_ids(c, f2, cs, metas, body):
-    if (
-        body.get("keep_apart") == "all"
-    ):  # "none of these are the same person": every look-alike that isn't a duplicate scan
+    # "none of these are the same person": every look-alike that isn't a duplicate scan
+    if body.get("keep_apart") == "all":
         return {x["card_id"] for x in dupes(c | {"fields": f2}, cs, metas)["queue"] if not x["strong"]}
     if body.get("keep_apart"):
         return {int(x) for x in body["keep_apart"] if str(x).isdigit()}
@@ -5798,8 +5578,7 @@ SITE_TLDS = _P.KNOWN_TLDS | set(
 def plausible_site(w, emails=()):
     """Round 10 (skeptic R9-4): a website read from the back of a card is only filled in when its domain matches an email
     domain on the card, or it is a normal-looking domain with a known ending (OCR junk like 'wvw.c0m.xq' is dropped)."""
-    d = re.sub(r"^[a-z]+://", "", str(w or "").strip().lower()).split("/")[0].split(":")[0]
-    d = d[4:] if d.startswith("www.") else d
+    d = _site_domain(str(w or "").strip()).split(":")[0]
     if re.search(r"[^\x00-\x7f]", d):  # v0.4.7 #9: an IDN website ('www.müller.de') is checked as its punycode form
         try:
             d = d.encode("idna").decode("ascii")
@@ -5808,11 +5587,7 @@ def plausible_site(w, emails=()):
     if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", d):
         return False
     root = ".".join(d.split(".")[-2:])
-    if any(
-        (lambda ed: ed == root or ed.endswith("." + root))(str(e).lower().split("@")[-1])
-        for e in emails
-        if "@" in str(e)
-    ):
+    if _mail_on(root, emails):
         return True
     parts = d.split(".")
     name = parts[-2]
@@ -5826,14 +5601,14 @@ def plausible_site(w, emails=()):
 
 
 def site_matches_email(w, emails):
-    d = re.sub(r"^[a-z]+://", "", str(w or "").strip().lower()).split("/")[0]
-    d = d[4:] if d.startswith("www.") else d
-    root = ".".join(d.split(".")[-2:])
-    return bool(root) and any(
-        (lambda ed: ed == root or ed.endswith("." + root))(str(e).lower().rsplit("@", 1)[-1])
-        for e in emails
-        if "@" in str(e)
-    )
+    root = ".".join(_site_domain(str(w or "").strip()).split(".")[-2:])
+    return bool(root) and _mail_on(root, emails)
+
+
+def _mail_on(root, emails):
+    """An email whose domain is root or one of its subdomains."""
+    doms = (str(e).lower().rsplit("@", 1)[-1] for e in emails if "@" in str(e))
+    return any(ed == root or ed.endswith("." + root) for ed in doms)
 
 
 def _attach_back_write(cid, c0, r, name, initials, user):
@@ -5858,9 +5633,8 @@ def _attach_back_write(cid, c0, r, name, initials, user):
     if b.get("website") and not f.get("website"):
         em_ = list(f.get("emails") or []) + list(b.get("emails") or [])
         w_ = b["website"]
-        dom_ok = plausible_site(w_, em_) and (
-            any("@" in str(e) for e in em_) and site_matches_email(w_, em_) or not any("@" in str(e) for e in em_)
-        )
+        has_mail = any("@" in str(e) for e in em_)
+        dom_ok = plausible_site(w_, em_) and (not has_mail or site_matches_email(w_, em_))
         printed = re.sub(r"^(https?://)?(www\.)?", "", str(w_).lower()).split("/")[0] in txt_
         if not (dom_ok and printed):
             held["website"] = w_
@@ -5924,10 +5698,8 @@ def _other_person(f, b):
 
 @router.post("/api/cards-bulk")
 def bulk(request: Request, body: dict = Body(...)):
-    for k_ in (
-        "confirm_cross_batch",
-        "confirm_redecide",
-    ):  # round 11 (skeptic R10-2): only a real true confirms ("no" is not yes)
+    # round 11 (skeptic R10-2): only a real true confirms ("no" is not yes)
+    for k_ in ("confirm_cross_batch", "confirm_redecide"):
         if k_ in body:
             body[k_] = body[k_] is True
     with WRITE_LOCK, store.tx():
@@ -5946,9 +5718,8 @@ def _bulk(request, body):
     rv = user["initials"]
     if st not in ("pending", "approved", "rejected"):
         raise HTTPException(400, "bad status")
-    raw = body.get(
-        "ids"
-    )  # round 13 (skeptic r11 R11-2): a list of strict card ids (empty = nothing to do), all valid, no repeats; else 422 and nothing changes
+    # round 13 (skeptic r11 R11-2): a list of strict card ids (empty = nothing to do), all valid, no repeats; else 422 and nothing changes
+    raw = body.get("ids")
     if not isinstance(raw, list) or len(raw) > 5000:
         return JSONResponse({"error": "ids must be a list of card numbers.", "need": "bad_id"}, 422)
     ids = [strict_id(i, "ids entry") for i in raw]
@@ -5971,9 +5742,8 @@ def _bulk(request, body):
             },
             409,
         )
-    sb = body.get(
-        "batch"
-    )  # round 15 (newcomer r14 BLOCKER): a bulk action made from a one-batch queue only touches THAT batch
+    # round 15 (newcomer r14 BLOCKER): a bulk action made from a one-batch queue only touches THAT batch
+    sb = body.get("batch")
     if isinstance(sb, str) and sb and sb != "all":
         out_ = [i for i in ids if ((meta(i).get("batch") or "__none__") != sb)]
         if out_:
@@ -6005,9 +5775,8 @@ def _bulk(request, body):
         if c["status"] != "pending" and not body.get("confirm_redecide"):
             skipped.append({"id": i, "why": f"already {c['status']}"})
             continue
-        if (
-            st == "rejected" and c["status"] == "approved" and meta(i).get("exported")
-        ):  # v0.4.12 (review F3): the one-card rule
+        # v0.4.12 (review F3): the one-card rule
+        if st == "rejected" and c["status"] == "approved" and meta(i).get("exported"):
             skipped.append(
                 {
                     "id": i,
@@ -6021,9 +5790,8 @@ def _bulk(request, body):
             if _e:
                 skipped.append({"id": i, "why": "; ".join(dict.fromkeys(_e.values()))[:300]})
                 continue
-            ref = approval_check(
-                c, c["fields"], {"confirm_cross_batch": True}
-            )  # cross-batch look-alikes: approved, with a warning
+            # cross-batch look-alikes: approved, with a warning
+            ref = approval_check(c, c["fields"], {"confirm_cross_batch": True})
             if (
                 ref is not None
                 and json.loads(ref.body).get("need") == "crm_choice"
@@ -6034,8 +5802,8 @@ def _bulk(request, body):
                 log(i, _who(request), "mc_trade_choice", detail="create_new")
                 ref = approval_check(store.get(i), c["fields"], {"confirm_cross_batch": True})
             if ref is not None:  # say WHICH check stopped it (newcomer r6: the old reason was vague)
-                need = json.loads(ref.body).get("need")
-                oth = json.loads(ref.body).get("other")
+                rb = json.loads(ref.body)
+                need, oth = rb.get("need"), rb.get("other")
                 skipped.append(
                     {
                         "id": i,
@@ -6088,9 +5856,8 @@ def _bulk(request, body):
                 )
         todo.append(c)
     W_, S_ = _bulk_scrub(warnings, skipped, vis_)  # v0.4.6 #1: what a reviewer is TOLD (the audit keeps the real ids)
-    if (
-        body.get("dry_run") is True
-    ):  # round 14 (coordinator r6): everything the ONE confirmation dialog needs, nothing changed
+    # round 14 (coordinator r6): everything the ONE confirmation dialog needs, nothing changed
+    if body.get("dry_run") is True:
         return {
             "dry_run": True,
             "would_approve": [c["id"] for c in todo],
@@ -6113,6 +5880,7 @@ def _bulk(request, body):
             },
             409,
         )
+    done_ids = {c["id"] for c in todo}
     if todo:
         snapshot(
             [c["id"] for c in todo],
@@ -6133,7 +5901,6 @@ def _bulk(request, body):
                     ai_status="skipped",
                     ai_detail=json.dumps({"note": "the card was decided before the AI got to it"}),
                 )
-        done_ids = {c["id"] for c in todo}
         for w_ in warnings:
             if w_["id"] in done_ids:
                 log(
@@ -6142,7 +5909,6 @@ def _bulk(request, body):
                     "cross_batch_confirmed",
                     detail={"note": "bulk approve although " + w_["why"], "cards": w_["others"], "via": "bulk"},
                 )
-    done_ids = {c["id"] for c in todo}
     return {"updated": [c["id"] for c in todo], "skipped": S_, "warnings": [w_ for w_ in W_ if w_["id"] in done_ids]}
 
 
@@ -6178,12 +5944,9 @@ def archive(request: Request, body: dict = Body(...)):
     if user["role"] != "admin":
         return JSONResponse({"error": "Only an admin can archive a batch (see the privacy note)."}, 403)
     if not isinstance(b, str) or not b:
-        return JSONResponse(
-            {"error": "Choose the batch to archive (batch: its name)."}, 422
-        )  # fuzz 2026-10: batch: {} was a 500
+        # fuzz 2026-10: batch: {} was a 500
+        return JSONResponse({"error": "Choose the batch to archive (batch: its name)."}, 422)
     if b == "__all__":
-        if user["role"] != "admin":
-            return JSONResponse({"error": "Only an admin can clear all data."}, 403)
         if body.get("confirm") != "CLEAR":
             return JSONResponse({"error": "Type CLEAR (capital letters) to confirm archiving everything."}, 422)
         ids = [c["id"] for c in store.all_(None)]
@@ -6274,7 +6037,8 @@ def _undo_pick(user, batch, aid=None, peek=False):
         (aid,) if aid is not None else ()
     )
     for r in db().execute(q, args).fetchall():
-        if allow is not None and not (_undo_batches(r) and _undo_batches(r) <= allow):
+        bs = _undo_batches(r)
+        if allow is not None and not (bs and bs <= allow):
             continue
         if _undo_exported(r):
             if peek:
@@ -6302,9 +6066,8 @@ def undo_peek(request: Request, batch: str = ""):
         "batch": b,
         "age_min": max(0, int((time.time() - r["ts"]) // 60)),
     }
-    out["batch_label"] = (
-        (metas_one(b) if b else None) or b or ""
-    )  # v0.4.7 #5: the batch name for everyone (only your own actions are listed)
+    # v0.4.7 #5: the batch name for everyone (only your own actions are listed)
+    out["batch_label"] = (metas_one(b) if b else None) or b or ""
     out["short"] = re.sub(r"\bcards? #", "#", r["label"] or "")[:40]  # v0.4.8 #11: 'Approve #935' on the button
     out["batch_short"] = (out["batch_label"] or "").split(" · ")[0].strip()[:24]
     out["window_min"] = UNDO_WINDOW // 60
@@ -6339,14 +6102,27 @@ def _undo_exported(a):
     ]
 
 
+def _undo_refused(a, xp):
+    """Refuse action a because cards xp were exported after it, and mark it so it is never offered again (v0.4.4 #10)."""
+    with db() as c_:
+        c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
+    return JSONResponse(
+        {
+            "error": f"Can't undo: card {', '.join('#' + str(i) for i in xp)} was exported after this. Edit the card instead.",
+            "need": "exported",
+            "cards": xp,
+        },
+        409,
+    )
+
+
 @router.post("/api/undo")
 def undo(request: Request, body: dict = Body(default={})):
     user = request.state.user
     if not isinstance(body, dict):
         return JSONResponse({"error": "Send a JSON object."}, 422)
-    if (
-        "id" in body
-    ):  # round 11 (skeptic R10-3): a given id must be a real action number; it never falls back to "latest"
+    # round 11 (skeptic R10-3): a given id must be a real action number; it never falls back to "latest"
+    if "id" in body:
         aid = body["id"]
         try:
             aid = strict_id(aid, "id")  # round 13: same strict rule (2**63 used to give 500)
@@ -6369,20 +6145,11 @@ def undo(request: Request, body: dict = Body(default={})):
             {"error": "That action is in another batch. Open that batch to undo it.", "need": "wrong_batch"}, 409
         )
     if "id" in body:
-        a = _undo_pick(
-            user, batch_, aid
-        )  # v0.4.6 #2: a named action is checked for the batch and the 2-hour window too
-        if a is not None and _undo_exported(a):
-            with db() as c_:
-                c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
-            return JSONResponse(
-                {
-                    "error": f"Can't undo: card {', '.join('#' + str(i) for i in _undo_exported(a))} was exported after this. Edit the card instead.",
-                    "need": "exported",
-                    "cards": _undo_exported(a),
-                },
-                409,
-            )
+        # v0.4.6 #2: a named action is checked for the batch and the 2-hour window too
+        a = _undo_pick(user, batch_, aid)
+        xp = _undo_exported(a) if a is not None else []
+        if xp:
+            return _undo_refused(a, xp)
     else:
         a = _undo_pick(user, batch_)
     if not a:
@@ -6399,33 +6166,12 @@ def undo(request: Request, body: dict = Body(default={})):
     # the app disagree with that file silently. Refused: change it by hand (a later edit marks it for re-export).
     xp = _undo_exported(a)
     if xp:
-        with db() as c_:
-            c_.execute(
-                "UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"])
-            )  # v0.4.4 #10: never offered again
-        return JSONResponse(
-            {
-                "error": f"Can't undo: card {', '.join('#' + str(i) for i in xp)} was exported after this. Edit the card instead.",
-                "need": "exported",
-                "cards": xp,
-            },
-            409,
-        )
+        return _undo_refused(a, xp)
     with WRITE_LOCK:
-        xp = _undo_exported(
-            a
-        )  # v0.4.12 (review F5): again under the lock: an export that marked the cards while Undo waited counts
+        # v0.4.12 (review F5): again under the lock: an export that marked the cards while Undo waited counts
+        xp = _undo_exported(a)
         if xp:
-            with db() as c_:
-                c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
-            return JSONResponse(
-                {
-                    "error": f"Can't undo: card {', '.join('#' + str(i) for i in xp)} was exported after this. Edit the card instead.",
-                    "need": "exported",
-                    "cards": xp,
-                },
-                409,
-            )
+            return _undo_refused(a, xp)
         if any("after" not in s_ for s_ in snap):
             return JSONResponse(
                 {"error": "This can't be undone safely. Edit the card instead.", "need": "legacy_action"}, 409
