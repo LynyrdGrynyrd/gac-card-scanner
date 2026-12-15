@@ -415,9 +415,8 @@ def _merge_into(g, c, r, why):
             lost.append(f"{k}={g[2][k]}")
             g[2][k] = v
         elif k == "OrgName" and g[2][k] != v and _org(g[2][k]) == _org(v) and _glued(g[2][k]) > _glued(v):
-            g[2][k] = (
-                v  # round 12 (mctrade F4): same organization, the newer card has a typo ("Hughes& Partners"): keep the clean spelling
-            )
+            # round 12 (mctrade F4): same organization, the newer card has a typo ("Hughes& Partners"): keep the clean spelling
+            g[2][k] = v
         elif g[2][k] != v and k not in ("AffCode1", "MemberSince"):
             lost.append(f"{k}={v}")
     return f"{why} card #{g[0]['id']}: its extra details were added to that row (the newest decision wins)" + (
