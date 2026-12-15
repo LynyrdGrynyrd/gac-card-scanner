@@ -1,7 +1,7 @@
 """Build the portable pilot zip next to the project folder: ../gac-card-scanner-pilot.zip
 Excludes the virtualenv, databases, card photos, export copies, certificates, QA backups and caches."""
 
-import os, sys, zipfile, fnmatch, stat
+import os, sys, zipfile, fnmatch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NAME = "gac-card-scanner-pilot"
