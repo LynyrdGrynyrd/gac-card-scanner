@@ -197,10 +197,10 @@ def content_problems(f):
     )
     for k, v in vals:
         v = str(v or "")
-        dec = decoded(v)
-        nm = k.replace("_", " ").rstrip("s") if k in LIST_KEYS + ("phones",) else k.replace("_", " ")
         if k in out or not v:
             continue
+        dec = decoded(v)
+        nm = k.replace("_", " ").rstrip("s") if k in LIST_KEYS + ("phones",) else k.replace("_", " ")
         if TAG.search(dec) or (dec != v and re.search(r"[<>]", dec)):
             out[k] = f"{nm} contains HTML code ({v[:30]})"
         elif k not in ("social", "note") and (looks_formula(v) or looks_formula(dec)):
@@ -223,9 +223,10 @@ def phone(n, style="gac"):
     d = re.sub(r"\D", "", core)
     if len(d) == 11 and d[0] == "1":
         d = d[1:]
-    if len(d) == 10 and not core.strip().startswith("+") or (len(d) == 10 and core.strip().startswith("+1")):
+    cs = core.strip()
+    if len(d) == 10 and (not cs.startswith("+") or cs.startswith("+1")):
         out = f"+1{d}" if style == "e164" else f"{d[:3]}-{d[3:6]}-{d[6:]}"
-    elif core.strip().startswith("+") and d:
+    elif cs.startswith("+") and d:
         out = "+" + re.sub(r"\D", "", core)
         if style != "e164":  # round 17 (mctrade r16): the same '+44 20 7946 0958' form as the CSV, in the xlsx too
             try:
@@ -485,7 +486,12 @@ def classify(c, action, hard, crm_real, updates_on, look):
         return UPDATE, f"update of MC Trade profile {pid}", str(pid)
     if crm_real and (em or strong or name):
         ids = list(dict.fromkeys([*em, *strong, *name]))
-        why = "same email" if em else "same name and phone/company" if strong else "same name"
+        if em:
+            why = "same email"
+        elif strong:
+            why = "same name and phone/company"
+        else:
+            why = "same name"
         if len(em) > 1:
             return (
                 REVIEW,
@@ -540,10 +546,11 @@ def build(
     for c in cards:
         r = row(c["fields"], affcode, style)
         cat, why, pid = classify(c, action(c), hard_errors(c["fields"]), crm_real, updates_on, crm_look)
-        if cat != NEW and cat != UPDATE:
+        if cat not in (NEW, UPDATE):
             if not crm_real and action(c) == "update_existing":
                 h = crm_hint(c)
-                why += f" (sample-data hint: {h})" if h else ""
+                if h:
+                    why += f" (sample-data hint: {h})"
                 possible.append(c["id"])
             elif cat == REVIEW:
                 review.append(c["id"])
@@ -606,7 +613,7 @@ def build(
     upd = [(g[0], g[2]) for g in ugroups.values()]
     names = {canonical(h) for h in hdr if h}
     unknown = [h for h in hdr if h and not canonical(h)]
-    unused = sorted({v for v in IND.values()} - names)
+    unused = sorted(set(IND.values()) - names)
     return {
         "headers": hdr,
         "source": source,
