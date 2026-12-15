@@ -8,6 +8,7 @@ import os, re, json, html, unicodedata
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 from . import paths
+from .mctrade_sync import name_key
 TEMPLATE_XLSX = os.environ.get("MCTRADE_TEMPLATE", paths.data("mctrade_template.xlsx"))
 COLMAP = os.path.join(ROOT, "mctrade-dryrun", "column_map.json")
 FALLBACK = ["ProfileID", "OrgName", "Address1", "Address2", "City", "State", "Zip", "WorkPhone", "Fax", "Email", "Website", "IndPrefix",
@@ -153,25 +154,21 @@ def split_address(a):
 
 ROLE = {"info", "sales", "office", "admin", "contact", "hello", "support", "team", "mail", "enquiries", "inquiries", "general",
         "reception", "frontdesk", "service", "billing", "accounts", "marketing", "hr", "jobs", "careers", "events", "noreply", "no-reply"}
-def _nm(s):
-    """Unicode-aware name key: accents folded (José = Jose), non-Latin letters kept (two Chinese names stay different)."""
-    s = unicodedata.normalize("NFKD", str(s or "")).casefold()
-    return " ".join("".join(ch for ch in s if ch.isalnum() or ch.isspace()).split())
-def _org(s): return _nm(s).replace(" ", "")
+def _org(s): return name_key(s).replace(" ", "")
 def personal_emails(f):
     return {e.strip().lower() for e in f.get("emails") or [] if "@" in e and e.split("@")[0].strip().lower() not in ROLE}
 def _phones(f): return {re.sub(r"\D", "", p.get("number") or "")[-10:] for p in f.get("phones") or []} - {""}
 def _identity(a, b):
     """Same last name + same personal email + same phone + same company: one person even when the first names differ
     (nickname / variant: 'Zeb' and 'Zebulon' Quarrington, mctrade-r4 R4-1)."""
-    la, lb = _nm(a.get("last_name")), _nm(b.get("last_name"))
+    la, lb = name_key(a.get("last_name")), name_key(b.get("last_name"))
     return (bool(la) and la == lb and bool(personal_emails(a) & personal_emails(b)) and bool(_phones(a) & _phones(b))
             and bool(_org(a.get("company"))) and _org(a.get("company")) == _org(b.get("company")))
 def same_person(a, b):
     """Same name (Unicode-aware) AND something that ties them: a shared personal email or phone, or the same company when
     they don't both have (different) personal emails. A shared role mailbox (info@, sales@ ...) alone never makes two people one.
     Round 7: also the same last name + personal email + phone + company with a different first name (nickname)."""
-    na, nb = _nm(f"{a.get('first_name','')} {a.get('last_name','')}"), _nm(f"{b.get('first_name','')} {b.get('last_name','')}")
+    na, nb = name_key(f"{a.get('first_name','')} {a.get('last_name','')}"), name_key(f"{b.get('first_name','')} {b.get('last_name','')}")
     if na and nb and na != nb and _identity(a, b): return True
     if not na or na != nb: return False
     ea, eb = personal_emails(a), personal_emails(b)
@@ -182,7 +179,7 @@ def identical(a, b):
     """Same name + same personal email + same phone + same company: one person, whatever a 'different people' click said.
     Round 21 (mctrade-admin r20 H1): the same full name AND the same personal email or phone is one person too, even when the
     company is spelled differently ('Coffee Co.' vs 'Coffee Company'): one row, never two."""
-    na, nb = _nm(f"{a.get('first_name','')} {a.get('last_name','')}"), _nm(f"{b.get('first_name','')} {b.get('last_name','')}")
+    na, nb = name_key(f"{a.get('first_name','')} {a.get('last_name','')}"), name_key(f"{b.get('first_name','')} {b.get('last_name','')}")
     if na and na == nb and " " in na and (personal_emails(a) & personal_emails(b) or _phones(a) & _phones(b)): return True
     return _identity(a, b)
 
@@ -206,7 +203,7 @@ def _merge_into(g, c, r, why):
     for k, v in r.items():
         if not v: continue
         if not g[2].get(k): g[2][k] = v
-        elif k == "IndTitle" and len(v) > len(g[2][k]) and _nm(g[2][k]) in _nm(v):   # 'Regional Head Groundskeeper' beats 'Head Groundskeeper'
+        elif k == "IndTitle" and len(v) > len(g[2][k]) and name_key(g[2][k]) in name_key(v):   # 'Regional Head Groundskeeper' beats 'Head Groundskeeper'
             lost.append(f"{k}={g[2][k]}"); g[2][k] = v
         elif k == "OrgName" and g[2][k] != v and _org(g[2][k]) == _org(v) and _glued(g[2][k]) > _glued(v):
             g[2][k] = v   # round 12 (mctrade F4): same organization, the newer card has a typo ("Hughes& Partners"): keep the clean spelling

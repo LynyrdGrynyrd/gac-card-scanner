@@ -108,7 +108,7 @@ def same_names(sel, contacts_from=None):
     if rows:
         have = {}
         for r in rows:
-            n = re.sub(r"\s+", " ", (r.get("name") or f"{r.get('first_name','')} {r.get('last_name','')}").strip().lower())
+            n = mctrade_sync.name_key(r.get("name") or f"{r.get('first_name','')} {r.get('last_name','')}")
             if n: have.setdefault(n, []).append(str(r.get("profile_id") or r.get("id") or ""))
         for n, ids in by.items():
             if n in have: out.append({"name": n.title(), "cards": ids, "with": "contacts", "profiles": have[n][:5]})
@@ -151,7 +151,7 @@ def strict_profile_id(c, existing=None):
     existing = existing if existing is not None else crm_source.real()
     if existing is None: return None      # round 7: never a Profile ID from SAMPLE data
     for m_ in U._crm_index(existing).match(c["fields"]):
-        exact_name = mctrade_sync._nname(m_["name"]) == mctrade_sync._nname(f"{c['fields'].get('first_name','')} {c['fields'].get('last_name','')}")
+        exact_name = mctrade_sync.name_key(m_["name"]) == mctrade_sync.name_key(f"{c['fields'].get('first_name','')} {c['fields'].get('last_name','')}")
         if "email exact" in m_["why"] or (exact_name and "phone exact" in m_["why"] and m_["score"] >= 0.5): sure.append(m_["profile_id"])
     sure = list(dict.fromkeys(sure))
     return sure[0] if len(sure) == 1 else None
@@ -160,12 +160,12 @@ def crm_look(c, existing=None):
     """Round 8: everything classify() needs about one card vs the REAL MC Trade contacts (see mctrade_export.classify)."""
     existing = existing if existing is not None else crm_source.real()
     if existing is None: return {}
-    f = c["fields"]; nm = mctrade_sync._nname(f"{f.get('first_name','')} {f.get('last_name','')}")
+    f = c["fields"]; nm = mctrade_sync.name_key(f"{f.get('first_name','')} {f.get('last_name','')}")
     byid = U._crm_index(existing).byid
     cem = {e.strip().lower() for e in f.get("emails") or [] if (e or "").strip()}
     email, strong, name = [], [], []
     for m_ in U._crm_index(existing).match(f):
-        pid = str(m_["profile_id"]); exact = bool(nm) and mctrade_sync._nname(m_["name"]) == nm
+        pid = str(m_["profile_id"]); exact = bool(nm) and mctrade_sync.name_key(m_["name"]) == nm
         if "email exact" in m_["why"]: email.append(pid); strong.append(pid)
         elif exact and ("phone exact" in m_["why"] or any(w.startswith("org~") for w in m_["why"])): strong.append(pid)
         elif exact: name.append(pid)
@@ -185,7 +185,7 @@ def _note(c):
 CHANGED_WHY = "Edited after export, so it is not in this file unless an admin includes it."   # v0.4.9 #6: one wording
 REPEAT_WHY = "Already exported, so it is not in this file."
 CSV_ONLY = "Sent before only in a contacts list (CSV), not to MC Trade."
-def _nm(s): return re.sub(r"[^a-z0-9]+", "", mctrade_sync.fold(str(s or "")).lower())
+def _nm(s): return mctrade_sync.name_key(s).replace(" ", "")   # the stored form has no spaces
 def person_keys(first, last, company, emails):
     """v0.4.8 #2: one person = the same email, or the same first + last name at the same company.
     v0.4.9 #3: case, punctuation, a '+tag' in the email and company suffixes (Co / Co. / Company / Inc / LLC ...) are ignored."""
@@ -201,6 +201,16 @@ def _canon(k):
     return k
 def card_keys(c):
     f = c["fields"]; return person_keys(f.get("first_name"), f.get("last_name"), f.get("company"), f.get("emails") or [])
+def keys_of(cards):
+    """-> has(k): a stored key, in any form a version stored it, is one of these cards' keys (delete on request). Before
+    2026-12 the name part kept only a-z and 0-9 ('Łukasz' was stored as 'ukasz'), so that form is looked for too (knot 5)."""
+    ks = set()
+    for c in cards:
+        f = c["fields"]; ks |= card_keys(c)
+        nm = re.sub(r"[^a-z0-9]+", "", mctrade_sync.fold(f"{f.get('first_name') or ''}{f.get('last_name') or ''}").lower())
+        co = mctrade_sync.norm_company(str(f.get("company") or ""))
+        if nm and co: ks.add("n:" + nm + "|" + co)
+    return lambda k: k in ks or _canon(k) in ks
 _PEOPLE_CACHE = {}
 _IDX_CACHE = {"sig": None, "val": None}
 def forget_people():
@@ -233,16 +243,17 @@ def import_index():
         if r["people"]:
             try: keys = {_canon(k) for k in json.loads(r["people"])}
             except Exception: keys = None
-        if keys is None:
-            if r["id"] in _PEOPLE_CACHE: keys = _PEOPLE_CACHE[r["id"]]
-            else:
+        if keys is None or r["stored"]:
+            if r["id"] not in _PEOPLE_CACHE:
                 p = os.path.join(U.EXP, r["stored"]) if r["stored"] else ""
-                try: keys = _file_people(p) if p and os.path.isfile(p) else None
-                except Exception: keys = None
-                if keys is None:
+                try: fk = _file_people(p) if p and os.path.isfile(p) else None
+                except Exception: fk = None
+                if fk is None and keys is None:
                     if cs is None: cs = {c["id"]: c for c in store.all_()}
-                    keys = set().union(*[card_keys(cs[i]) for i in ids if i in cs]) if cs else set()
-                _PEOPLE_CACHE[r["id"]] = keys
+                    fk = set().union(*[card_keys(cs[i]) for i in ids if i in cs]) if cs else set()
+                _PEOPLE_CACHE[r["id"]] = fk
+            # knot 5: the stored file gives today's keys, so a name an older version's key cut short ('Łukasz' -> 'ukasz') is found
+            keys = (keys or set()) | (_PEOPLE_CACHE[r["id"]] or set())
         if not r["people"] and keys:   # before v0.4.8 card_ids also listed cards left out of the file: keep only the people in it
             if cs is None: cs = {c["id"]: c for c in store.all_()}
             ids = [i for i in ids if i not in cs or not card_keys(cs[i]) or card_keys(cs[i]) & keys]

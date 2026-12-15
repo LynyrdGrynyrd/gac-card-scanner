@@ -308,7 +308,7 @@ EMAIL = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}$")
 def _digits(s): return re.sub(r"\D", "", s or "")
 def phone_ok(n): return 10 <= len(_digits(n)) <= 15
 
-def _nm(f): return re.sub(r"\s+", " ", f"{(f or {}).get('first_name','')} {(f or {}).get('last_name','')}".strip().lower())
+def _nm(f): return mctrade_sync.name_key(f"{(f or {}).get('first_name','')} {(f or {}).get('last_name','')}")
 def validate(f):
     err = {}
     if not (f.get("first_name") or "").strip():
@@ -2952,9 +2952,8 @@ def _attach_back_write(cid, c0, r, name, initials, user):
 def _other_person(f, b):
     """The back names a different person (both sides have a last name and they differ), or a different company with
     no name in common. A plain back (logo, services list) never counts as another person."""
-    from . import mctrade_export as mx
-    fl, bl = mx._nm(f.get("last_name")), mx._nm(b.get("last_name"))
-    ff, bf = mx._nm(f.get("first_name")), mx._nm(b.get("first_name"))
+    fl, bl = mctrade_sync.name_key(f.get("last_name")), mctrade_sync.name_key(b.get("last_name"))
+    ff, bf = mctrade_sync.name_key(f.get("first_name")), mctrade_sync.name_key(b.get("first_name"))
     if bl and fl and bl != fl: return True
     if bf and ff and bl and bf != ff and bf[:1] != ff[:1]: return True
     return False

@@ -95,12 +95,12 @@ def _hard_delete(cid, user):
                 x.execute("UPDATE exports SET stored=NULL WHERE id=?", (e["id"],)); removed_exports += 1
         # v0.4.12 (review F2): the person's match keys (email, name|company) in the MC Trade export records, and drafts of the card.
         # A key another card of the same export also has stays (it is that person's too).
-        mine = exporting.card_keys(c)
+        mine = exporting.keys_of([c])
         for e in x.execute("SELECT id, card_ids, people FROM exports WHERE people IS NOT NULL").fetchall():
             ppl = json.loads(e["people"] or "[]")
-            if not mine & set(ppl): continue
-            others = set().union(*[exporting.card_keys(o) for o in (store.get(i) for i in json.loads(e["card_ids"] or "[]") if i != cid) if o])
-            x.execute("UPDATE exports SET people=? WHERE id=?", (json.dumps([k for k in ppl if k not in mine or k in others]), e["id"]))
+            if not any(map(mine, ppl)): continue
+            others = exporting.keys_of([o for o in (store.get(i) for i in json.loads(e["card_ids"] or "[]") if i != cid) if o])
+            x.execute("UPDATE exports SET people=? WHERE id=?", (json.dumps([k for k in ppl if not mine(k) or others(k)]), e["id"]))
         x.execute("DELETE FROM drafts WHERE card_id=?", (cid,))
         # the audit rows are part of the same transaction: no delete without its record, no record without the delete
         x.execute("INSERT INTO card_history(card_id,ts,reviewer,action,from_status,to_status,detail) VALUES(?,?,?,?,?,?,?)",

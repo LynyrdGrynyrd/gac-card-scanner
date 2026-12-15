@@ -97,3 +97,79 @@ def test_health_reports_memory_on_every_system(env):
     from fastapi.testclient import TestClient
     r = TestClient(app.main.app).get("/health").json()["rss_mb"]
     assert isinstance(r, int) and r > 0, r
+
+def test_one_name_key():
+    """Knot 5: four 'same name' rules had drifted apart (José = Jose in some and not others, Łukasz lost its ł in two,
+    a name in Chinese had no name at all in the MC Trade match). One rule now, mctrade_sync.name_key, used by every check."""
+    from app import exporting, mctrade_export, mctrade_sync as S, ui
+    k = S.name_key
+    assert k("José  GARCÍA") == k("jose garcia") == "jose garcia" and k(None) == ""
+    assert k("Straße") == k("strasse") and k("O'Brien") == k("OBrien") and k("Łukasz") == "łukasz" and k("王伟") != k("李伟")
+    assert not hasattr(mctrade_export, "_nm") and not hasattr(S, "_nname")
+    assert ui._nm({"first_name": "José", "last_name": "O'Brien"}) == ui._nm({"first_name": "Jose", "last_name": "OBrien"})
+    co = {"company": "Knot Five Co"}
+    assert exporting.card_keys({"fields": {"first_name": "Łukasz", "last_name": "Nowak"} | co}) != exporting.card_keys({"fields": {"first_name": "Ukasz", "last_name": "Nowak"} | co})
+    crm = [{"profile_id": "K5", "first_name": "王", "last_name": "伟", "organization": "", "phone": "", "email": ""}]
+    assert [m["profile_id"] for m in S.match({"first_name": "王", "last_name": "伟"}, crm)] == ["K5"]
+    assert S.match({"first_name": "李", "last_name": "伟"}, crm) == []
+
+def test_plain_names_keep_their_keys():
+    """Knot 5: export records store name keys. For a name in plain ASCII the key is byte-identical before and after, so
+    'already exported' is unchanged for it; a name of letters and spaces also keeps its hint and MC Trade keys."""
+    import json, re
+    from app import exporting, mctrade_sync as S, ui
+    old_stored = lambda s: re.sub(r"[^a-z0-9]+", "", S.fold(s).lower())   # the rules before 2026-12, kept here as the reference
+    old_hint = lambda s: re.sub(r"\s+", " ", s.strip().lower())
+    old_crm = lambda s: " ".join(re.sub(r"[^a-z ]", "", S.fold(s).lower()).split())
+    names = [(f["first_name"], f["last_name"]) for p in ("ground_truth.json", "synth2_gt.json")
+             for f in json.load(open(os.path.join(ROOT, "tests", p), encoding="utf-8")).values()]
+    stored = [(a, b) for a, b in names if f"{a}{b}".isascii()]
+    plain = [(a, b) for a, b in names if re.fullmatch(r"[A-Za-z ]+", f"{a} {b}")]
+    assert len(names) == 57 and len(stored) == 57 and len(plain) >= 50, (len(names), len(stored), len(plain))
+    for a, b in stored: assert exporting._nm(f"{a}{b}") == old_stored(f"{a}{b}"), (a, b)
+    for a, b in plain: assert ui._nm({"first_name": a, "last_name": b}) == old_hint(f"{a} {b}") == S.name_key(f"{a} {b}") == old_crm(f"{a} {b}"), (a, b)
+
+def _old_export(ui, people, card_ids=(), stored=None):
+    import json, time
+    with ui.db() as x:
+        return x.execute("INSERT INTO exports(ts, username, kind, filename, card_ids, stored, people) VALUES(?,?,?,?,?,?,?)",
+                         (time.time(), "admin", "xlsx", stored or "knot5.xlsx", json.dumps(list(card_ids)), stored, json.dumps(people))).lastrowid
+
+def test_old_export_record_finds_a_cut_short_name_through_its_file(env):
+    """Knot 5: a record written before 2026-12 stored 'Łukasz Nowak' as 'n:ukasznowak|...', and today's key keeps the ł.
+    The record is not rewritten; while its stored file exists, the file's rows give today's keys."""
+    import json
+    from openpyxl import Workbook
+    from test_app import mk
+    from app import exporting
+    ui, st = env["ui"], env["store"]
+    cid = mk(ui, st, first_name="Łukasz", last_name="Nowak", company="Knot Five Works", emails=[])
+    fn = "knot5-before-2026-12.xlsx"; wb = Workbook(); ws = wb.active
+    ws.append(["IndFirstName", "IndLastName", "OrgName", "IndEmail"]); ws.append(["Łukasz", "Nowak", "Knot Five Works", ""])
+    wb.save(os.path.join(ui.EXP, fn)); wb.close()
+    eid = _old_export(ui, ["n:ukasznowak|knotfiveworks"], stored=fn)
+    try:
+        ex, own = exporting.sent_record(st.get(cid), {})
+        assert ex and ex["id"] == eid and not own
+        assert json.loads(ui.db().execute("SELECT people FROM exports WHERE id=?", (eid,)).fetchone()["people"]) == ["n:ukasznowak|knotfiveworks"]
+    finally:
+        with ui.db() as x: x.execute("DELETE FROM exports WHERE id=?", (eid,))
+        os.remove(os.path.join(ui.EXP, fn)); exporting.forget_people()   # the exports id can be reused
+
+def test_delete_on_request_removes_old_form_keys(env):
+    """Knot 5: delete on request finds the person's keys in export records in every form a version stored: today's, the
+    one before 2026-12 ('Łukasz' as 'ukasz') and the raw one before v0.4.9. Keys of the record's other cards stay."""
+    import json
+    from test_app import mk
+    from app import exporting
+    ui, st, adm = env["ui"], env["store"], env["adm"]
+    cid = mk(ui, st, first_name="Łukasz", last_name="Kowal", company="Knot Five Delete Co", emails=["lk@knot5d.example"])
+    oth = mk(ui, st, first_name="Zofia", last_name="Kowal", company="Knot Five Delete Co", emails=["zk@knot5d.example"])
+    keep = ["e:zk@knot5d.example", "n:zofiakowal|knotfivedelete"]
+    eid = _old_export(ui, ["n:ukaszkowal|knotfivedelete", "n:łukaszkowal|knotfivedelete", "e:LK+old@Knot5D.example"] + keep, card_ids=[cid, oth])
+    try:
+        assert adm.post(f"/api/admin/cards/{cid}/delete", json={"confirm": cid}).status_code == 200
+        assert json.loads(ui.db().execute("SELECT people FROM exports WHERE id=?", (eid,)).fetchone()["people"]) == keep
+    finally:
+        with ui.db() as x: x.execute("DELETE FROM exports WHERE id=?", (eid,))
+        exporting.forget_people()
