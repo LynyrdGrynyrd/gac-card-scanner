@@ -744,6 +744,18 @@ def _crm_index(rows):
     with _CRM_IXL:
         if _CRM_IX["rows"] is not rows: _CRM_IX.update(rows=rows, ix=mctrade_sync.Index(rows))
         return _CRM_IX["ix"]
+_CRM_NM = {"rows": None, "names": None}
+def _crm_names(rows):
+    """Contacts by _nm (first + last name) for the same-name hint, rebuilt like _crm_index: the list is held and compared
+    by identity (an id() key could match a later list that reuses a freed list's id, and serve a removed file's names)."""
+    with _CRM_IXL:
+        if _CRM_NM["rows"] is not rows:
+            names = {}
+            for rr in rows:
+                n = _nm(rr)
+                if n: names.setdefault(n, []).append(rr)
+            _CRM_NM.update(rows=rows, names=names)
+        return _CRM_NM["names"]
 def dupes(c, others, metas):
     f = c["fields"]; m = metas.get(c["id"]) or {}
     _crm_rows, _crm_sample = crm_source.rows_for_hints()
@@ -1006,12 +1018,7 @@ def attention(c, d, cards=None, names=None):
         if twins: r.append({"code": "same_name", "field": "name", "text": "Same first and last name as " + ", ".join(["card " + ", ".join("#" + str(x["id"]) for x in tv[:5])] * bool(tv) + [plural(th, "card") + " " + _ob(th)] * bool(th)) + ": MC Trade may merge them. Check they are different people."})
         rows = crm_source.real()
         if rows:
-            if not hasattr(attention, "_crm_names") or attention._crm_key != id(rows):
-                attention._crm_names = {}; attention._crm_key = id(rows)
-                for rr in rows:
-                    n = re.sub(r"\s+", " ", f"{rr.get('first_name','')} {rr.get('last_name','')}".strip().lower())
-                    if n: attention._crm_names.setdefault(n, []).append(rr)
-            hits = attention._crm_names.get(nm) or []
+            hits = _crm_names(rows).get(nm) or []
             if hits and not d.get("crm_action"):
                 r.append({"code": "same_name", "field": "name", "text": f"Same first and last name as MC Trade contact {hits[0].get('first_name')} {hits[0].get('last_name')} (profile {hits[0].get('profile_id')}): confirm they are different people before exporting as new"})
     return r

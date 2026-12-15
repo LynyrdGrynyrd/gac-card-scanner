@@ -19,3 +19,21 @@ def test_dryrun_reads_the_check_column(tmp_path):
     assert out.returncode == 0, out.stderr
     md = open(tmp_path / "o" / "t" / "match_report.md", encoding="utf-8").read()
     assert "Scanner flagged this card: APPROVED ANYWAY by DT: mobile smudged" in md, md
+
+def test_contacts_name_hint_follows_the_loaded_list(env, monkeypatch):
+    """Knot 3: the same-name hint cached the MC Trade contacts under id(list) without holding the list, so a later list
+    that reused a freed list's id got the old names (people from a removed contacts file). Forcing equal ids shows it."""
+    from test_app import mk
+    from app import crm_source
+    ui, store = env["ui"], env["store"]
+    cid = mk(ui, store, first_name="Quintus", last_name="Marlowe", emails=["qm@knot3.example"], company="Knot Three Co")
+    def hint(rows):
+        monkeypatch.setattr(crm_source, "real", lambda: rows)
+        c = store.get(cid); d = ui.dupes(c, *ui._active())
+        return " ".join(x["text"] for x in ui.attention(c, d) if x["code"] == "same_name")
+    row = {"organization": "Elsewhere Ltd", "email": "q@elsewhere.example", "phone": ""}
+    old = [row | {"profile_id": "A-1", "first_name": "Quintus", "last_name": "Marlowe"}]
+    new = [row | {"profile_id": "B-2", "first_name": "Quintus", "last_name": "Marlowe"}]
+    monkeypatch.setattr(ui, "id", lambda o: 1, raising=False)   # every list gets the same id(), as a recycled one can
+    assert "profile A-1" in hint(old)
+    h = hint(new); assert "profile B-2" in h and "A-1" not in h, h
