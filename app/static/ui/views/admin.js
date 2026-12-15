@@ -124,14 +124,18 @@ async function loadAdmin() {
     call("/api/admin/mctrade-template")
       .then(t => {
         ADMV.tpl = t.version;
-        $("#sTpl").innerHTML =
-          (t.present
-            ? `<span class="chip ok">GAC template</span> ${t.columns.filter(Boolean).length} columns${t.unknown.length ? " · left blank: " + esc(t.unknown.join(", ")) : ""}`
-            : `<span class="chip low">Default columns</span> Upload GAC's template before the first real import.`) +
-          ` <span title="Version ${esc(t.version)}">` +
-          (t.last_change ? `· changed by ${esc(t.last_change.by)}, ${esc(t.last_change.at)}` : "") +
-          "</span>";
+        return t;
       })
+      .then(
+        t =>
+          ($("#sTpl").innerHTML =
+            (t.present
+              ? `<span class="chip ok">GAC template</span> ${t.columns.filter(Boolean).length} columns${t.unknown.length ? " · left blank: " + esc(t.unknown.join(", ")) : ""}`
+              : `<span class="chip low">Default columns</span> Upload GAC's template before the first real import.`) +
+            ` <span title="Version ${esc(t.version)}">` +
+            (t.last_change ? `· changed by ${esc(t.last_change.by)}, ${esc(t.last_change.at)}` : "") +
+            "</span>"),
+      )
       .catch(() => {});
     $("#sTplFile").onchange = async e => {
       const fd = fileForm(e, ADMV.tpl);

@@ -4227,19 +4227,18 @@ def counts(request: Request, batch: str = ""):
             if c_ and not (meta(c_["id"]) or {}).get("archived"):
                 out["batch"][c_["status"]] = out["batch"].get(c_["status"], 0) + 1
                 out["batch"]["all"] += 1
-    # pending, not archived, among your own cards with no batch
-    nob_pending = (
-        sum(
+
+    def nob_pending():
+        """Pending, not archived, among your own cards with no batch. Read afresh at each use."""
+        return sum(
             1
-            for c_ in (store.get(i) for i in nob)
+            for c_ in (store.get(i) for i in (nob or []))
             if c_ and c_["status"] == "pending" and not (meta(c_["id"]) or {}).get("archived")
         )
-        if nob
-        else 0
-    )
+
     # v0.4.7 #8: the badge = the pending cards in the batch list (your batches + your cards with no batch)
     if sc_ and nob:
-        out["mine_pending"] += nob_pending
+        out["mine_pending"] += nob_pending()
     if sc_:  # v0.4.8 #7: a reviewer's badge = the pending cards of the ONE batch the queue shows (that batch, else the newest own one)
         out["own_pending"] = out["mine_pending"]
         bb_ = batch if batch and batch != "\x00" and (batch in mine or batch == "__none__") else None
@@ -4254,7 +4253,7 @@ def counts(request: Request, batch: str = ""):
             )
             bb_ = r_[0] if r_ else None
         if bb_ == "__none__":
-            out["mine_pending"] = nob_pending
+            out["mine_pending"] = nob_pending()
         elif bb_:
             out["mine_pending"] = next((r["n"] for r in rows if r["b"] == bb_ and r["s"] == "pending"), 0)
         else:
@@ -6148,9 +6147,17 @@ def undo(request: Request, body: dict = Body(default={})):
     if "id" in body:
         # v0.4.6 #2: a named action is checked for the batch and the 2-hour window too
         a = _undo_pick(user, batch_, aid)
-        xp = _undo_exported(a) if a is not None else []
-        if xp:
-            return _undo_refused(a, xp)
+        if a is not None and _undo_exported(a):
+            with db() as c_:
+                c_.execute("UPDATE actions SET refused=? WHERE id=?", (time.time(), a["id"]))
+            return JSONResponse(
+                {
+                    "error": f"Can't undo: card {', '.join('#' + str(i) for i in _undo_exported(a))} was exported after this. Edit the card instead.",
+                    "need": "exported",
+                    "cards": _undo_exported(a),
+                },
+                409,
+            )
     else:
         a = _undo_pick(user, batch_)
     if not a:

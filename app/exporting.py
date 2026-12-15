@@ -41,13 +41,17 @@ def _export_set(status, batch=""):
         if batch:
             d["open"] = [x for x in d["open"] if x["card_id"] in inb]
         # round 15 (reviewer r14): rejected look-alikes stay as review hints but never block an export
-        clash = [x for x in d["open"] if (store.get(x["card_id"]) or {}).get("status") != "rejected"]
+        clash = [x["card_id"] for x in d["open"] if (store.get(x["card_id"]) or {}).get("status") != "rejected"]
         if clash:
             probs.append(
                 {
                     "id": c["id"],
-                    "with": [x["card_id"] for x in clash],
-                    "strong": [x["card_id"] for x in clash if x.get("strong")],
+                    "with": clash,
+                    "strong": [
+                        x["card_id"]
+                        for x in d["open"]
+                        if x.get("strong") and (store.get(x["card_id"]) or {}).get("status") != "rejected"
+                    ],
                     "batch": mm(c).get("batch_label") or mm(c).get("batch") or "",
                 }
             )
