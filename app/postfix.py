@@ -26,6 +26,11 @@ def _d(s):
     return re.sub(r"\D", "", s or "")
 
 
+def _no_ext(num):
+    """The digits of a phone number without its extension."""
+    return _d(re.split(r"(?i)\b(ext|x)\b", num)[0])
+
+
 def _ed(a, b):
     if abs(len(a) - len(b)) > 2:
         return 9
@@ -66,11 +71,9 @@ def apply(f: dict) -> dict:
     # 2. the same number twice, once with an extension: keep the one with the extension
     out = []
     for p in phones:
-        d = _d(re.split(r"(?i)\b(ext|x)\b", p.get("number", ""))[0])
+        d = _no_ext(p.get("number", ""))
         if any(
-            q is not p
-            and _d(re.split(r"(?i)\b(ext|x)\b", q.get("number", ""))[0]) == d
-            and len(_d(q["number"])) > len(_d(p["number"]))
+            q is not p and _no_ext(q.get("number", "")) == d and len(_d(q["number"])) > len(_d(p["number"]))
             for q in phones
         ):
             continue
