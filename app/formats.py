@@ -102,16 +102,20 @@ def _open_pdf(data):
         raise FormatError("This PDF is damaged and can't be opened. Save it again and retry.")
 
 
+def _checked_len(doc, max_pages):
+    n = len(doc)
+    if n == 0:
+        raise FormatError("This PDF has no pages.")
+    if n > max_pages:
+        raise FormatError(f"This PDF has {n} pages; the limit is {max_pages}. Split it into smaller PDFs.")
+    return n
+
+
 def pdf_page_count(data: bytes, max_pages=MAX_PDF_PAGES) -> int:
     """Round 20: pages are counted (no rendering) before any job is made, so the limits are checked first."""
     doc = _open_pdf(data)
     try:
-        n = len(doc)
-        if n == 0:
-            raise FormatError("This PDF has no pages.")
-        if n > max_pages:
-            raise FormatError(f"This PDF has {n} pages; the limit is {max_pages}. Split it into smaller PDFs.")
-        return n
+        return _checked_len(doc, max_pages)
     finally:
         doc.close()
 
@@ -142,10 +146,8 @@ def page_parts(im, stem, p, n):
     parts = split_cards(im)
     out = []
     for k, part in enumerate(parts, 1):
-        lab = (
-            f"{stem}.pdf (page {p} of {n}" + (f", card {k} of {len(parts)}" if len(parts) > 1 else "") + ")"
-        )  # round 21: named by PDF and page
-        out.append((to_jpeg(part), lab))
+        card = f", card {k} of {len(parts)}" if len(parts) > 1 else ""
+        out.append((to_jpeg(part), f"{stem}.pdf (page {p} of {n}{card})"))  # round 21: named by PDF and page
     del parts
     return out
 
@@ -191,22 +193,9 @@ def prepare_for_ocr(data: bytes) -> bytes:
 
 def pdf_pages(data: bytes, max_pages=MAX_PDF_PAGES, dpi=PDF_DPI):
     """Yields (page_no, n_pages, PIL image). Raises FormatError for encrypted/damaged/too-long PDFs."""
+    doc = _open_pdf(data)
     try:
-        import pypdfium2 as pdfium
-    except ImportError:
-        raise FormatError("PDF support isn't installed on this scanner. Save the pages as JPG instead.")
-    try:
-        doc = pdfium.PdfDocument(data)
-    except pdfium.PdfiumError as e:
-        if "password" in str(e).lower():
-            raise FormatError("This PDF has a password. Remove it and try again.")
-        raise FormatError("This PDF is damaged and can't be opened. Save it again and retry.")
-    try:
-        n = len(doc)
-        if n == 0:
-            raise FormatError("This PDF has no pages.")
-        if n > max_pages:
-            raise FormatError(f"This PDF has {n} pages; the limit is {max_pages}. Split it into smaller PDFs.")
+        n = _checked_len(doc, max_pages)
         for i in range(n):
             page = doc[i]
             try:
