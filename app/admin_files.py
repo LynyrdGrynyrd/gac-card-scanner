@@ -73,7 +73,7 @@ def stale_admin(thing, expected, current, prefix, user=None, action=""):
     if not expected:
         return JSONResponse(
             {
-                "error": f"Nothing was changed: the page is out of date. Reload Admin → Settings and try again.",
+                "error": "Nothing was changed: the page is out of date. Reload Admin → Settings and try again.",
                 "need": "version_required",
                 "thing": thing,
                 "version": current,
@@ -92,7 +92,7 @@ def stale_admin(thing, expected, current, prefix, user=None, action=""):
         .fetchone()
         is not None
     )
-    if expected and not known:
+    if not known:
         return JSONResponse(
             {
                 "error": f"The version sent for the {thing} ({_safe_fname(expected)[:40]}) is not one this server has ever had (current version {current}). Nothing was changed: reload Admin → Settings and try again.",
@@ -105,13 +105,9 @@ def stale_admin(thing, expected, current, prefix, user=None, action=""):
             409,
         )
     msg = (
-        (
-            f"The {thing} was changed by {lc['by']} at {lc['at']} after you opened this page. Nothing was changed: reload Admin → Settings, check their change, then try again."
-            if lc
-            else f"The {thing} changed after you opened this page. Nothing was changed: reload Admin → Settings and try again."
-        )
-        if expected
-        else f"This request didn't say which version of the {thing} it was made from. Reload Admin → Settings and try again."
+        f"The {thing} was changed by {lc['by']} at {lc['at']} after you opened this page. Nothing was changed: reload Admin → Settings, check their change, then try again."
+        if lc
+        else f"The {thing} changed after you opened this page. Nothing was changed: reload Admin → Settings and try again."
     )
     return JSONResponse(
         {"error": msg, "need": "stale_admin", "thing": thing, "version": current, "last_change": lc}, 409
@@ -201,7 +197,7 @@ async def upload_template(request: Request, image: UploadFile = File(...)):
         (await request.form()).get("expected_version") or request.query_params.get("expected_version"),
         template_version(),
         "settings: %template%",
-        request.state.user["username"],
+        u,
         f"upload ({_safe_fname(image.filename)})",
     )
     if st_:
@@ -260,7 +256,7 @@ def revert_template(request: Request):
         request.query_params.get("expected_version"),
         template_version(),
         "settings: %template%",
-        request.state.user["username"],
+        u,
         "remove" if request.query_params.get("to_none") == "1" else "revert to the previous file",
     )
     if st_:
@@ -366,7 +362,7 @@ async def upload_contacts(request: Request, image: UploadFile = File(...)):
         (await request.form()).get("expected_version") or request.query_params.get("expected_version"),
         contacts_version(),
         "settings: %contacts%",
-        request.state.user["username"],
+        u,
         f"upload ({_safe_fname(image.filename)})",
     )
     if st_:
@@ -460,28 +456,27 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
     import tempfile, importlib.util, contextlib, shutil
 
     user = request.state.user
-    sel0, metas0, _ = U._export_set(status, batch) if not U._filter_refused(status, user) else ([], {}, [])
-    blabel0 = next(((metas0.get(c["id"]) or {}).get("batch_label") or "" for c in sel0), "") if batch else ""
-    if batch and not blabel0:
-        blabel0 = next(
+    f_refused = U._filter_refused(status, user)
+    sel, metas, _ = U._export_set(status, batch) if not f_refused else ([], {}, [])
+    blabel = next(((metas.get(c["id"]) or {}).get("batch_label") or "" for c in sel), "") if batch else ""
+    if batch and not blabel:
+        blabel = next(
             ((m or {}).get("batch_label") or "" for m in U.all_metas().values() if (m or {}).get("batch") == batch), ""
         )
 
     def refuse(code, msg):
         auth.alog(
             user["username"],
-            f"dry run REFUSED ({code}): {msg} [filter {U.FILTERS.get(status, status)}, batch {('“' + blabel0 + '”') if blabel0 else (batch or 'all')}]",
+            f"dry run REFUSED ({code}): {msg} [filter {U.FILTERS.get(status, status)}, batch {('“' + blabel + '”') if blabel else (batch or 'all')}]",
         )
         return JSONResponse({"error": msg}, code)
 
-    if U._batch_refused(batch, user) and not U._filter_refused(status, user):
+    if U._batch_refused(batch, user) and not f_refused:
         return refuse(403, U.BATCH_MSG)
-    if U._filter_refused(status, user) or (not batch and user.get("role") != "admin"):
+    if f_refused or (not batch and user.get("role") != "admin"):
         return refuse(403, "Choose your batch first (only an admin can check all batches).")
-    sel, metas = sel0, metas0
     if not sel:
         return refuse(404, "No cards to check.")
-    blabel = blabel0
     from .exporting import _inc
     from .exporting import waiting_ids as _wids
 
@@ -547,16 +542,29 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
             f"{c['fields'].get('first_name', '')} {c['fields'].get('last_name', '')}".strip() or "(no name)"
         )
 
+    def tr(c):
+        d = dec[str(c["id"])]
+        if str(c["id"]) in tc_ and d in ("new", "update"):
+            label = "TO CHECK (in the new-profiles file)"
+        else:
+            label = LBL[d]
+        note = why.get(c["id"], "") or ""
+        if not note and d == "new":
+            t_ = mcp.get(str(c["id"]), "")
+            note = t_[:1].upper() + t_[1:]
+        return (
+            f"<tr data-card='{c['id']}' data-decision='{d}' style='background:{COL[d]}'><td>#{c['id']}</td><td>{nm(c)}</td><td>{_html.escape(c['fields'].get('company') or '')}</td>"
+            f"<td><b>{label}</b></td><td>{_html.escape(note)}</td></tr>"
+        )
+
     trs = "".join(
-        f"<tr data-card='{c['id']}' data-decision='{dec[str(c['id'])]}' style='background:{COL[dec[str(c['id'])]]}'><td>#{c['id']}</td><td>{nm(c)}</td><td>{_html.escape(c['fields'].get('company') or '')}</td>"
-        f"<td><b>{'TO CHECK (in the new-profiles file)' if str(c['id']) in tc_ and dec[str(c['id'])] in ('new', 'update') else LBL[dec[str(c['id'])]]}</b></td>"
-        f"<td>{_html.escape(why.get(c['id'], '') or ((lambda t_: t_[:1].upper() + t_[1:])(mcp.get(str(c['id']), '')) if dec[str(c['id'])] == 'new' else ''))}</td></tr>"
+        tr(c)
         for c in sorted(sel, key=lambda c: (order["review" if str(c["id"]) in tc_ else dec[str(c["id"])]], c["id"]))
     )
     left = [int(i) for i, k in dec.items() if k in ("review", "left")]
     html_ = (
         "<!doctype html><html><head><meta charset='utf-8'><title>MC Trade dry run: match report</title></head><body style='font:14px sans-serif;margin:16px'>"
-        f"<h1>MC Trade dry run: match report (nothing was sent to MC Trade)</h1>"
+        "<h1>MC Trade dry run: match report (nothing was sent to MC Trade)</h1>"
         f"<div style='background:#fff3cd;border:2px solid #b45309;padding:10px;margin:8px 0;font:15px sans-serif'><b>Compared against:</b> {_html.escape(cinfo['source'])}."
         + ("" if cinfo["real"] else " <b>SAMPLE DATA: this is a rehearsal; no Profile IDs are assigned.</b>")
         + f"<br><b>Cards checked:</b> {len(sel)}"
