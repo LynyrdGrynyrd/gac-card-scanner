@@ -26,8 +26,7 @@ SKIP_FILES = {"app.log", "app.log.1", "instance.json"}
 
 def _skip(name):
     return (
-        name.startswith("mctrade_contacts.")
-        or name.startswith(".workers")
+        name.startswith(("mctrade_contacts.", ".workers"))
         or name in SKIP_FILES
         or name.endswith((".db-wal", ".db-shm", ".db-journal", ".part", ".tmp"))
     )

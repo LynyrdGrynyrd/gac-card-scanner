@@ -113,7 +113,8 @@ def match(fields, existing=None, near_names=False):
         if emails & {norm_email(x) for x in (r.get("emails") or [r.get("email")]) if x}:
             score += 0.6
             why.append("email exact")
-        if _digits(r["phone"]) and _digits(r["phone"]) in phones:
+        d = _digits(r["phone"])
+        if d and d in phones:
             score += 0.25
             why.append("phone exact")
         ns = _name_ratio(name, name_key(r["first_name"] + " " + r["last_name"])) if name else 0
