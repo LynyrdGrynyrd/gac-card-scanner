@@ -12,7 +12,6 @@ except ImportError:
     def _ratio(a, b): return SequenceMatcher(None, a, b).ratio()
     def _name_ratio(a, b): return _ratio(" ".join(sorted(a.split())), " ".join(sorted(b.split())))
 SAMPLE = os.path.join(os.path.dirname(__file__), "..", "data", "existing_contacts.csv")
-DRY_RUN = True  # hard-coded; there is intentionally no live code path
 
 from functools import lru_cache
 def _digits(s): return re.sub(r"\D", "", s or "")[-10:]
@@ -21,8 +20,6 @@ def fold(s):
     """Round 11 (mctrade-r7 F3): accents are folded before names are compared ('María Délgado' = 'Maria Delgado')."""
     import unicodedata
     return "".join(ch for ch in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(ch))
-@lru_cache(maxsize=65536)
-def _norm(s): return re.sub(r"[^a-z0-9]", "", fold(s).lower())
 @lru_cache(maxsize=65536)
 def _nname(s): return " ".join(re.sub(r"[^a-z ]", "", fold(s).lower()).split())
 # v0.4.9 #3 (skeptic: 'Co' vs 'Co.', '+gac' emails slipped past): one normaliser for emails and company names

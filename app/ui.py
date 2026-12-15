@@ -3324,10 +3324,10 @@ from .privacy import (  # noqa: E402,F401
     apply_tombstones, hard_delete, prune_memory, purge, purge_preview, run_purge)
 from . import exporting as _exporting  # noqa: E402,F401  (module handle, e.g. for tests that patch it)
 from .exporting import (  # noqa: E402,F401
-    ADMIN_ONLY_FILTERS, AUDIT, COMPANION, EXPORT_BUSY, FILTERS, HANDLE, MORE, MT, NUMBERISH, PLAINNUM,
-    REVIEWER_FILTERS, SUSPECT_WEB, XCOLS, _EXL, _bname, _do_export_real, _export_claim, _export_release,
+    COMPANION, EXPORT_BUSY, FILTERS, HANDLE, MT, NUMBERISH, PLAINNUM,
+    REVIEWER_FILTERS, SUSPECT_WEB, _EXL, _bname, _do_export_real, _export_claim, _export_release,
     _export_set, _filter_refused, _batch_refused, BATCH_MSG, batch_owner, _fname, _note, _slug, _stale_export, _wdom, _when, build_export, comp_name,
-    crm_look, do_export, exact_email_profile, export_again, export_check, export_companion, export_history, export_summary,
+    crm_look, do_export, export_again, export_check, export_companion, export_history, export_summary,
     export_versions, ids3, plural, readme_totals, safe_cell, same_names, strict_profile_id, website_warnings)
 from . import audit_log as _audit_log  # noqa: E402,F401  (module handle, e.g. for tests that patch it)
 from .audit_log import (  # noqa: E402,F401

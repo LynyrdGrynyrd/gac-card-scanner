@@ -99,9 +99,6 @@ def _tc(s):
     # round 22 (reviewer r21): job-title acronyms such as CFO stay in capitals ('Cfo' was a misread look)
     return " ".join(w if re.sub(r"[^A-Z]", "", w) in ACRONYMS and w.isupper() else w.capitalize() if (w.isupper() and len(w) > 2 and not re.search(r"\d", w)) or (w.isupper() and len(w) <= 2 and w.isalpha() and False) else w for w in s.split()) if s.isupper() else s
 
-def _strip_label(l):
-    return re.sub(r"^(?:e-?mail|email|web|website|url|www:)\s*:?\s*", "", l, flags=re.I)
-
 _LOOK = re.compile(r"(?<![A-Za-z])[\(\d][\dOoIl|()\-. ]{6,}\d(?![A-Za-z])")
 def fix_phone_lookalikes(ln):
     """v0.4.1 #3 (datamanager H1): 'T (33O) 555-0178' / '555-O102': a letter O, l or I inside a phone number is a misread
@@ -121,7 +118,6 @@ def _phones(lines, used):
         if re.fullmatch(r"(19|20)\d{2}", d) or re.fullmatch(r"\d{5}-\d{4}", num.strip()): return
         seen.add(d)
         prefix = ln[:start].lower()
-        pre_lab = re.findall(r"[a-z/.-]+(?=\s*[:.]?\s*$)", prefix[-14:])
         t = None
         lab = prefix[-14:]
         cut = max(lab.rfind(c) for c in "0123456789") + 1
@@ -489,11 +485,6 @@ def _postprocess(f):
             v = re.sub(r"(?<=[a-z])&(?=\s)", " &", v)          # 'Hughes& Partners'
             v = re.sub(r"(?<=\s)&(?=[A-Za-z]{2})", "& ", v)     # 'Hughes &Partners'
             f[k] = re.sub(r"\s{2,}", " ", v)
-
-def _unused_old_calibration(f, conf):
-    f["confidence"] = conf
-    f["overall_confidence"] = round(sum(conf.values()) / len(conf), 2)
-    return f
 
 def from_vlm(d: dict) -> dict:
     f = {k: d.get(k) or ("" if k not in ("emails", "phones", "social") else []) for k in

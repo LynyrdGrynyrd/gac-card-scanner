@@ -6,10 +6,6 @@ from . import store, export, mctrade_sync, auth, crm_source
 from . import ui as U
 
 # ---------------------------------------------------------------- exports (reviewer, duplicate guard, history)
-XCOLS = ["IndFirstName", "IndLastName", "IndTitle", "OrgName", "IndEmail", "IndEmail2", "IndPhone", "IndCellPhone", "IndFax",
-         "WebAddress", "Address", "AffCode1"]
-MORE = ["Credentials", "Department", "OtherAddress", "AllEmails", "AllPhones", "Note"]
-AUDIT = ["ScanCardID", "ReviewedBy", "DecidedAt", "Batch", "MCTradeAction", "Check"]
 FILTERS = {"approved_new": "approved, not yet exported", "approved": "all approved", "all": "all cards", "pending": "pending only", "rejected": "rejected only"}
 
 def _export_set(status, batch=""):
@@ -31,7 +27,6 @@ def _export_set(status, batch=""):
                                 "batch": mm(c).get("batch_label") or mm(c).get("batch") or ""})
     return sel, metas, probs
 
-ADMIN_ONLY_FILTERS = ("all", "pending")
 REVIEWER_FILTERS = ("approved_new", "approved")      # anything else (rejected, any free text) is admin-only
 def _filter_refused(status, user):
     if user["role"] == "admin": return status not in FILTERS and status != "rejected"
@@ -119,12 +114,6 @@ def same_names(sel, contacts_from=None):
             if n in have: out.append({"name": n.title(), "cards": ids, "with": "contacts", "profiles": have[n][:5]})
     return out
 
-def _check_ids(sel, metas, status):
-    res = build_export("xlsx", sel, metas, status, "summary", "", preview=True)
-    sm = res[4] if len(res) > 4 else {}
-    dz = {str(k): v for k, v in (sm.get("decisions") or {}).items()}
-    return set(sm.get("check_ids") or []) | {x[0] for x in (sm.get("_view") or {}).get("left") or [] if dz.get(str(x[0])) == "review"}
-
 @U.router.get("/api/export/check")
 def export_check(request: Request, status: str = "approved_new", batch: str = ""):
     if _filter_refused(status, request.state.user):
@@ -166,12 +155,6 @@ def strict_profile_id(c, existing=None):
         if "email exact" in m_["why"] or (exact_name and "phone exact" in m_["why"] and m_["score"] >= 0.5): sure.append(m_["profile_id"])
     sure = list(dict.fromkeys(sure))
     return sure[0] if len(sure) == 1 else None
-def exact_email_profile(c, existing=None):
-    """Profile ID of an existing MC Trade profile with exactly this card's email (create-new cards: would duplicate it)."""
-    existing = existing if existing is not None else crm_source.real()
-    if existing is None: return None
-    hits = list(dict.fromkeys(m_["profile_id"] for m_ in U._crm_index(existing).match(c["fields"]) if "email exact" in m_["why"]))
-    return hits[0] if hits else None
 
 def crm_look(c, existing=None):
     """Round 8: everything classify() needs about one card vs the REAL MC Trade contacts (see mctrade_export.classify)."""
@@ -198,16 +181,10 @@ def _note(c):
     """Note as exported: a stale 'Duplicate of #N (details merged)' on a card that is no longer rejected is dropped."""
     n = c.get("note") or ""
     return U.STALE_DUP.sub("", n).strip(" |") if c.get("status") != "rejected" else n
-def last_export_file(cid):
-    """The file a card was last exported in ('' if none)."""
-    r = U.db().execute("SELECT detail FROM card_history WHERE card_id=? AND action='exported' ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
-    try: return (json.loads(r[0] or "{}") or {}).get("file") or "" if r else ""
-    except Exception: return ""
 # v0.4.8 #1-3: one plain sentence per reason a card is not in the import file
 CHANGED_WHY = "Edited after export, so it is not in this file unless an admin includes it."   # v0.4.9 #6: one wording
 REPEAT_WHY = "Already exported, so it is not in this file."
 CSV_ONLY = "Sent before only in a contacts list (CSV), not to MC Trade."
-def _norm(s): return re.sub(r"[^a-z0-9@.]+", " ", str(s or "").lower()).strip()
 def _nm(s): return re.sub(r"[^a-z0-9]+", "", mctrade_sync.fold(str(s or "")).lower())
 def person_keys(first, last, company, emails):
     """v0.4.8 #2: one person = the same email, or the same first + last name at the same company.
@@ -307,9 +284,6 @@ def when_where(ex, user=None):
     d = f"{t:%b} {t.day}" if t else ""   # no "%-d": it is glibc-only and raises on Windows
     own = bool(user and ex and (ex.get("user") or "") == (user.get("username") if isinstance(user, dict) else user))
     return (f"in {ex['file']} ({d})" if own and ex.get("file") else f"in an earlier export ({d})" if d else "in an earlier export")
-def changed_after_export(sel, metas):
-    """v0.4.7 #2 (kept for callers): cards exported in an import file and edited since."""
-    return [c for c, _ in held_cards(sel, metas)[0]]
 
 def build_export(kind, sel, metas, status, who, batch_label="", preview=False, include_changed=False, waiting=None, vis=None, viewer=None):
     def flag(c):

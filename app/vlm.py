@@ -28,10 +28,6 @@ PROMPT_SHORT = """Business card photo. Return JSON: first_name, last_name, title
 Copy text exactly as printed; company = organization (often the logo). Use "" or [] when absent; never invent.
 OCR hint (may have errors):
 {ocr}"""
-PROMPT_RULES_LONG = """
-title = the job role only (e.g. "Director"); lines naming a department, division, section, program or lab go in department (join several with ", ").
-company = the full organization name as printed in the text (e.g. "Acme Americas, Inc."), not just the logo word, when it is printed.
-phones: take the type from the printed label even when it is in a separate column (Cell/C/M/Mobile -> mobile; F/Fax/fx -> fax); a postal code is not a phone."""
 STRICT = os.getenv("VLM_SCHEMA", "1") == "1"   # llama.cpp grammar-constrained decoding: output always matches SCHEMA
 
 def _api_key():

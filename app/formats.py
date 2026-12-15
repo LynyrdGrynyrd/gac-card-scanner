@@ -162,20 +162,6 @@ def prepare_for_ocr(data: bytes) -> bytes:
         return data
 
 
-def expand_safe(data: bytes, fname: str):
-    """Round 20: like expand(), but every page is read in the memory-limited reader subprocess, one at a time,
-    and parts are yielded one by one (offline tools / measurement; the server uses app.reader directly)."""
-    from . import reader
-    if not is_pdf(data):
-        r = reader.run_photo(data, fname)
-        if r is None: yield data, fname
-        else: yield from r
-        return
-    n = reader.run_count(data)
-    for i in range(n):
-        yield from reader.run_page(data, i, n, fname)
-
-
 def pdf_pages(data: bytes, max_pages=MAX_PDF_PAGES, dpi=PDF_DPI):
     """Yields (page_no, n_pages, PIL image). Raises FormatError for encrypted/damaged/too-long PDFs."""
     try:

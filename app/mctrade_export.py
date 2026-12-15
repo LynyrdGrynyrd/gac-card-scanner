@@ -185,8 +185,6 @@ def identical(a, b):
     na, nb = _nm(f"{a.get('first_name','')} {a.get('last_name','')}"), _nm(f"{b.get('first_name','')} {b.get('last_name','')}")
     if na and na == nb and " " in na and (personal_emails(a) & personal_emails(b) or _phones(a) & _phones(b)): return True
     return _identity(a, b)
-def person_key(f):   # kept for callers/tests: name + org (never email alone)
-    return f"{_nm(f.get('first_name','') + ' ' + f.get('last_name',''))}|{_org(f.get('company'))}"
 
 def row(f, affcode, style):
     ph = {}

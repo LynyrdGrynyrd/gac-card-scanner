@@ -1,5 +1,5 @@
 """Build fixtures/FIXTURE_scanner_export_approved.xlsx: a file in the exact layout of the scanner's
-'MC Trade import (Excel)' export (READ ME FIRST + Individuals sheet, columns from app/ui.py XCOLS+MORE+AUDIT),
+'MC Trade import (Excel)' export (READ ME FIRST + Individuals sheet, its own copy of the columns, with Check under its old name NeedsAttention),
 filled with the scanner's FICTIONAL synthetic test people (tests/ground_truth.json, tests/synth2_gt.json).
 Used to exercise dryrun.py without real member data. Does not touch the app or its database."""
 import json, os, sys

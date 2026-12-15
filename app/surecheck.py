@@ -140,8 +140,3 @@ def apply(f, text):
         vals = [x for x in conf.values() if isinstance(x, (int, float))]
         if vals: f["overall_confidence"] = round(min(sum(vals) / len(vals), min(vals) + 0.25), 2)
     return f
-
-def apply_cached(fields, text):
-    """Benchmark helper: re-run the guard on a saved scan result (copy; the saved one is not changed)."""
-    import copy
-    return apply(copy.deepcopy(fields), text)
