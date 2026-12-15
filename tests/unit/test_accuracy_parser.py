@@ -1,8 +1,10 @@
 """Audit 2026-10 recognition-accuracy probes (docs/AUDIT-2026-10-15.md, P1 'Parser bugs'): each was high-confidence and unflagged."""
+
 from app import parser as P, merge
 
 
-def _p(*lines): return P.parse("\n".join(lines))
+def _p(*lines):
+    return P.parse("\n".join(lines))
 
 
 def test_title_after_comma_ceo():
@@ -13,26 +15,46 @@ def test_title_after_comma_ceo():
 
 def test_title_after_comma_keeps_real_credentials():
     f = _p("Jane Doe, CPA, MBA", "Partner", "Doe Accounting LLC", "jdoe@doeaccounting.com")
-    assert (f["first_name"], f["last_name"], f["title"]) == ("Jane", "Doe", "Partner") and f["credentials"] == "CPA, MBA"
+    assert (f["first_name"], f["last_name"], f["title"]) == ("Jane", "Doe", "Partner") and f[
+        "credentials"
+    ] == "CPA, MBA"
 
 
 def test_slash_separated_phone_labels():
-    f = _p("Mary Jones", "Sales Manager", "Acme Widgets Inc", "P 330-555-0101 / F 330-555-0102", "mjones@acmewidgets.com")
+    f = _p(
+        "Mary Jones", "Sales Manager", "Acme Widgets Inc", "P 330-555-0101 / F 330-555-0102", "mjones@acmewidgets.com"
+    )
     assert [(p["type"], p["number"]) for p in f["phones"]] == [("work", "330-555-0101"), ("fax", "330-555-0102")]
 
 
 def test_slash_labels_mobile_then_office():
-    f = _p("Mary Jones", "Sales Manager", "Acme Widgets Inc", "Cell: 330-555-0103 / Office: 330-555-0101", "mjones@acmewidgets.com")
+    f = _p(
+        "Mary Jones",
+        "Sales Manager",
+        "Acme Widgets Inc",
+        "Cell: 330-555-0103 / Office: 330-555-0101",
+        "mjones@acmewidgets.com",
+    )
     assert [(p["type"], p["number"]) for p in f["phones"]] == [("mobile", "330-555-0103"), ("work", "330-555-0101")]
 
 
 def test_floor_line_stays_in_address():
-    f = _p("Mary Jones", "Sales Manager", "Acme Widgets Inc", "50 S Main St", "3rd Floor", "Akron, OH 44308", "mjones@acmewidgets.com")
+    f = _p(
+        "Mary Jones",
+        "Sales Manager",
+        "Acme Widgets Inc",
+        "50 S Main St",
+        "3rd Floor",
+        "Akron, OH 44308",
+        "mjones@acmewidgets.com",
+    )
     assert f["address"] == "50 S Main St, 3rd Floor, Akron, OH 44308"
 
 
 def test_trailing_label_letter_stripped_from_street():
-    f = _p("Mary Jones", "Sales Manager", "Acme Widgets Inc", "50 S Main St T", "Akron, OH 44308", "mjones@acmewidgets.com")
+    f = _p(
+        "Mary Jones", "Sales Manager", "Acme Widgets Inc", "50 S Main St T", "Akron, OH 44308", "mjones@acmewidgets.com"
+    )
     assert f["address"] == "50 S Main St, Akron, OH 44308"
 
 
@@ -92,7 +114,16 @@ def test_inline_address_label_is_dropped_and_keeps_the_street():
 
 
 def test_inline_visitor_label_starts_the_other_address():
-    f = _p("Jane Doe", "Director", "Acme Corp", "100 Elm St", "Kent, OH 44240", "Visitors and deliveries: 47 N Main St", "Akron, OH 44308", "jane@acme.com")
+    f = _p(
+        "Jane Doe",
+        "Director",
+        "Acme Corp",
+        "100 Elm St",
+        "Kent, OH 44240",
+        "Visitors and deliveries: 47 N Main St",
+        "Akron, OH 44308",
+        "jane@acme.com",
+    )
     assert (f["address"], f["other_address"]) == ("100 Elm St, Kent, OH 44240", "47 N Main St, Akron, OH 44308")
 
 
@@ -106,7 +137,9 @@ def test_ocr_letter_in_street_number():
     f = _p("Jane Doe", "Director", "Acme Corp", "25o8 Jonathan Terrace Ave", "Barberton, OH 44229", "jane@acme.com")
     assert f["address"] == "2508 Jonathan Terrace Ave, Barberton, OH 44229"
     assert _p("Jane Doe", "2O1 Main St", "Akron, OH 44308")["address"] == "201 Main St, Akron, OH 44308"
-    assert _p("Jane Doe", "Sales", "Acme Corp", "3rd Floor", "jane@acme.com")["address"] == ""   # '3rd' is not a misread number
+    assert (
+        _p("Jane Doe", "Sales", "Acme Corp", "3rd Floor", "jane@acme.com")["address"] == ""
+    )  # '3rd' is not a misread number
 
 
 def test_po_box_with_zero_for_o():

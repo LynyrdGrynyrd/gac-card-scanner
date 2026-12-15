@@ -1,4 +1,5 @@
 """Install the source-only PP-OCRv6 pilot in its own Python environment."""
+
 import os
 from pathlib import Path
 import subprocess

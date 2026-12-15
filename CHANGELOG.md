@@ -14,6 +14,10 @@
 - A source-only PP-OCRv6 pilot and expanded benchmarks support comparing complete cards, missed warnings, scan speed, memory and time spent reviewing.
 - Large phone photos scan faster. The scanner now looks only for QR codes on the photo instead of every kind of barcode; on a 12-megapixel photo with no code that search took longer than reading the text. Other 2D codes (Data Matrix, Aztec, PDF417) are no longer read.
 - A card detail longer than 1,000 characters is refused with a message. Before, one extremely long word pasted into a field (tens of thousands of letters) could keep the scanner busy for more than 10 seconds.
+- The MC Trade dry run (`mctrade-dryrun/dryrun.py`) marks a card NEEDS REVIEW again when the export's Check column has a note (for example "APPROVED ANYWAY"). Since v0.3.0 the export called that column Check while the dry run still looked for NeedsAttention, so those cards went into its plan without a review note.
+- The "Same first and last name as MC Trade contact" hint always uses the contacts file loaded now. Before, after an admin removed the contacts file and loaded another, it could (rarely) still name someone from the removed file.
+- The memory guard now works in the Windows and macOS apps, and `/health` shows the memory in use (`rss_mb`) there. Before, both read memory in a way that only works on Linux, so the guard never dropped its caches on a desktop computer and `/health` said `null`.
+- Names are now compared one way everywhere. Accents, capitals and punctuation never make two names different (José O'Brien and Jose OBrien get the "Same first and last name" hint), and letters outside a–z count: Łukasz Nowak and Ukasz Nowak at one company are two people, and a name in Chinese or Cyrillic is now checked against the MC Trade contacts. Before, four checks each had their own rule. Export records made by older versions are left as they are; a name such as Łukasz in one is found through that export's stored file while it is kept (30 days by default). Delete on request also removes the person from export records that older versions wrote.
 
 ## v0.4.15 (2026-11-12)
 

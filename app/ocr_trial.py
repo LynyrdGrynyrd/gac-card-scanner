@@ -1,4 +1,5 @@
 """Source-only PP-OCRv6 pilot. Bind the engine to the models shipped in the pinned wheel."""
+
 import hashlib
 from importlib.metadata import distribution
 import os
@@ -15,8 +16,11 @@ def load():
     pkg = distribution("rapidocr")
     if pkg.version != "3.10.0":
         raise RuntimeError("The PP-OCRv6 trial requires rapidocr 3.10.0.")
-    params = {"EngineConfig.onnxruntime.intra_op_num_threads": int(os.getenv("OCR_THREADS", "2")),
-              "EngineConfig.onnxruntime.inter_op_num_threads": 1, "Global.log_level": "warning"}
+    params = {
+        "EngineConfig.onnxruntime.intra_op_num_threads": int(os.getenv("OCR_THREADS", "2")),
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+        "Global.log_level": "warning",
+    }
     for stage, (filename, digest) in MODELS.items():
         path = Path(pkg.locate_file(f"rapidocr/models/{filename}"))
         with path.open("rb") as model:
@@ -24,6 +28,7 @@ def load():
                 raise RuntimeError(f"Reinstall the PP-OCRv6 trial. Model verification failed for {filename}.")
         params[f"{stage}.model_path"] = str(path)
     from rapidocr import RapidOCR
+
     engine = RapidOCR(params=params)
 
     def recognize(image):
