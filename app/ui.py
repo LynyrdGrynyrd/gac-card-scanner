@@ -56,13 +56,12 @@ def own_batches(u):
     """v0.4.6 #1: the batches a person owns, by the same rule as the export check (exporting._batch_refused): the batch_owners
     row (user id); for a batch nobody claimed, the user whose initials scanned its first card."""
     owners = {r[0]: r[1] for r in db().execute("SELECT batch, user_id FROM batch_owners")}
-    first = {}
-    for (
-        b_,
-        rv_,
-    ) in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-          WHERE m.batch IS NOT NULL ORDER BY h.id DESC"""):
-        first[b_] = rv_
+    # newest first, so each batch keeps the initials of its first scan
+    first = {
+        b_: rv_
+        for b_, rv_ in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
+          WHERE m.batch IS NOT NULL ORDER BY h.id DESC""")
+    }
     by_ini = {}
     for r_ in auth.db().execute("SELECT id, initials FROM users"):
         by_ini.setdefault(str(r_[1] or "").upper(), []).append(r_[0])
@@ -74,8 +73,10 @@ def own_batches(u):
         else:
             rv_ = first.get(b_) or ""
             ids_ = by_ini.get(rv_.upper(), [])
-            oid = ids_[0] if rv_ and len(ids_) == 1 else None
-            ok = oid == uid if oid is not None else bool(rv_) and rv_ == ini
+            if rv_ and len(ids_) == 1:
+                ok = ids_[0] == uid
+            else:
+                ok = bool(rv_) and rv_ == ini
         if ok:
             out.add(b_)
     return out
@@ -186,11 +187,11 @@ def scrub_history(hist, vis):
                     dt[k_] = keep
                     if n_:
                         dt[k_ + "_hidden"] = n_
-            if "note" in dt and isinstance(dt["note"], str):
+            if isinstance(dt.get("note"), str):
                 dt["note"] = re.sub(
                     r"#\d+", lambda m_: m_.group(0) if int(m_.group(0)[1:]) in vis else "a card", dt["note"]
                 )
-            if "card" in dt and isinstance(dt["card"], int) and dt["card"] not in vis:
+            if isinstance(dt.get("card"), int) and dt["card"] not in vis:
                 dt["card"] = None
                 h["text"] = h.get("text") or (h.get("action") or "").replace("_", " ")
             # v0.4.8 #4 (skeptic N4): every other card number in the detail data too ("details merged from #35", undo "Merge card #266 into #1")
@@ -260,12 +261,9 @@ CardId = Annotated[int, BeforeValidator(_path_id)]  # used for every {cid} path 
 
 
 def bad_id_response(e):
+    got = "bytes" if isinstance(e.value, bytes) else json.dumps(e.value)[:40]
     return JSONResponse(
-        {
-            "error": f"{e.what} must be a whole card number (1 to {MAX_CARD_ID}); got {json.dumps(e.value)[:40] if not isinstance(e.value, (bytes,)) else 'bytes'}.",
-            "need": "bad_id",
-        },
-        422,
+        {"error": f"{e.what} must be a whole card number (1 to {MAX_CARD_ID}); got {got}.", "need": "bad_id"}, 422
     )
 
 
@@ -309,10 +307,19 @@ META_COLS = [
 ]
 
 
+def _add_column(c, table, col, typ):
+    if col in {r[1] for r in c.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+    except Exception as e:  # another thread added it first
+        if "duplicate column" not in str(e):
+            raise
+
+
 def _init_ui(c):
     c.execute("""CREATE TABLE IF NOT EXISTS card_meta(card_id INTEGER PRIMARY KEY, batch TEXT, batch_label TEXT,
       filename TEXT, sha256 TEXT, archived INTEGER DEFAULT 0, dup_resolution TEXT, crm_action TEXT, exported REAL)""")
-    have = {r[1] for r in c.execute("PRAGMA table_info(card_meta)")}
     for col, typ in (
         ("field_sources", "TEXT"),
         ("image_deleted", "REAL"),
@@ -325,45 +332,17 @@ def _init_ui(c):
         ("ai_rejected", "TEXT"),
         ("needs_admin", "TEXT"),
     ):
-        if col not in have:
-            try:
-                c.execute(f"ALTER TABLE card_meta ADD COLUMN {col} {typ}")
-            except Exception as e:  # another thread added it first
-                if "duplicate column" not in str(e):
-                    raise
+        _add_column(c, "card_meta", col, typ)
     c.execute("""CREATE TABLE IF NOT EXISTS card_history(id INTEGER PRIMARY KEY, card_id INTEGER, ts REAL, reviewer TEXT,
       action TEXT, from_status TEXT, to_status TEXT, detail TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, username TEXT, label TEXT,
       snapshot TEXT, undone REAL)""")
     c.execute("""CREATE TABLE IF NOT EXISTS exports(id INTEGER PRIMARY KEY, ts REAL, username TEXT, initials TEXT, kind TEXT,
       filter TEXT, count INTEGER, filename TEXT, card_ids TEXT, stored TEXT)""")
-    if "batch_label" not in {r[1] for r in c.execute("PRAGMA table_info(exports)")}:
-        try:
-            c.execute("ALTER TABLE exports ADD COLUMN batch_label TEXT")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
-    # v0.4.8 #2: who is in each MC Trade import file
-    if "people" not in {r[1] for r in c.execute("PRAGMA table_info(exports)")}:
-        try:
-            c.execute("ALTER TABLE exports ADD COLUMN people TEXT")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
-    # v0.4.12: every card the export's files list
-    if "listed_ids" not in {r[1] for r in c.execute("PRAGMA table_info(exports)")}:
-        try:
-            c.execute("ALTER TABLE exports ADD COLUMN listed_ids TEXT")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
-    # v0.4.4 #10: an action Undo can no longer take back
-    if "refused" not in {r[1] for r in c.execute("PRAGMA table_info(actions)")}:
-        try:
-            c.execute("ALTER TABLE actions ADD COLUMN refused REAL")
-        except Exception as e:
-            if "duplicate column" not in str(e):
-                raise
+    _add_column(c, "exports", "batch_label", "TEXT")
+    _add_column(c, "exports", "people", "TEXT")  # v0.4.8 #2: who is in each MC Trade import file
+    _add_column(c, "exports", "listed_ids", "TEXT")  # v0.4.12: every card the export's files list
+    _add_column(c, "actions", "refused", "REAL")  # v0.4.4 #10: an action Undo can no longer take back
     c.execute(
         "CREATE TABLE IF NOT EXISTS drafts(user_id INTEGER, card_id INTEGER, vals TEXT, version TEXT, ts REAL, PRIMARY KEY(user_id, card_id))"
     )  # v0.4.4 #10
@@ -679,9 +658,8 @@ def fields_shape_problem(fields):
         return "fields must be an object of card values."
     # review 2026-11: the aliases _apply_fields takes, too (a dict there was saved as its str() form)
     for k in TEXT_FIELDS + ("x_department", "x_credentials", "x_other_address"):
-        n = k.removeprefix("x_")
         if fields.get(k) is not None and not isinstance(fields[k], str):
-            return f"{LABEL.get(n, n.replace('_', ' ').capitalize())} must be text."
+            return f"{_field_label(k.removeprefix('x_'))} must be text."
     for k in ("emails", "social"):
         v = fields.get(k)
         if v is not None and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
@@ -699,13 +677,18 @@ def fields_shape_problem(fields):
             return [v]  # under any key: it also takes x_department and any text value the card already has
         if k in ("emails", "social"):
             return v or []
-        return [p.get(x, "") for p in v or [] for x in ("type", "number")] if k == "phones" else []
+        if k == "phones":
+            return [p.get(x, "") for p in v or [] for x in ("type", "number")]
+        return []
 
     for k, v in fields.items():
-        n = k.removeprefix("x_")
         if any(len(x) > FIELD_MAX for x in _texts(k, v)):
-            return f"{LABEL.get(n, n.replace('_', ' ').capitalize())} is too long (at most {FIELD_MAX} characters)."
+            return f"{_field_label(k.removeprefix('x_'))} is too long (at most {FIELD_MAX} characters)."
     return None
+
+
+def _field_label(k):
+    return LABEL.get(k, k.replace("_", " ").capitalize())
 
 
 def payload_problems(fields):
@@ -713,25 +696,7 @@ def payload_problems(fields):
     only the values being sent are checked. HTML, formula text, invisible characters, impossible emails/phones."""
     if not isinstance(fields, dict) or not fields:
         return {}
-    f = {
-        k: v
-        for k, v in fields.items()
-        if k
-        in (
-            "first_name",
-            "last_name",
-            "title",
-            "company",
-            "website",
-            "address",
-            "department",
-            "credentials",
-            "other_address",
-            "emails",
-            "phones",
-            "social",
-        )
-    }
+    f = {k: v for k, v in fields.items() if k in TEXT_FIELDS + ("emails", "phones", "social")}
     out = {}
     from . import mctrade_export as _mx
 
@@ -757,23 +722,23 @@ def hard_errors(f):
     bad = [f"{e} ({email_syntax(e)})" for e in f.get("emails", []) if email_syntax(e)]
     if bad:
         err["emails"] = "Not a valid email address: " + ", ".join(bad) + ". Fix or delete it."
-    # round 24 (mctrade-admin r23 L1): '33o-555-0100' has a letter, not a missing area code
-    _hasl = lambda n: bool(re.search(r"[A-Za-z]", _mx_ext_strip(n)))
-    letp = [p["number"] for p in f.get("phones", []) if _hasl(p.get("number"))]
+    letp = [p["number"] for p in f.get("phones", []) if _phone_has_letter(p.get("number"))]
+    badp = [
+        p["number"]
+        for p in f.get("phones", [])
+        if not _phone_has_letter(p.get("number")) and len(_digits(p.get("number"))) < 7
+    ]
     if letp:
         err["phones"] = (
             "Phone " + ", ".join(f"“{x}”" for x in letp) + " has a letter in it. Check the photo and fix it."
         )
-    badp = [
-        p["number"] for p in f.get("phones", []) if not _hasl(p.get("number")) and len(_digits(p.get("number"))) < 7
-    ]
-    if letp:
-        pass
     elif badp:
         err["phones"] = "Not a phone number (too few digits): " + ", ".join(badp) + ". Fix or delete it."
     else:  # round 23 (mctrade-admin r22 M3): '555-0100' (7 digits, no area code) can't go to MC Trade
         shortp = [
-            p["number"] for p in f.get("phones", []) if not _hasl(p.get("number")) and phone_no_area(p.get("number"))
+            p["number"]
+            for p in f.get("phones", [])
+            if not _phone_has_letter(p.get("number")) and phone_no_area(p.get("number"))
         ]
         if shortp:
             err["phones"] = (
@@ -853,16 +818,12 @@ def lookalike_word(v, title_words=True):
     return None
 
 
-def _pl_name_misread(v):
-    from . import plausibility as _pl
-
-    return _pl.name_misread(v)
-
-
 def garbled_errors(f):
     """Round 20 (coordinator r19): misreads that reached the export with only a soft hint now BLOCK approval until fixed:
     a house number with a letter in it ('118o S Main St'), a garbled website ('wwwsummit…', 'wvw.c0m.xq'), and an email
     domain that is 1-2 letters off the website ('pembertn.com' vs 'pemberton.com')."""
+    from . import plausibility as _pl
+
     err = {}
     for k, lab in (
         ("first_name", "First name"),
@@ -874,22 +835,20 @@ def garbled_errors(f):
         v_ = f.get(k)
         if k in ("company", "department"):
             v_ = re.sub(r"!+\s*$", "", str(v_ or ""))  # 'Yahoo!' is a real name
-        if k in ("company", "department"):
             # round 23 (mctrade-admin r22 M1): 'E*Trade' is a real name
             v_ = re.sub(r"(?<=[A-Za-z])\*(?=[A-Za-z])", "", v_)
         if k in ("title", "company", "department"):
             # v0.4.7 #6: 'Manager | Sales' (a separator), not 'Sa|es'
             v_ = re.sub(r"(?<=\S) \| (?=\S)", " ", str(v_ or ""))
-        if k in ("title", "company", "department"):
             # v0.4.8 #9: 'Owner|Founder' is a separator too
-            v_ = re.sub(r"(?<=[a-z])\|(?=[A-Z][a-z])", " ", str(v_ or ""))
+            v_ = re.sub(r"(?<=[a-z])\|(?=[A-Z][a-z])", " ", v_)
         bad = name_garbled(v_, allow_digits=(k == "title"))
         # round 23 (part-timer r22 HIGH): 'Morg4n': a digit in a name is always a misread
         if not bad and k in ("first_name", "last_name"):
             m_ = re.search(r"\d", str(v_ or ""))
             bad = m_.group(0) if m_ else None
         # v0.4.9 #9: 'Rnbert' in any of these fields; 'Rnjak', 'Nrupen' are real names
-        nm_ = None if bad else _pl_name_misread(v_)
+        nm_ = None if bad else _pl.name_misread(v_)
         # v0.4.6 #5: a digit standing in for a letter ('Rubb3r', 'L3gal', 'Own3r')
         if not bad and k in ("title", "company", "department"):
             bad = digit_for_letter(v_)
@@ -897,17 +856,15 @@ def garbled_errors(f):
         if not bad and k == "title":
             m_ = re.search(r"(?<=[A-Za-z])[01]{1,2}(?=[A-Za-z])", str(v_ or ""))
             bad = m_.group(0) if m_ else None
+        ek = "name" if k == "first_name" else k
         if bad:
-            err["name" if k == "first_name" else k] = (
-                f"{lab} “{f.get(k)}” has “{bad}” in it: a misread. Check the photo and fix it."
-            )
+            err[ek] = f"{lab} “{f.get(k)}” has “{bad}” in it: a misread. Check the photo and fix it."
         elif nm_:
-            err["name" if k == "first_name" else k] = (
-                f"{lab} “{f.get(k)}”: “{nm_[0]}” looks misread (“{nm_[1]}”?). Check the photo and fix it."
-            )
-        elif k in ("title", "company", "department") and lookalike_word(v_, title_words=(k != "company")):
-            w_, g_ = lookalike_word(v_, title_words=(k != "company"))
-            err[k] = f"{lab} “{f.get(k)}”: “{w_}” looks misread (“{g_}”?). Check the photo and fix it."
+            err[ek] = f"{lab} “{f.get(k)}”: “{nm_[0]}” looks misread (“{nm_[1]}”?). Check the photo and fix it."
+        elif k in ("title", "company", "department"):
+            lw_ = lookalike_word(v_, title_words=(k != "company"))
+            if lw_:
+                err[k] = f"{lab} “{f.get(k)}”: “{lw_[0]}” looks misread (“{lw_[1]}”?). Check the photo and fix it."
     for p_ in f.get("phones") or []:
         n_ = str((p_ or {}).get("number") or "")
         if re.search(
@@ -940,54 +897,45 @@ def garbled_errors(f):
         except Exception:
             pass
     w = str(f.get("website") or "").strip()
+    wd = _site_domain(w)
     ems = [e for e in f.get("emails") or [] if "@" in str(e)]
+    eds = [str(e).lower().rsplit("@", 1)[-1].strip() for e in ems]
     # round 22 (datamanager r21 M2): a lost dot is caught with no website too ('…hardwexample.com', '…comcom.com')
-    for e in ems:
-        ed = str(e).lower().rsplit("@", 1)[-1].strip()
-        sld = ed.rsplit(".", 1)[0].split(".")[-1]
-        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", sld)
-        wd0 = re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0] if w else ""
-        wd0 = wd0[4:] if wd0.startswith("www.") else wd0
-        if m_ and _lost_dot(m_, ed, [wd0]):  # v0.4.1 #8: 'bestexample.com' is a real name
+    for ed in eds:
+        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", ed.rsplit(".", 1)[0].split(".")[-1])
+        if m_ and _lost_dot(m_, ed, [wd]):  # v0.4.1 #8: 'bestexample.com' is a real name
             err["emails"] = f"Email domain “{ed}” looks like a dot is missing. Check the photo and fix it."
             break
-    if w and "website" not in err:  # round 24 (datamanager r23 M1): the website gets the same lost-dot check as emails
-        wd = re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0]
-        wd = wd[4:] if wd.startswith("www.") else wd
-        sldw = wd.rsplit(".", 1)[0].split(".")[-1]
-        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", sldw)
-        if "." in wd and m_ and _lost_dot(m_, wd, [str(e).lower().rsplit("@", 1)[-1].strip() for e in ems]):
+    if w:
+        m_ = re.search(r"^(.{4,}?)(example|com|net|org)$", wd.rsplit(".", 1)[0].split(".")[-1])
+        # round 24 (datamanager r23 M1): the website gets the same lost-dot check as emails
+        if "." in wd and m_ and _lost_dot(m_, wd, eds):
             err["website"] = f"Website “{w}” looks like a dot is missing. Check the photo and fix it."
-    if "website" in err:
-        pass
-    elif w and (
-        re.match(r"^(https?://)?(www(?![.\d])|wvw\.|vvww?\.)", w, re.I) or ".." in w or not plausible_site(w, ems)
-    ):
-        err["website"] = f"Website “{w}” looks misread. Check the photo and fix it, or clear it."
-    elif w:
-        d = re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0]
-        d = d[4:] if d.startswith("www.") else d
-        for e in ems:
-            ed = str(e).lower().rsplit("@", 1)[-1].strip()
-            if ed == d or ed.endswith("." + d) or d.endswith("." + ed):
-                continue
-            # round 21 (datamanager r20 HIGH): a dot lost in the domain ('firestoneparkhardwexample.com' vs 'example.com')
-            if len(d) >= 6 and (ed.endswith(d) or ed.replace(".", "") == d.replace(".", "")):
-                err["emails"] = (
-                    f"Email domain “{ed}” looks like the website “{d}” with a dot missing: a misread. Fix it (e.g. “…{ed[: -len(d)] if ed.endswith(d) else ''}.{d}”)."
-                )
-                break
-            a_, b_ = ed.rsplit(".", 1)[0], d.rsplit(".", 1)[0]
-            if a_.replace("-", "") == b_.replace("-", ""):
-                continue  # acmegroup.com vs acme-group.com
-            # 'same' vs 'acme' is two companies; 'pembertn' vs 'pemberton' is a misread
-            dd = _lev(a_, b_) if a_ and b_ else 9
-            if dd == 1 and min(len(a_), len(b_)) >= 5 or dd == 2 and min(len(a_), len(b_)) >= 8:
-                err.setdefault(
-                    "emails",
-                    f"Email domain “{ed}” and website “{d}” differ by a letter or two: one is misread. Fix the wrong one.",
-                )
-                break
+        elif re.match(r"^(https?://)?(www(?![.\d])|wvw\.|vvww?\.)", w, re.I) or ".." in w or not plausible_site(w, ems):
+            err["website"] = f"Website “{w}” looks misread. Check the photo and fix it, or clear it."
+        else:
+            for ed in eds:
+                if ed == wd or ed.endswith("." + wd) or wd.endswith("." + ed):
+                    continue
+                # round 21 (datamanager r20 HIGH): a dot lost in the domain ('firestoneparkhardwexample.com' vs 'example.com')
+                if len(wd) >= 6 and (ed.endswith(wd) or ed.replace(".", "") == wd.replace(".", "")):
+                    head = ed[: -len(wd)] if ed.endswith(wd) else ""
+                    err["emails"] = (
+                        f"Email domain “{ed}” looks like the website “{wd}” with a dot missing: a misread. Fix it (e.g. “…{head}.{wd}”)."
+                    )
+                    break
+                a_, b_ = ed.rsplit(".", 1)[0], wd.rsplit(".", 1)[0]
+                if a_.replace("-", "") == b_.replace("-", ""):
+                    continue  # acmegroup.com vs acme-group.com
+                # 'same' vs 'acme' is two companies; 'pembertn' vs 'pemberton' is a misread
+                dd = _lev(a_, b_) if a_ and b_ else 9
+                shorter = min(len(a_), len(b_))
+                if (dd == 1 and shorter >= 5) or (dd == 2 and shorter >= 8):
+                    err.setdefault(
+                        "emails",
+                        f"Email domain “{ed}” and website “{wd}” differ by a letter or two: one is misread. Fix the wrong one.",
+                    )
+                    break
     # round 23: only confirmations that pass today's rules (re-checked everywhere, also at export)
     ok = valid_confirmations(f)
     for k in list(err):  # round 21 (mctrade-admin r20): a reviewer said 'This is correct' for exactly this value
@@ -997,10 +945,16 @@ def garbled_errors(f):
     return err
 
 
-def _mx_ext_strip(n):
+def _site_domain(w):
+    """'https://www.Acme.com/about' -> 'acme.com'."""
+    return re.sub(r"^[a-z]+://", "", w.lower()).split("/")[0].removeprefix("www.")
+
+
+# round 24 (mctrade-admin r23 L1): '33o-555-0100' has a letter, not a missing area code
+def _phone_has_letter(n):
     from . import mctrade_export as _mx
 
-    return _mx.EXT.sub("", str(n or ""))
+    return bool(re.search(r"[A-Za-z]", _mx.EXT.sub("", str(n or ""))))
 
 
 def phone_no_area(n):
@@ -1092,11 +1046,16 @@ def valid_confirmations(f):
             continue
         if k in ADMIN_OVERRIDE and m.get("role") != "admin":
             continue
-        vs = f.get(fk) if isinstance(f.get(fk), str) else json.dumps(f.get(fk))
-        if re.search(r"(^|[\s\"])[=+@]|^\s*-|<[a-z/!]", vs or "", re.I):
+        if _formula_or_html(f.get(fk)):
             continue
         out[fk] = val
     return out
+
+
+def _formula_or_html(v):
+    """A value (a list or dict as its JSON text) that a spreadsheet could run as a formula, or that holds HTML."""
+    vs = v if isinstance(v, str) else json.dumps(v)
+    return bool(re.search(r"(^|[\s\"])[=+@]|^\s*-|<[a-z/!]", vs, re.I))
 
 
 # round 22: phones are never overridable (a letter in a phone number is never right)
@@ -1130,11 +1089,8 @@ def overridable(f):
     out = []
     for k in g:
         fk = "first_name" if k == "name" else k
-        if k in OVERRIDABLE and k not in cp and fk not in cp:
-            v = f.get(fk)
-            vs = json.dumps(v) if not isinstance(v, str) else v
-            if not re.search(r"(^|[\s\"])[=+@]|^\s*-|<[a-z/!]", vs, re.I):
-                out.append(k)
+        if k in OVERRIDABLE and k not in cp and fk not in cp and not _formula_or_html(f.get(fk)):
+            out.append(k)
     return out
 
 
@@ -4930,7 +4886,7 @@ def _update(cid, request, body, internal=False):
             pk = merge_pick(tf, f, k)
             if pk and mk_.get(k) in ("src", "tgt") and f.get(k):
                 pk = mk_[k]
-            lab_ = LABEL.get(k, k.replace("_", " ").capitalize())
+            lab_ = _field_label(k)
             if pk == "src":
                 if tf.get(k):
                     replaced[k] = tf[k]
