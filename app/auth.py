@@ -257,6 +257,11 @@ def _loopback_trusted(request):
     return _client(request) in LOOPBACK and trusted_host(request)
 
 
+def _setup_from_here(request):
+    """First-admin setup is done on the computer that runs the scanner, unless GAC_ALLOW_REMOTE_SETUP=1."""
+    return _client(request) in LOOPBACK or os.getenv("GAC_ALLOW_REMOTE_SETUP") == "1"
+
+
 SEC_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
     "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -503,8 +508,7 @@ def state(request: Request):
         "needs_setup": user_count() == 0,
         "user": pub(u) if u else None,
         "idle_minutes": idle_minutes(),
-        "setup_allowed": trusted_host(request)
-        and (_client(request) in LOOPBACK or os.getenv("GAC_ALLOW_REMOTE_SETUP") == "1"),
+        "setup_allowed": trusted_host(request) and _setup_from_here(request),
     }
 
 
@@ -519,7 +523,7 @@ def setup(request: Request, body: dict = Body(...)):
             },
             403,
         )
-    if _client(request) not in LOOPBACK and os.getenv("GAC_ALLOW_REMOTE_SETUP") != "1":
+    if not _setup_from_here(request):
         return JSONResponse({"error": "Do first-time setup on the computer that runs the scanner."}, 403)
     try:
         uid = create_user(
