@@ -1179,6 +1179,10 @@ def _trim_mem():
     try:
         import ctypes; ctypes.CDLL("libc.so.6").malloc_trim(0)
     except Exception: pass
+def drop_caches():
+    """The memory guard (app.main._mem_watch): forget the look-alike caches and hand freed memory back."""
+    with _DCL: _DC["refs"] = {}; _DC["ctx"] = None
+    _trim_mem()
 DEAD_JOBS: set = set()   # audit 2026-10 F09: jobs from before a demo wipe; a worker still reading one never creates its card
 def reset_jobs():
     """Public demo wipe: every job (queued, reading, finished) belongs to the old generation. Running readers are stopped,

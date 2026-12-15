@@ -1,4 +1,4 @@
-import os, contextlib, time
+import os, contextlib, threading, time
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import JSONResponse, FileResponse
 from . import store
@@ -14,6 +14,8 @@ async def _lifespan(_app):
     if _demo.enabled(): _demo.start()
     _ui.na_sweep()   # v0.4.8 #6: old 'Needs admin' flags with nothing left to confirm come off
     _ui.start_workers(); _updates.check_in_background()
+    if not any(t.name == "mem-watch" for t in threading.enumerate()):   # once per process, also if serving restarts
+        threading.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()
     yield
     try: _phone.stop_server()   # shutdown: close the phone LAN listener if one is open
     except Exception: pass
@@ -89,14 +91,9 @@ def _mem_watch():
         time.sleep(30)
         r = _rss_mb()
         if r and r > lim:
-            try:
-                from . import ui as _u
-                with _u._DCL: _u._DC["refs"] = {}; _u._DC["ctx"] = None
-                _u._trim_mem()
+            try: _ui.drop_caches()
             except Exception: pass
             print(f"!! memory {r} MB is over {lim} MB: caches dropped (now {_rss_mb()} MB)", flush=True)
-import threading as _th
-_th.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()
 
 @app.get("/health")
 def health():

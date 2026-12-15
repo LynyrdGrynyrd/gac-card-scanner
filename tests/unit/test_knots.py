@@ -37,3 +37,18 @@ def test_contacts_name_hint_follows_the_loaded_list(env, monkeypatch):
     monkeypatch.setattr(ui, "id", lambda o: 1, raising=False)   # every list gets the same id(), as a recycled one can
     assert "profile A-1" in hint(old)
     h = hint(new); assert "profile B-2" in h and "A-1" not in h, h
+
+def test_importing_main_starts_no_memory_watcher_and_ui_drops_its_own_caches():
+    """Knot 6: importing app.main started the memory-watch thread (CLAUDE.md: importing app.main has no side effects) and
+    the watcher reset ui's private caches itself. It now starts with serving, and ui.drop_caches() does the reset."""
+    import importlib, sys, threading
+    from app import main, ui  # noqa: F401  (loaded once, so the re-import below is the one measured)
+    had = {t.ident for t in threading.enumerate() if t.name == "mem-watch"}
+    saved = sys.modules.pop("app.main")
+    try:
+        importlib.import_module("app.main")
+        assert not [t for t in threading.enumerate() if t.name == "mem-watch" and t.ident not in had]
+    finally:
+        sys.modules["app.main"] = saved
+    ui._DC["ctx"] = {"sig": "x"}; ui.drop_caches()
+    assert ui._DC["ctx"] is None and ui._DC["refs"] == {}
