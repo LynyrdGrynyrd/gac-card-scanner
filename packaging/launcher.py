@@ -77,13 +77,14 @@ def _log_to_file(d):
         sys.stdout = sys.stderr = f
 
 
-INSTANCE = lambda d: os.path.join(d, "instance.json")
+def _instance_file(d):
+    return os.path.join(d, "instance.json")
 
 
 def _ping_existing(d):
     """If another copy is running, ask it to show its window and return True."""
     try:
-        info = json.load(open(INSTANCE(d)))
+        info = json.load(open(_instance_file(d)))
         req = urllib.request.Request(
             f"http://127.0.0.1:{info['port']}/__desktop/focus",
             b"",
@@ -270,7 +271,7 @@ def main(argv=None):
         if server.started:
             break
         time.sleep(0.05)
-    json.dump({"port": port, "token": token, "pid": os.getpid()}, open(INSTANCE(d), "w"))
+    json.dump({"port": port, "token": token, "pid": os.getpid()}, open(_instance_file(d), "w"))
     try:
         import webview
         from webview.menu import Menu, MenuAction, MenuSeparator
@@ -310,7 +311,7 @@ def main(argv=None):
     stop_all()
     t.join(10)
     try:
-        os.remove(INSTANCE(d))
+        os.remove(_instance_file(d))
     except OSError:
         pass
     return 0
