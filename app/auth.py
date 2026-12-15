@@ -2,8 +2,9 @@
 No external identity provider; everything lives in the same SQLite DB (tables users, sessions, settings, auth_log)."""
 
 import os, re, time, hmac, hashlib, secrets, threading
+from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Body, Request
-from fastapi.responses import JSONResponse, RedirectResponse, FileResponse
+from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, HTMLResponse
 from . import store, demo
 
 router = APIRouter()
@@ -79,15 +80,13 @@ _PW_SEM = threading.BoundedSemaphore(2)  # v0.4.5 #1 guard: at most 2 password c
 
 def check_pw(pw, stored):
     with _PW_SEM:
-        return _check_pw(pw, stored)
-
-
-def _check_pw(pw, stored):
-    try:
-        _, it, salt, h = stored.split("$")
-        return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(it)).hex(), h)
-    except Exception:
-        return False
+        try:
+            _, it, salt, h = stored.split("$")
+            return hmac.compare_digest(
+                hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(it)).hex(), h
+            )
+        except Exception:
+            return False
 
 
 def pw_problem(pw):
@@ -220,7 +219,8 @@ def current_user(request: Request):
             c.execute("UPDATE sessions SET expires=? WHERE token=?", (now + SESSION_HOURS * 3600, h))
     d = dict(r)
     d["_signed_in"] = r["_s_cr"]
-    [d.pop(k_, None) for k_ in ("_s_exp", "_s_la", "_s_cr")]
+    for k in ("_s_exp", "_s_la", "_s_cr"):
+        d.pop(k, None)
     return d  # v0.4.9 #10: Undo starts at sign-in
 
 
@@ -237,7 +237,10 @@ def trusted_host(request):
     import ipaddress, socket
 
     h = (request.headers.get("host") or "").strip().lower()
-    h = h[1 : h.index("]")] if h.startswith("[") and "]" in h else h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+    if h.startswith("[") and "]" in h:  # [IPv6]:port
+        h = h[1 : h.index("]")]
+    elif h.count(":") == 1:  # name:port
+        h = h.rsplit(":", 1)[0]
     if not h:
         return False
     try:
@@ -294,8 +297,6 @@ def _cross_origin(request):
     src = request.headers.get("origin") or request.headers.get("referer")
     if not src or src == "null":
         return src == "null"
-    from urllib.parse import urlsplit
-
     u = urlsplit(src)  # scheme counts too: http://host:port is a different origin from https://host:port
     return (u.scheme.lower(), u.netloc.lower()) != (
         request.url.scheme.lower(),
@@ -311,12 +312,12 @@ async def middleware(request: Request, call_next):
             for k, v in SEC_HEADERS.items():
                 r.headers.setdefault(k, v)
             return r
+    tok = request.cookies.get(COOKIE)
     if request.method in UNSAFE:
         if _cross_origin(request):
             return JSONResponse({"error": "Cross-site request refused."}, 403, headers=SEC_HEADERS)
         if _no_origin(request) and not (p == "/api/scan" and _loopback_trusted(request)):
             return JSONResponse({"error": "Request refused. Reload the page and try again."}, 403, headers=SEC_HEADERS)
-        tok = request.cookies.get(COOKIE)
         if (
             tok
             and p not in CSRF_EXEMPT
@@ -345,17 +346,8 @@ async def middleware(request: Request, call_next):
         # audit 2026-10 P2: the page is ES modules; an imported module's URL carries no ?v= (the CSP blocks an inline import
         # map), so every module is revalidated on each load (ETag/Last-Modified -> 304) instead of being cached by heuristic
         resp.headers["Cache-Control"] = "no-cache"
-    tok = request.cookies.get(COOKIE)
     if tok and getattr(request.state, "user", None) and request.cookies.get(CSRF_COOKIE) != csrf_for(tok):
-        resp.set_cookie(
-            CSRF_COOKIE,
-            csrf_for(tok),
-            httponly=False,
-            samesite="strict",
-            secure=request.url.scheme == "https",
-            max_age=SESSION_HOURS * 3600,
-            path="/",
-        )
+        _set_csrf_cookie(resp, request, tok)
     return resp
 
 
@@ -372,9 +364,7 @@ async def _route(request: Request, call_next):
     if not u:
         if p.startswith("/api/") or request.method != "GET":
             return JSONResponse({"error": "Sign in to continue.", "need": "login"}, 401)
-        return RedirectResponse(
-            "/setup" if user_count() == 0 else "/login?next=" + __import__("urllib.parse").parse.quote(p, safe="/"), 303
-        )
+        return RedirectResponse("/setup" if user_count() == 0 else "/login?next=" + quote(p, safe="/"), 303)
     request.state.user = u
     if (p.startswith("/api/admin/") or p.startswith("/sync/")) and u["role"] != "admin":
         return JSONResponse({"error": "Admins only."}, 403)
@@ -416,7 +406,7 @@ def asset_version():
     from an old cache, and the API sends it so an open tab can reload itself.
     audit 2026-10 P2: every script under static/ui (the ES modules in core/, ui/, views/, main.js, desktop.js, login.js) plus
     ui.css, so a change in any module changes the version."""
-    import glob, hashlib
+    import glob
 
     root = os.path.join(STATIC, "ui")
     fs = sorted(
@@ -434,12 +424,9 @@ def asset_version():
 
 
 def versioned_html(path):
-    import re as _re
-    from fastapi.responses import HTMLResponse
-
     html = open(path, encoding="utf-8").read()
     v = asset_version()
-    html = _re.sub(
+    html = re.sub(
         r'(/static/ui/(?:main\.js|ui\.css|login\.js|desktop\.js))(\?v=[^"\']*)?', lambda m: f"{m.group(1)}?v={v}", html
     )
     return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
@@ -485,6 +472,11 @@ def _set_cookie(resp, request, tok):
         max_age=SESSION_HOURS * 3600,
         path="/",
     )
+    _set_csrf_cookie(resp, request, tok)
+    return resp
+
+
+def _set_csrf_cookie(resp, request, tok):
     resp.set_cookie(
         CSRF_COOKIE,
         csrf_for(tok),
@@ -494,7 +486,6 @@ def _set_cookie(resp, request, tok):
         max_age=SESSION_HOURS * 3600,
         path="/",
     )
-    return resp
 
 
 @router.get("/api/auth/policy")
@@ -698,13 +689,17 @@ def _sv(k, v):
     return {"1": "on", "0": "off"}.get(v, v) if k.endswith(("_enabled", "_allowed")) else (v or "(empty)")
 
 
+def _names(keys):
+    return ", ".join(SETTING_NAMES.get(k, k) for k in keys)
+
+
+_SETTINGS_LOCK = threading.Lock()
+
+
 @router.post("/api/admin/settings")
 def save_settings(request: Request, body: dict = Body(...)):
     with _SETTINGS_LOCK:
         return _save_settings(request, body)  # two admins saving at once: check-then-write is one step
-
-
-_SETTINGS_LOCK = threading.Lock()
 
 
 def _save_settings(request, body):
@@ -719,9 +714,8 @@ def _save_settings(request, body):
     if unseen:
         alog(
             request.state.user["username"],
-            "refused (stale admin page): settings save without the values the page showed ("
-            + ", ".join(SETTING_NAMES.get(k, k) for k in unseen[:12])
-            + "): nothing was saved",
+            "refused (stale admin page): settings save without the values the page showed "
+            f"({_names(unseen[:12])}): nothing was saved",
             _client(request),
         )
         return JSONResponse(
@@ -740,27 +734,19 @@ def _save_settings(request, body):
             if k in body and k in seen and str(body[k]).strip() != str(seen[k]) and before[k] != str(seen[k])
         ]
         if clash:
-            r = (
-                db()
-                .execute(
-                    "SELECT ts, username FROM auth_log WHERE event LIKE 'settings changed:%' ORDER BY id DESC LIMIT 1"
-                )
-                .fetchone()
-            )
+            last = "SELECT ts, username FROM auth_log WHERE event LIKE 'settings changed:%' ORDER BY id DESC LIMIT 1"
+            r = db().execute(last).fetchone()
             who = f" by {r['username']} at {time.strftime('%H:%M', time.localtime(r['ts']))}" if r else ""
             alog(
                 request.state.user["username"],
-                "refused (stale admin page): settings save of "
-                + ", ".join(SETTING_NAMES.get(k, k) for k in clash)
-                + f" (another admin changed it{who}): nothing was saved",
+                f"refused (stale admin page): settings save of {_names(clash)} "
+                f"(another admin changed it{who}): nothing was saved",
                 _client(request),
             )
             return JSONResponse(
                 {
-                    "error": "Another admin changed "
-                    + ", ".join(SETTING_NAMES.get(k, k) for k in clash)
-                    + who
-                    + " after you opened this page. Nothing was saved: reload Admin → Settings, check their change, then try again.",
+                    "error": f"Another admin changed {_names(clash)}{who} after you opened this page. Nothing was saved: "
+                    "reload Admin → Settings, check their change, then try again.",
                     "need": "stale_admin",
                     "thing": "settings",
                     "keys": clash,
