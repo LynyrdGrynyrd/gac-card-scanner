@@ -4,17 +4,20 @@
 const $ = s => document.querySelector(s);
 const csrf = () => (document.cookie.match(/(?:^|; )gac_phone_csrf=([^;]+)/) || [])[1] || "";
 const shots = {front: null, back: null};
-let sent = [],
-  target = "front",
+const sent = [];
+let target = "front",
   stream = null,
   expires = 0;
+function isPdf(f) {
+  return /\.pdf$/i.test(f.name || "") || f.type === "application/pdf";
+}
 function msg(t, err) {
   $("#msg").textContent = t;
   $("#msg").className = err ? "err" : "";
 }
 async function shrink(file, max = 2400) {
   // smaller upload, faster on Wi-Fi; the computer reads up to this size anyway
-  if (/\.pdf$/i.test(file.name || "") || file.type === "application/pdf") return file; // round 18: PDFs go as they are
+  if (isPdf(file)) return file; // round 18: PDFs go as they are
   try {
     const bm = await createImageBitmap(file, {imageOrientation: "from-image"});
     const s = Math.min(1, max / Math.max(bm.width, bm.height));
@@ -37,7 +40,9 @@ function setShot(side, blob) {
     img.src = img.dataset.url;
   } else img.removeAttribute("src");
   $("#send").disabled = !shots.front;
-  $(side === "front" ? "#bFront" : "#bBack").textContent = blob ? "Retake" : side === "front" ? "📷 Front" : "📷 Back";
+  const b = $(side === "front" ? "#bFront" : "#bBack");
+  if (blob) b.textContent = "Retake";
+  else b.textContent = side === "front" ? "📷 Front" : "📷 Back";
 }
 function pick(side) {
   target = side;
@@ -63,8 +68,7 @@ $("#fFile").onchange = async e => {
   e.target.value = "";
   if (!f) return;
   setShot("front", await shrink(f));
-  if (/\.pdf$/i.test(f.name) || f.type === "application/pdf")
-    msg(`PDF “${f.name}” chosen. Each card in it becomes a card. Tap Send.`);
+  if (isPdf(f)) msg(`PDF “${f.name}” chosen. Each card in it becomes a card. Tap Send.`);
 };
 $("#fBack").onchange = async e => {
   if (e.target.files[0]) setShot("back", await shrink(e.target.files[0]));
@@ -286,7 +290,9 @@ async function state() {
 }
 setInterval(() => {
   const m = Math.max(0, Math.round((expires - Date.now() / 1000) / 60));
-  $("#exp").textContent = expires ? (m ? `${m} min left` : "expiring") : "";
+  let t = "";
+  if (expires) t = m ? `${m} min left` : "expiring";
+  $("#exp").textContent = t;
 }, 5000);
 if ("serviceWorker" in navigator && window.isSecureContext)
   navigator.serviceWorker.register("/m/sw.js", {scope: "/m"}).catch(() => {});
