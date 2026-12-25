@@ -132,7 +132,11 @@ jobs:
       - run: pip install pip-audit==2.10.1
       - name: pip-audit (known vulnerabilities in the pinned dependencies)
         # the lock (and requirements-dev.txt on top of it) pin every transitive package, so --no-deps audits exactly what gets installed
-        run: pip-audit -r requirements.lock.txt -r requirements-dev.txt --no-deps --disable-pip --progress-spinner off
+        # CVE-2026-137940 (Pillow ImageMath): no fixed Pillow exists yet and nothing here uses ImageMath (searched app and
+        # installed packages, 2026-12-25). Remove the exception once a fixed Pillow is out; look again by 2027-01-31.
+        run: >-
+          pip-audit -r requirements.lock.txt -r requirements-dev.txt --no-deps --disable-pip --progress-spinner off
+          --ignore-vuln CVE-2026-137940
 
   accuracy:
     # Recognition accuracy gate on the synthetic sets (fails when accuracy drops below the floor).
