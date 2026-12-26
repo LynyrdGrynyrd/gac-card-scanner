@@ -320,6 +320,24 @@ def test_every_field_with_a_problem_points_at_its_message(page):
     assert page.locator("#fields [aria-invalid]").count() == 0
 
 
+def test_marks_stay_with_the_card_they_belong_to(page):
+    """Approve asks the server first. The answer came after the next card was opened, and marked that one."""
+    for path in ("validate", f"cards/{page.ids['blocked']}"):
+        open_card(page, "blocked")
+        held = []
+        page.route(f"**/api/{path}", lambda route: held.append(route))
+        with page.expect_request(f"**/api/{path}"):
+            page.locator("#bApprove").click()
+        open_card(page, "clean")
+        for route in held:
+            route.continue_()
+        page.unroute_all(behavior="wait")
+        expect(page.locator("#toast")).to_contain_text("you moved from card")
+        page.wait_for_load_state("networkidle")
+        assert page.locator("#fields [aria-invalid]").count() == 0
+        expect(page.locator("#rErr")).to_be_hidden()
+
+
 def test_leaving_unsaved_settings_asks_first(page):
     """A changed number of days was dropped without a word, and looked as if it was in force."""
     page.goto("/ui#admin")

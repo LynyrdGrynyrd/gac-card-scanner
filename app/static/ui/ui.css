@@ -122,6 +122,7 @@ nav {
 nav a {
   color: var(--ink);
   text-decoration: none;
+  min-height: 44px; /* the padding alone gave 43 px with some fonts */
   padding: 12px 14px;
   border-radius: 6px;
   font-weight: 700;

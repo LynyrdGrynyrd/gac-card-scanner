@@ -173,6 +173,7 @@
 - On a phone or a narrow window the batch list in the queue has its own line. Before, only its arrow was visible.
 - Tabs, menu links and Undo in a message are bigger, and "More", "Format" and similar lines show an arrow again.
 - With the keyboard only: both MC Trade uploads in Settings can be reached with Tab, and the focus stays on a button after it has done its work. Screen readers now read out the reason at every card field with a problem, and why a new reviewer or a new password was refused.
+- If you press Approve and open another card right away, the red marks and the message of the first card no longer appear on the second one. The scanner says that the first card was not saved.
 
 ### A clearer front page
 - **The project's front page is new and much shorter:** what the scanner does, how well it reads real cards and where it fails, how to install it, and what goes online. The pictures show today's app.
