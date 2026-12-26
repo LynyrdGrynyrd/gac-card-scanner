@@ -299,7 +299,8 @@ def phone_start(request: Request, body: dict = Body(default={})):
             "expires": now + TTL,
             "limit": now + MAX_TTL,
             "batch": batch,
-            "batch_label": label,
+            "batch_label": label,  # of the last photo; another page can have changed it
+            "first_label": label,  # what a page shows when it opens
             "named": named,  # the name typed on the computer, "" if none: the phone compares it (phone.js state)
             "used": [own] if own else [],  # (batch, name) of each batch it goes on in or has filled
             "earlier": earlier,  # the same of the codes before it
@@ -522,7 +523,7 @@ def p_state(request: Request):
         "by": v["display"],
         "expires": v["expires"],
         "uploads": v["uploads"],
-        "batch_label": v["batch_label"],
+        "batch_label": v["first_label"],
         "named": v["named"],
         "max": MAX_UPLOADS,
     }

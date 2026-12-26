@@ -260,6 +260,15 @@ def test_two_pages_with_two_names_fill_two_batches(env, phone, no_reading):
     assert ids["Morning Fair"] != ids["Evening Dinner"]
 
 
+def test_a_page_shows_the_name_of_its_code_when_it_is_opened_again(env, phone):
+    """A photo kept from the earlier event went out with the new code, and the new page then showed the earlier event."""
+    pc = _open(phone, _start(env, phone, "Morning Fair"))
+    assert _send(pc, phone, "Morning Fair").status_code == 200
+    _open(phone, _start(env, phone, "Evening Dinner"), pc)
+    assert _send(pc, phone, "Morning Fair").status_code == 200
+    assert pc.get("/m/api/state").json()["batch_label"] == "Evening Dinner"
+
+
 def test_another_name_after_the_first_photo_is_another_batch_too(env, phone, no_reading):
     first = _start(env, phone, "Garden Brunch")
     _card(env, first["batch"], "Garden Brunch")
