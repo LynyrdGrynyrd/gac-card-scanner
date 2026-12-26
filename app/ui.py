@@ -560,7 +560,9 @@ def _digits(s):
 
 
 def phone_ok(n):
-    return 10 <= len(_digits(n)) <= 15
+    from .parser import phone_digits_ok  # the scanner and the checks on the page use one rule
+
+    return phone_digits_ok(n)
 
 
 def _nm(f):
@@ -576,7 +578,13 @@ def validate(f):
         err["emails"] = "Not a valid email: " + ", ".join(bad)
     badp = [p["number"] for p in f.get("phones", []) if not phone_ok(p.get("number"))]
     if badp:
-        err["phones"] = "Phone number looks incomplete: " + ", ".join(badp)
+        from .mctrade_export import EXT
+
+        err["phones"] = (
+            "Phone number has too many digits (a foreign number starts with +): "
+            if len(_digits(EXT.sub("", badp[0]))) > 10
+            else "Phone number looks incomplete: "
+        ) + ", ".join(badp)
     if not f.get("emails") and not f.get("phones"):
         err.setdefault("emails", "Add at least an email or a phone number.")
     return err
@@ -1136,7 +1144,7 @@ def _lev(a, b):
 def address_validates(a):
     """Round 10 (part-timer r3): an address that splits cleanly into street, city, a real state and a zip is readable,
     whatever score the OCR gave it."""
-    from . import mctrade_export as _mx, parser as _pz
+    from . import mctrade_export as _mx
 
     if not (a or "").strip():
         return False
@@ -1144,12 +1152,7 @@ def address_validates(a):
     if _mx.fix_separators(_mx.clean(a)) != _mx.clean(a):
         return False
     p = _mx.split_address(a)
-    return bool(
-        p["city"]
-        and p["state"] in _pz.STATES
-        and re.fullmatch(r"\d{5}(-\d{4})?", p["zip"] or "")
-        and re.match(r"^(\d+\w?\s|p\.?\s*o\.?\s*box)", p["address1"] or "", re.I)
-    )
+    return _mx.address_split_ok(a) and bool(re.match(r"^(\d+\w?\s|p\.?\s*o\.?\s*box)", p["address1"] or "", re.I))
 
 
 def calibrated_conf(f):
@@ -1696,7 +1699,12 @@ def is_true_duplicate(x, m, om, f):
     return any(w.startswith("name~") for w in why) or not _nm(f) or not (x.get("name") or "").strip()
 
 
-WHY = {"email exact": "same email", "phone exact": "same phone", "same photo": "same photo uploaded"}
+WHY = {
+    "email exact": "same email",
+    "phone exact": "same phone",
+    "same photo": "same photo uploaded",
+    "nickname": "same last name, another form of the first name",
+}
 
 
 def _why_text(w):
@@ -2415,7 +2423,7 @@ def ingest(data, engine, ext, jid=None, meta_kw=None, who=None, detail=None):
                 break
     for k in QR_KEYS:
         if f.get(k):
-            src[k] = "qr" if qrv and qrv.get(k) and qrv.get(k) == f.get(k) else "ocr"
+            src[k] = "qr" if qrv and qr.carries(qrv, f, k) else "ocr"
     # round 22 (newcomer r21 HIGH): Cancel is atomic: a job cancelled up to here makes no card; from here on ("saving") Cancel
     # leaves it alone. The database is written outside JLOCK (audit 2026-10 C6): while it is busy (up to 30 s) the upload
     # list, new uploads and Cancel used to wait too.
@@ -2482,7 +2490,8 @@ def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False, u
             )[0]
             data = None
         with JLOCK:
-            JOBS[jid]["card_id"] = cid
+            if jid in JOBS:
+                JOBS[jid]["card_id"] = cid
         bp = _inbox(jid, ".back")
         if os.path.isfile(bp) and not meta(cid).get("back_image"):  # phone mode: front + back sent together
             _run_back(cid, bp, who)
@@ -2510,16 +2519,19 @@ def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False, u
     # the final state is published only after the done record is written and the inbox files (.reading included) are
     # gone, so nobody polling the job sees "done" while the reader still owns its files (flaky on Windows CI)
     with JLOCK:
-        j = dict(JOBS.get(jid) or {}) | final
+        j = {"id": jid} | (JOBS.get(jid) or {}) | final  # it can have left the list while it was read
     _done_record(jid, j)
     if final["state"] == "error":
         _keep_failed(jid)
     else:
         _inbox_clear(jid)
     with JLOCK:
-        if JOBS[jid]["state"] == "cancelled":  # also in the last moment: no details of a deleted card in the list
+        j = JOBS.get(jid)
+        if j is None:
+            return
+        if j["state"] == "cancelled":  # also in the last moment: no details of a deleted card in the list
             final = {"state": "cancelled", "finished": time.time()}
-        JOBS[jid] |= final
+        j |= final
 
 
 def _run_back(cid, path, who):

@@ -176,9 +176,14 @@ def merge(f, v, ocr_text):
         if _nu(vf + vl) == _nu(f.get("first_name", "") + f.get("last_name", "")) and vf:
             conf["name"] = 0.95
         elif vs >= rs and vs > 0:
-            f["first_name"], f["last_name"] = vf, (P.surname(vl) if vl and vl.isascii() else vl)
+            sure = True
+            if vl and vl.isascii() and P.surname(vl) != vl:
+                # 2026-12: 'Garcia Lopez' is no longer cut to 'Lopez' when the email shows both; a cut without that is marked
+                first, vl, sure = P.split_person([vf.split()[0] if vf else "", *vl.split()], locals_)
+                vf = first if " " in first else vf
+            f["first_name"], f["last_name"] = vf, vl
             src["name"] = "vlm"
-            conf["name"] = 0.75 if vs >= 2 else 0.5
+            conf["name"] = 0.75 if vs >= 2 and sure else 0.5
         else:
             conf["name"] = min(conf.get("name") or 0.6, 0.55)
     # ---- company / title / department / address

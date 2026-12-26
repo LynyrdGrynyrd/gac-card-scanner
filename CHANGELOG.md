@@ -108,6 +108,27 @@
 - **Mac and Linux: other accounts on the computer can no longer read the cards or the key of the HTTPS certificate.** If you chose the rights of the data folder yourself, they stay. If you use Docker on Linux with your own certificate and make it again with `python -m app.make_cert`, run `sudo chown 10001 certs/key.pem` afterwards; the tool reminds you.
 - **Audit log: every column of the download is now safe to open in a spreadsheet**, and search and download use the full text of each change. Before, a changed email could be missing when two long values were changed in the same save. After a failed sign-in, text that can't be a username is no longer kept, because it may be a password typed into the wrong box. New usernames have at most 64 characters.
 
+### Names, addresses and phone numbers are read more carefully
+- **Letters after a name are saved as credentials, not as the last name.** "Karen Walsh, IOM" is Karen Walsh with the credentials IOM (before: Karen Iom), and "John Smith, CPA, Partner" is John Smith, CPA, with the title Partner. Real short last names such as Ma, Do or Cole stay last names.
+- **The email no longer changes a correctly printed name.** Steven Miller with steve.miller@ stays Steven. When a last name was clearly misread and the email spells it out, the scanner uses the email's spelling, marks the name "Check" and shows what was read.
+- **Van, De, Von, St. and similar words stay part of the last name**, also when the card is printed in capitals. Double first names (Mary Jo) and two last names (Garcia Lopez) are kept; when a word has to be left out and the email does not settle it, the name shows "Check".
+- A job title printed beside the name ("Dana Whitman Owner") goes into the title. Last names that are also jobs, such as Baker or Pastor, stay last names when the email shows them. A shop's name is less often taken for the person, and a card with two people shows "Check".
+- **MC Trade file: addresses land in the right columns** when they are printed on one line, with the state written out ("Ohio"), with "USA" at the end or with a dash or bullet before the city. An address that cannot be split for certain stays whole in the street column, and the card is listed under "to check" before the export. Before, part of the street could end up in the City column and the card still counted as clean.
+- A street is no longer lost when its house number was misread or stuck to the street name. A second office goes into the other address and shows "Check".
+- Phone, email and website printed on one line are separated.
+- **A US phone number with one digit too many is no longer accepted.** The message now says that the number has too many digits. Numbers from other countries need their + or the 0 in front.
+- A "Fax" label printed on its own line is used for the number below it. When it is not clear which number is the fax, the phones show "Check".
+- **Gmail, AOL, MSN and other public email addresses are never changed to the company's domain.** When the email and the website differ by a letter or two, both show "Check".
+- A misread name no longer changes a correct email address, and no email address is made up from the website when the card has none.
+- **Contact QR codes no longer remove printed phone numbers and emails.** The code's values come first and the printed ones stay; if they disagree, the field shows "Check". A company's own QR code no longer replaces the person's name.
+- Websites with unusual endings (such as .jobs) are kept and show "Check".
+
+### Comparing cards with the MC Trade contacts
+- **The contacts upload in Admin works whatever is in `data/existing_contacts.csv`.** Three guides said to replace that file with MC Trade's export. After that the scanner took your real contacts for its own practice people: it refused the upload or kept nobody, and never filled in a Profile ID. The scanner now knows its five practice contacts by who they are. A file you put in that place is used for hints only, and Settings says so. The guides now send you to **Admin → Settings → Upload contacts file**.
+- **The review page notices nicknames.** Bob Smith on a card and Robert Smith in MC Trade, at a similar company or with the same phone number, now shows "May already be in MC Trade" even when the email is new. It is only a hint: you decide, and no Profile ID is filled in because of it.
+- **Colleagues who share the office's main phone line are no longer shown as already in MC Trade.** If the names are clearly different people, the shared number alone does not count. Names that are hard to read are still shown.
+- The MC Trade dry run (`mctrade-dryrun/dryrun.py`) compares names the way the scanner does: José and Jose are the same name, and names in Chinese or Cyrillic are compared properly. A nickname without the same email is now NEEDS REVIEW, not an update, and the report says MC Trade's own import would catch a double only when the first and last name are the same.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

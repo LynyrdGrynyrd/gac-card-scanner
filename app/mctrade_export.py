@@ -9,6 +9,7 @@ import os, re, json, html, unicodedata
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 from . import paths, textclean
+from .consistency import STATES as STATE_NAMES
 from .mctrade_sync import name_key
 
 TEMPLATE_XLSX = os.environ.get("MCTRADE_TEMPLATE", paths.data("mctrade_template.xlsx"))
@@ -243,12 +244,57 @@ def phone(n, style="gac"):
     return out + (f" x{ext}" if ext else "")
 
 
-ADDR_TAIL = re.compile(r"[,\s]+([A-Za-z][A-Za-z .'-]*?)[,\s]+([A-Z]{2})\.?\s+(\d{5}(?:-\d{4})?)\s*$")
-NOCOMMA = re.compile(
-    r"^(.*\b(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Ln|Lane|Way|Ct|Pkwy|Hwy|Pl|Cir|Ter|Sq)\.?"
-    r"(?:\s+(?:Suite|Ste\.?|Unit|#)\s*\S+)?)\s+([A-Za-z][A-Za-z .'-]*?)\s+([A-Z]{2})\s+(\d{5}(?:-\d{4})?)$",
+# 2026-12: the end of an address in every usual spelling: 'OH 44308', 'Ohio 44308', 'Oh 44308', 'D.C. 20001', then 'USA'
+STATE_CODE = {n.lower(): c for c, n in STATE_NAMES.items() if c != "DC"} | {
+    **{"calif": "CA", "tex": "TX", "fla": "FL", "penn": "PA", "mass": "MA"},
+    **{x: "DC" for x in ("d.c", "district of columbia")},
+}
+ADDR_TAIL = re.compile(
+    rf"^(.*?)(?:^|[,\s]+)({'|'.join(sorted(map(re.escape, STATE_CODE), key=len, reverse=True))}|[a-z]{{2}})\.?,?\s+"
+    r"(\d{5}(?:-\d{4})?)(?:[,\s]+(?:U\.?\s?S\.?(?:\s?A\.?)?|United States(?: of America)?))?\.?$",
     re.I,
 )
+_STATE_ZIP = re.compile(rf"\b(?:{'|'.join(STATE_NAMES)}|(?i:{'|'.join(map(re.escape, STATE_CODE))}))\.?,?\s+\d{{5}}\b")
+_UNIT = (  # a whole word: 'Sterling Heights' and 'Flat Rock' are towns, no 'Ste rling'
+    r"(?:(?:(?:suites?|ste|unit|apt|room|rm|floor|fl|bldg|building)(?:\b\.?|(?=\d))|#)\s*[\w/-]+"
+    r"|\d+(?:st|nd|rd|th)\s+(?:floor|fl\.?))"
+)
+_SUFFIX = (
+    r"(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court(?! House)|Pkwy|Parkway|Hwy|Highway|Pl|Place"
+    r"|Plaza|Plz|Cir|Circle(?! Pines)|Ter|Terrace(?! Park)|Sq|Square|Trl|Trail|Pike|Row|Loop|Broadway)"
+)
+_STREET_END = [  # where the street stops when no comma stands before the city
+    re.compile(rf"^({_UNIT})\s+(\D+)$", re.I),
+    re.compile(r"^(P\.?\s*O\.?\s*Box\s*#?\s*[\w-]*\d[\w-]*)\s+(\D+)$", re.I),
+    re.compile(
+        rf"^(.*\b{_SUFFIX}\.?(?:\s+[NS]\.?[EW]\b\.?)?(?:\s+{_UNIT})?)\s+(\D+)$",
+        re.I,
+    ),
+    re.compile(
+        rf"^(.*\b(?:Highway|Hwy|Route|Rte|Rt|SR|US|County Road|CR)\.?\s+\d+[A-Z]?(?:\s+[NS][EW]\b)?(?:\s+{_UNIT})?)\s+(\D+)$",
+        re.I,
+    ),
+]
+_SAINT = re.compile(
+    r"(?i)^(?:albans|augustine|bernard|charles|clair|clairsville|cloud|francis|george|helena|james|johns|joseph|louis|marys|paul|peters"
+    r"|petersburg|thomas)\b"
+)
+
+
+def _street_city(p):
+    """'411 Wolf Ledges Pkwy Akron' -> ('411 Wolf Ledges Pkwy', 'Akron'). No known end of the street: (p, ''), so the row
+    gets a note instead of a street name in the City column."""
+    for rx in _STREET_END:
+        m = rx.match(p)
+        if m:
+            street, city = m.group(1), m.group(2).strip()
+            st = re.search(r"\s+(St\.?|Saint)$", street, re.I)
+            if st and _SAINT.match(city) and re.search(rf"\b{_SUFFIX}\.?$", street[: st.start()], re.I):
+                street, city = street[: st.start()], f"{st.group(1)} {city}"  # '12 Main St St. Louis'
+            if re.match(r"[NSEW]\b", city):
+                break  # 'Elm St N Canton': Elm St N or North Canton? A person has to look
+            return street, city
+    return p, ""
 
 
 def fix_separators(a):
@@ -265,24 +311,51 @@ def split_address(a):
     out = {"address1": "", "address2": "", "city": "", "state": "", "zip": ""}
     if not a:
         return out
-    a = fix_separators(a)
-    nc = NOCOMMA.match(a) if a.count(",") == 0 else None
-    if nc:  # "11000 Euclid Ave Cleveland OH 44106": split after the street suffix
-        a = f"{nc.group(1)}, {nc.group(2)}, {nc.group(3)} {nc.group(4)}"
-    m = ADDR_TAIL.search(a)
-    if not m:
+    a = re.sub(r"(\d{5}) ?- ?(\d{4})$", r"\1-\2", a)
+    a = fix_separators(
+        re.sub(r"\s+[-\u2013\u2014:]\s+|\s*[|\u2022\u00b7]\s*", ", ", a)
+    )  # 'Main St - Akron', 'Main St \u2022 Akron'
+    # runs of commas and spaces first become one: the pattern would try every cut through them
+    m = ADDR_TAIL.search(re.sub(r"[,\s]+", lambda x: ", " if "," in x.group() else " ", a))
+    code = m and (STATE_CODE.get(m.group(2).lower()) or m.group(2))
+    if not m or not (code.isupper() or code.upper() in STATE_NAMES):
         out["address1"] = a
         return out
-    out.update(city=m.group(1).strip(), state=m.group(2), zip=m.group(3))
-    parts = [p.strip() for p in a[: m.start()].split(",") if p.strip()]
+    out.update(state=code.upper(), zip=m.group(3))
+    parts = [p.strip() for p in m.group(1).split(",") if p.strip()]
+    if parts:
+        last = parts.pop()
+        # one part before the state is 'street city' or a city alone; a later part is the city unless it has a number in it
+        # ('Suite 105 Akron')
+        street, city = _street_city(last) if not parts or re.search(r"\d", last) else ("", last)
+        if not city and not re.search(r"\d", street):
+            street, city = "", street
+        if street:
+            parts.append(street)
+        out["city"] = city
     if parts:
         # "200 S Main St Suite 400" -> street + suite
-        s2 = re.search(r"\s+((?:suite|ste\.?|unit|apt\.?|#|floor|fl\.?)\s*\S+)$", parts[0], re.I)
+        s2 = re.search(rf"\s+({_UNIT})$", parts[0], re.I)
         if s2 and len(parts) == 1:
             parts = [parts[0][: s2.start()], s2.group(1)]
         out["address1"] = parts[0]
         out["address2"] = ", ".join(parts[1:])
     return out
+
+
+def address_split_ok(a):
+    """2026-12: are the address columns usable? False when the text could not be cut into street, city, a US state and a ZIP
+    (then the row is 'to check'). True for an empty address and for a city without a street."""
+    if not clean(a):
+        return True
+    p = split_address(a)
+    return bool(
+        p["city"]
+        and p["state"] in STATE_NAMES
+        and p["zip"]
+        and (not p["address1"] or re.search(r"[A-Za-z]{2}|\d.*\s\w", p["address1"]))
+        and len(_STATE_ZIP.findall(a)) < 2  # two offices in one field
+    )
 
 
 ROLE = {

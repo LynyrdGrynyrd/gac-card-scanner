@@ -56,6 +56,94 @@ def name_key(s):
     return " ".join("".join(ch for ch in s if ch.isalnum() or ch.isspace()).split())
 
 
+# Forms of one first name, one group between two commas: 'Bob' on the card is often 'Robert' in MC Trade. A name may be in
+# several groups (Pat = Patricia or Patrick). A hint only, never proof of one person: see match() and mctrade-dryrun/dryrun.py.
+_FORMS = """
+abigail abby gail, abraham abe, albert al bert, alexander alex al, alexandra alex sandra allie, alexis alex lexi,
+alfred al fred, alison allison allie ally, amanda mandy, andrew andy drew, angela angie, anthony tony, antonio tony,
+arthur art, barbara barb barbie, benjamin ben benny, bernard bernie, beverly bev, bradley brad, bradford brad,
+calvin cal, cameron cam, caroline carolyn carol carrie, catherine katherine kathryn cathy kathy kate katie cate kay,
+charles charlie chuck chas, charlotte charlie lottie, christine christina chris chrissy tina, christopher chris topher,
+clifford cliff, clifton cliff, curtis curt, cynthia cindy, daniel dan danny, danielle dani, david dave davey,
+deborah debra debbie deb, dennis denny, diana diane di, donald don donnie, dorothy dot dottie, douglas doug,
+edward ed eddie ted ned, edwin ed eddie, eleanor ellie nell, elizabeth liz lizzie beth betsy betty eliza libby,
+eugene gene, evelyn evie, florence flo, frances fran frannie, francis frank fran, franklin frank, frederick fred freddie,
+gabriel gabe, gabrielle gabby, gerald gerry jerry, gerard gerry jerry, gregory greg, harold hal harry, henry hank harry,
+howard howie, isabella bella izzy, isabel bella izzy, jacob jake, jacqueline jackie, james jim jimmy jamie, janet jan,
+janice jan, jeffrey geoffrey jeff geoff, jennifer jen jenny jenn, jerome jerry, jessica jess jessie, john johnny jack,
+jonathan jon, joseph joe joey, joshua josh, judith judy, kenneth ken kenny, kimberly kim, kristen kristin kristina kris,
+lawrence laurence larry, leonard len lenny leo, leslie les, lillian lily, louis lewis lou louie, louise lou, lucille lucy,
+madeline maddie, margaret maggie peggy meg marge margie, martin marty, matthew matt, maxwell max, megan meg,
+melissa missy mel, melanie mel, michael mike mick mickey, mitchell mitch, natalie nat, nathan nate nat,
+nathaniel nate nat nathan, nicholas nick, nicole nikki nicky, norman norm, pamela pam, patricia pat patty patti trish,
+patrick pat paddy, peter pete, philip phillip phil, phyllis phyl, randall randy, randolph randy, raymond ray,
+rebecca becky becca, regina gina, reginald reggie reg, richard rick ricky rich richie dick, robert bob bobby rob robbie,
+roberta bobbie, rodney rod, ronald ron ronnie, russell russ, samantha sam, samuel sam sammy, sandra sandy, sarah sara sally,
+sebastian seb, solomon sol, stanley stan, stephanie steph, steven stephen steve, stuart stewart stu, susan sue susie,
+suzanne sue susie, tamara tammy, terence terrence terry, teresa theresa terry tess, theodore ted teddy theo,
+thomas tom tommy, timothy tim timmy, tobias toby, valerie val, veronica ronnie, victor vic, victoria vicky vicki tori,
+vincent vince vinny, virginia ginny, walter walt wally, wesley wes, william bill billy will willie liam, zachary zach zack
+"""
+_GROUPS = {}
+for _i, _g in enumerate(_FORMS.split(",")):
+    for _n in _g.split():
+        _GROUPS.setdefault(_n, set()).add(_i)
+
+
+@lru_cache(maxsize=65536)
+def first_forms(s):
+    """What a first name is compared by: itself, plus the group numbers of the names it is a form of."""
+    k = name_key(s).replace(" ", "")
+    return frozenset({k} | _GROUPS.get(k, set()))
+
+
+def same_first(a, b):
+    """The same first name, or two forms of it (Bob = Robert)."""
+    return bool(first_forms(a) & first_forms(b))
+
+
+def _given(s):
+    """The first name without a middle name or initials: 'Robert James' and 'J. Robert' -> 'robert'."""
+    w = name_key(s).split()
+    return next((x for x in w if len(x) > 1), w[0] if w else "")
+
+
+def _last(s):
+    return name_key(s).replace(" ", "")
+
+
+def _somebody_else(fields, r):
+    """The contact is a colleague, not this person: no part of one first name fits the other (a form of it, its beginning, its
+    initial, or a letter misread in a longer name), and either the whole names are nothing alike or both have a mailbox of
+    their own at one domain. Without this the office's main phone line made 4 in 10 new people of a listed company 'already
+    in MC Trade' (test list, 2026-12)."""
+    a, b = name_key(fields.get("first_name")), name_key(r.get("first_name"))
+    la, lb = name_key(fields.get("last_name")), name_key(r.get("last_name"))
+    # in reading order too: the ratio sorts the words, and 'rnaria miles' sorts the other way round than 'maria miles'
+    alike = max(
+        _name_ratio(f"{a} {la}", f"{b} {lb}"), _name_ratio((a + la).replace(" ", ""), (b + lb).replace(" ", ""))
+    )
+    # a missing name, first and last name swapped, or '王伟' against 'Wei Wang': nothing to tell them apart by
+    if not a or not b or alike > 0.99 or (a + la).isascii() != (b + lb).isascii():
+        return False
+    fits = lambda x, y: x.startswith(y) or y.startswith(x) or same_first(x, y) or _name_ratio(x, y) >= 0.8
+    if any(fits(x, y) for x in a.split() for y in b.split()):
+        return False
+    if la and lb and alike < 0.6:  # a misread name stays well above this
+        return True
+    from .mctrade_export import ROLE
+
+    box, _, dom = norm_email(r.get("email")).rpartition("@")
+    mine = [m for m, _, d in (norm_email(e).rpartition("@") for e in fields.get("emails") or []) if d == dom]
+    if not box or box in ROLE or box in mine:
+        return False
+    # joan.miller@ is Joan's own mailbox, not John's. But 'Jobn' with john.rniller@ may be John, badly read: then the
+    # mailbox does not carry the name on the card, or looks much like his
+    return any(
+        m not in ROLE and (any(w in m for w in a.split() if len(w) > 2) or _name_ratio(m, box) < 0.7) for m in mine
+    )
+
+
 # v0.4.9 #3 (skeptic: 'Co' vs 'Co.', '+gac' emails slipped past): one normaliser for emails and company names
 @lru_cache(maxsize=65536)
 def norm_email(e):
@@ -107,10 +195,15 @@ def load_existing(path=SAMPLE):
 
 
 def match(fields, existing=None, near_names=False):
+    """Who this card may be, best first. near_names: cards against cards (the Same / Different question); without it, the card
+    against the MC Trade contacts, where two more rules hold: a colleague on the same main phone line is left out, and another
+    form of the first name counts ('nickname'). That is a hint for a person: a Profile ID or a held-back export needs the same
+    email or the exact name (exporting.strict_profile_id, crm_look)."""
     existing = existing if existing is not None else load_existing()
     emails = {norm_email(e) for e in fields.get("emails", [])}
     phones = {_digits(p["number"]) for p in fields.get("phones", [])}
     name = name_key(fields.get("first_name", "") + " " + fields.get("last_name", ""))
+    first, last = _given(fields.get("first_name")), _last(fields.get("last_name"))
     co = norm_company(fields.get("company", ""))
     res = []
     for r in existing:
@@ -118,6 +211,8 @@ def match(fields, existing=None, near_names=False):
         if emails & {norm_email(x) for x in (r.get("emails") or [r.get("email")]) if x}:
             score += 0.6
             why.append("email exact")
+        elif not near_names and _somebody_else(fields, r):
+            continue
         d = _digits(r["phone"])
         if d and d in phones:
             score += 0.25
@@ -126,6 +221,9 @@ def match(fields, existing=None, near_names=False):
         if ns > 0.85:
             score += 0.25 * ns
             why.append(f"name~{ns:.2f}")
+        elif not near_names and last and last == _last(r["last_name"]) and same_first(first, _given(r["first_name"])):
+            score += 0.2  # not enough alone: it takes a similar company or the same phone as well
+            why.append("nickname")
         cs = _ratio(co, norm_company(r["organization"])) if co else 0
         if cs > 0.7:
             score += 0.15 * cs
@@ -146,14 +244,15 @@ def match(fields, existing=None, near_names=False):
 
 class Index:
     """Audit 2026-10 P1: the review list compared every card with EVERY contact (16-19 s for a 200-card batch against a
-    10,000-row MC Trade export). A contact can only reach match()'s threshold through the same email, the same phone or a
-    name similarity above 0.85 (company similarity alone tops out at 0.15), so those three lookups find every candidate;
-    match() then scores just those, exactly as before. Built once per contacts file."""
+    10,000-row MC Trade export). A contact can only reach match()'s threshold through the same email, the same phone, a
+    name similarity above 0.85 or the same last name with a form of the first (company similarity alone tops out at 0.15),
+    so those four lookups find every candidate; match() then scores just those, exactly as before. Built once per file."""
 
     def __init__(self, rows):
         self.rows = rows
         self.by_email = {}
         self.by_phone = {}
+        self.by_forms = {}
         self.byid = {str(r["profile_id"]): r for r in rows}
         self.names = [name_key(r.get("first_name", "") + " " + r.get("last_name", "")) for r in rows]
         for i, r in enumerate(rows):
@@ -162,6 +261,13 @@ class Index:
             d = _digits(r.get("phone"))
             if d:
                 self.by_phone.setdefault(d, []).append(i)
+            for k in self._forms(r):
+                self.by_forms.setdefault(k, []).append(i)
+
+    @staticmethod
+    def _forms(f):
+        last = _last(f.get("last_name"))
+        return [(last, k) for k in first_forms(_given(f.get("first_name")))] if last else []
 
     def candidates(self, fields):
         hit = set()
@@ -169,6 +275,8 @@ class Index:
             hit.update(self.by_email.get(norm_email(e), ()))
         for p in fields.get("phones", []):
             hit.update(self.by_phone.get(_digits(p.get("number")), ()))
+        for k in self._forms(fields):
+            hit.update(self.by_forms.get(k, ()))
         name = name_key(fields.get("first_name", "") + " " + fields.get("last_name", ""))
         if name:
             try:

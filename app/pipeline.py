@@ -49,6 +49,14 @@ def mark_read_changes(f, text):
         v = f.get(k)
         if v and k not in af and not present(v) and not all(present(p) for p in re.split(r",\s*", v) if p.strip()):
             af[k] = _closest(_sq(v), lines) or None
+    # 2026-12: also a last name that was taken from the spelling of the email (a QR code's name is no guess)
+    last = f.get("last_name")
+    if (
+        last
+        and _sq(last).lower() not in re.sub(r"\S*@\S*|\b(?:https?:|www)\S*", " ", flat)
+        and "qr" not in (f.get("sources") or {})
+    ):
+        af["last_name"] = _closest(_sq(f"{f.get('first_name')} {last}"), lines) or None
     addr = f.get("address")
     if addr and "address" not in af and not all(present(p) for p in re.split(r",\s*", addr) if p.strip()):
         af["address"] = _closest(_sq(addr), lines) or None
@@ -61,7 +69,10 @@ def mark_read_changes(f, text):
     changed = [
         p
         for p in ph
-        if isinstance(p, dict) and p.get("number") and not any(re.sub(r"\D", "", p["number"]) in d for d in rawd)
+        if isinstance(p, dict)
+        and p.get("number")
+        # 2026-12: a QR code's '+1' in front of the printed number is no change
+        and not any(re.sub(r"^\+1(?=\d{10})", "", re.sub(r"[^\d+]", "", p["number"])).strip("+") in d for d in rawd)
     ]
     if changed and "phones" not in af:
         af["phones"] = [
@@ -117,12 +128,9 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     for t in qr.decode(data):
         v = qr.parse_vcard(t)
         if v:
-            qr_email = v.get("emails")
-            for k, val in v.items():
-                if val:
-                    f[k] = val
-                    qr_fields.add(field := "name" if k in ("first_name", "last_name") else k)
-                    f.setdefault("confidence", {})[field] = 0.99
+            qr.merge(f, v)
+            qr_fields |= {"name" if k in ("first_name", "last_name") else k for k in v if qr.carries(v, f, k)}
+            qr_email = v.get("emails") and (f["emails"], f["confidence"].get("emails"))
             f["sources"]["qr"] = "vcard"
             break
         elif not f["website"] and t.lower().startswith(("http", "www")) and len(t) <= qr.TEXT_MAX:
@@ -150,6 +158,9 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         except Exception as e:
             f["sources"]["vlm_error"] = str(e)[:200]
     if os.getenv("REALCARD_POSTFIX", "1") == "1":
+        # the clean-up asks how sure the reading of the name was, not whether it fits the email: that is what it repairs
+        if cons and "name" in pre and (f.get("confidence") or {}).get("name") == post.get("name"):
+            f["confidence"]["name"] = pre["name"]
         f = postfix_marked(f)
     # A field only the cropped pass found keeps that pass's confidence: without one it was never marked "Check", so an email
     # the parser had guessed (0.5) looked sure. Set after the AI merge, which chooses values by these numbers.
@@ -157,8 +168,7 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         if x is not None and f.get(k) and f["confidence"].get(k) is None:
             f["confidence"][k] = x
     if qr_email:
-        f["emails"] = qr_email
-        f.setdefault("confidence", {})["emails"] = 0.99
+        f["emails"], f["confidence"]["emails"] = qr_email
     if cons:  # audit 2026-10: flags and suggestions describe the final (merged + post-fixed) values; the first pass's untouched adjustments are undone so they don't stack
         conf = f.setdefault("confidence", {})
         for k, x in post.items():

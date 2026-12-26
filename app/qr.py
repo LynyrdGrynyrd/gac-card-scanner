@@ -1,8 +1,10 @@
 """QR / vCard / MECARD decoding (zxing-cpp). If a card carries a contact QR, its data is near-perfect."""
 
 import base64, io, quopri, re
+from difflib import SequenceMatcher
 from PIL import Image, ImageOps
-from .parser import surname
+from . import parser as P
+from .mctrade_export import EXT
 from .textclean import clean
 
 # A code holds up to ~4,000 characters; nothing on a card comes near these. TEXT_MAX and LIST_MAX are the limits a save has
@@ -168,11 +170,14 @@ def _parse_vcard(t: str):
         v = _decode(v, k)
         if key == "N":
             p = [_un(x) for x in _split(v)]
-            f["last_name"] = p[0]
-            f["first_name"] = p[1] if len(p) > 1 else ""
+            if p[1:2] and p[1] or not f["first_name"]:  # 'N:Jane Doe;;;;' after a good FN adds nothing
+                f["last_name"] = p[0]
+                f["first_name"] = p[1] if len(p) > 1 else ""
         elif key == "FN" and not f["first_name"]:
-            p = _un(v).split()
-            f["first_name"], f["last_name"] = (p[0], surname(" ".join(p[1:]))) if len(p) > 1 else (_un(v), "")
+            # 2026-12: the same rules as for a printed name ('Dr. Mary Jo Keller, CPA')
+            name = P.split_name_line(re.sub(r"(?i)^(mr|mrs|ms|dr|prof|rev)\.?\s+", "", _un(v)))[0]
+            p = name.split()
+            f["first_name"], f["last_name"] = P.split_person(p)[:2] if len(p) > 1 else (name, "")
         elif key == "ORG":
             p = [_un(x) for x in _split(v)]
             f["company"] = p[0]
@@ -189,3 +194,103 @@ def _parse_vcard(t: str):
             f["address"] = _adr(_split(v))
             adr_work = "WORK" in K
     return f
+
+
+def _digits(n):
+    """The digits that tell two phone numbers apart: no extension, no +1, '+49 711' equal to '0711'."""
+    return re.sub(r"\D", "", EXT.sub("", str(n or "")))[-10:]
+
+
+def _key(k, x):
+    return _digits(x.get("number")) if k == "phones" else str(x).lower()
+
+
+def carries(v, f, k):
+    """Is the stored value k the one from the QR code? For a list: does the code hold every entry of it?"""
+    if k not in ("emails", "phones"):
+        return bool(v.get(k)) and v.get(k) == f.get(k)
+    return bool(v.get(k)) and {_key(k, x) for x in f.get(k) or []} <= {_key(k, x) for x in v[k]}
+
+
+def _is_company(f, v):
+    """Does the code hold the company's own contact (one code for every staff card)? Then its name is no person's name."""
+    norm = lambda *x: re.sub(r"[\W_]", "", "".join(y or "" for y in x).lower())
+    full, printed = norm(v.get("first_name"), v.get("last_name")), norm(f.get("first_name"), f.get("last_name"))
+    orgs = {norm(v.get("company")), norm(f.get("company"))} - {""}
+    other = bool(printed) and printed != full and printed not in orgs
+    if not full:
+        return True
+    # the printed name is this name with a letter or two misread: a person, also when the company has the same name
+    last = norm(v.get("last_name")), norm(f.get("last_name"))
+    near = P._first_name(v.get("first_name") or "") and (
+        SequenceMatcher(None, printed, full).ratio() >= 0.75 and SequenceMatcher(None, *last).ratio() >= 0.6
+    )
+    if full in orgs:
+        return not near and (other or printed != full and not P._first_name(v.get("first_name") or ""))
+    # 'Mark Church' with another ORG, or printed 'Mark Churcb', is a person although a church is also an organisation
+    person = near or P._first_name(v.get("first_name") or "") and v.get("company")
+    return other and not person and bool(P.COMPANY.search(f"{v.get('first_name')} {v.get('last_name')}"))
+
+
+def _misread(k, x, q):
+    """Is the printed x the code's value q, read wrong? An email with a letter or two off on one side of the '@', or the one
+    cell or fax number a digit off. Office numbers one digit apart are two lines, and jo@aol.com is not jo@acl.com."""
+    from .postfix import _ed, _public_mail
+
+    a, b = _key(k, x), _key(k, q)
+    if k == "phones":
+        return x["type"] == q["type"] != "work" and _ed(a, b) <= 1
+    (la, _, da), (lb, _, db) = a.partition("@"), b.partition("@")
+    return la == lb and _ed(da, db) <= 2 and not _public_mail(da) or da == db and _ed(la, lb) <= min(len(lb) // 4, 2)
+
+
+def _merge_list(k, printed, coded, company):
+    """2026-12: the code's phones or emails together with the printed ones -> (list, every value of the code is printed too).
+    The printed list used to be replaced: a code with only the cell made the printed office and fax numbers vanish."""
+    have = {_key(k, x) for x in printed}
+    keep, out = list(printed), []
+    for q in coded:
+        d = _key(k, q)
+        if not d or d in {_key(k, x) for x in out}:
+            continue
+        hit = next((x for x in keep if _key(k, x) == d), None)
+        if hit and k == "phones":
+            # printed the same: keep the printed label, and the printed form when the code has bare digits or no extension
+            num = q["number"]
+            bare = re.fullmatch(r"(\+?1)?\d{10}", num) or EXT.search(hit["number"]) and not EXT.search(num)
+            q = {
+                "type": hit["type"] if q["type"] == "work" else q["type"],
+                "number": hit["number"] if bare else num,
+            }
+        elif d not in have:
+            near = [x for x in keep if _misread(k, x, q)] if not (company and k == "phones") else []
+            hit = near[0] if len(near) == 1 else None
+        if hit is None:
+            out.append(q)
+        elif company:
+            keep[keep.index(hit)] = q
+        else:
+            keep.remove(hit)
+            out.append(q)
+    return (keep + out if company else out + keep), all(_key(k, q) in have for q in coded)
+
+
+def merge(f, v):
+    """Put the values of a contact code into the scanned fields. A person's code wins over the printed text, but every printed
+    phone and email stays. A company's code only gives company, website and address; its phone and email come last."""
+    conf = f.setdefault("confidence", {})
+    company = _is_company(f, v)
+    for k, val in v.items():
+        if not val or company and k not in ("company", "website", "address", "emails", "phones"):
+            continue
+        ck = "name" if k in ("first_name", "last_name") else k
+        if k in ("emails", "phones"):
+            printed = f.get(k) or []
+            f[k], known = _merge_list(k, printed, val, company)
+            if len(f[k]) == len(val):
+                conf[k] = 0.99
+            elif not known and not company:
+                conf[k] = 0.5  # the card and the code do not say the same: a person has to look
+        else:
+            f[k] = val
+            conf[ck] = 0.99

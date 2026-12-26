@@ -2,6 +2,8 @@
 Each rule only fires on a narrow, verifiable pattern. Env REALCARD_POSTFIX=0 disables."""
 
 import re
+from .consistency import FREE
+from .parser import WEBMAIL
 
 
 # rule 7: single known OCR confusions in an email local part
@@ -59,6 +61,29 @@ def _dom(s):
     return s.split("/")[0]
 
 
+# 2026-12: more mailbox providers than consistency.FREE lists; an address there never belongs to the company's own domain
+PUBLIC_MAIL = (
+    FREE
+    | {f"{w}.com" for w in WEBMAIL}
+    | set(
+        "aim.com bellsouth.net charter.net cox.net earthlink.net frontier.com fuse.net gmx.com gmx.de gmx.net hey.com juno.com "
+        "mac.com neo.rr.com netzero.net optonline.net pm.me proton.me roadrunner.com rocketmail.com rr.com spectrum.net "
+        "verizon.net web.de windstream.net yandex.com".split()
+    )
+)
+
+
+def _public_mail(dom):
+    return dom in PUBLIC_MAIL or dom.split(".")[0] in WEBMAIL  # yahoo.co.uk, hotmail.fr
+
+
+def _spells(company, dom):
+    """Is the domain's own name written in the company name ('hillco.com': 'Hillco Tools'; 'gmc.com': 'Green Mountain Co')?"""
+    core = _n(dom.rsplit(".", 1)[0])
+    initials = "".join(w[0] for w in re.findall(r"[a-z0-9]+", (company or "").lower()))
+    return len(core) >= 3 and (core in _n(company) or core == initials)
+
+
 def apply(f: dict) -> dict:
     phones = f.get("phones") or []
     addr_d = _d(f.get("address")) + " " + _d(f.get("other_address"))
@@ -97,24 +122,29 @@ def apply(f: dict) -> dict:
         t = t.rsplit(",", 1)[0].strip()
     if t != (f.get("title") or ""):
         f["title"] = t
-    # 4. email domain one or two letters off the printed website domain; or a leading "|" misread into the website
+    # 4. a leading "|" misread into the website; or email and website domains one or two letters apart. 2026-12: one of the two
+    # was misread, and the website is as likely the wrong one. The email only takes the website's spelling when the company
+    # name has it too; both are marked for a check in every case. A public mailbox (gmail.com, aol.com) is never "misread".
     wd = _dom(f.get("website"))
     if wd and "." in wd:
-        em = []
+        em, near = [], False
         for e in f.get("emails") or []:
             loc, _, dom = e.partition("@")
-            if dom and wd[1:] == dom.lower() and wd[0] in "il1|":
-                f["website"] = re.sub(re.escape(wd), dom.lower(), f["website"], flags=re.I)
-                wd = dom.lower()
-            elif (
-                dom
-                and dom.lower() != wd
-                and 0 < _ed(dom.lower(), wd) <= 2
-                and dom.rsplit(".", 1)[-1] == wd.rsplit(".", 1)[-1]
-            ):
-                e = loc + "@" + wd
+            dom = dom.lower()
+            if not dom or _public_mail(dom):
+                pass
+            elif wd[1:] == dom and wd[0] in "il1|":
+                f["website"] = re.sub(re.escape(wd), dom, f["website"], flags=re.I)
+                wd = dom
+            elif 0 < _ed(dom, wd) <= 2 and dom.rsplit(".", 1)[-1] == wd.rsplit(".", 1)[-1]:
+                near = True
+                if _spells(co, wd) and not _spells(co, dom):
+                    e = loc + "@" + wd
             em.append(e)
         f["emails"] = em
+        if near:
+            for k in ("emails", "website"):
+                f.setdefault("confidence", {})[k] = 0.5  # not min(): the pipeline undoes an unchanged first-pass score
     # 5. company garbled from a stylised logo while the email domain spells it
     doms = {e.split("@")[-1].lower().split(".")[0] for e in f.get("emails") or [] if "@" in e}
     if co and " " not in co.strip():
@@ -130,13 +160,15 @@ def apply(f: dict) -> dict:
     # 7. look-alike letters in an email local part: only single known OCR confusions (i/l, cl/d, rn/m, 0/o, 1/l, vv/w),
     #    and only when the swap turns the local into an exact name pattern (jdoe, john.doe, johndoe, doej). Never deletes letters.
     fn, ln = f.get("first_name") or "", f.get("last_name") or ""
+    # 2026-12: not when the name itself is marked: 'Carneron' would turn a correct cameron.hale@ into carneron.hale@
+    sure = ((f.get("confidence") or {}).get("name") or 1) >= 0.6
     if fn and ln and fn.isascii() and ln.isascii():
         F, L = re.sub(r"[^a-z]", "", fn.lower()), re.sub(r"[^a-z]", "", ln.lower())
         pats = {F[:1] + L, F + L, L + F[:1], F + "." + L, F[:1] + "." + L, F + "_" + L, L}
         em = []
         for e in f.get("emails") or []:
             loc, _, dom = e.partition("@")
-            if dom and loc.lower() not in pats:
+            if dom and sure and loc.lower() not in pats:
                 hit = _lookalike_fix(loc.lower(), pats)
                 if hit:
                     e = hit + "@" + dom
