@@ -7093,6 +7093,13 @@ def unarchive(request: Request, body: dict = Body(...)):
 UNDO_WINDOW = int(os.environ.get("GAC_UNDO_MINUTES", "120")) * 60  # v0.4.5 #6: Undo reaches back this far, no further
 
 
+KEPT_NAMES = LABEL | {
+    "status": "Status",
+    "meta:crm_action": "MC Trade answer",
+    "meta:back_image": "Back photo",
+}
+
+
 def _undo_span():
     """UNDO_WINDOW in words, for the message: '2 hours', '45 minutes' (undoTitle in header.js says it the same way)."""
     m = UNDO_WINDOW // 60
@@ -7441,11 +7448,14 @@ def undo(request: Request, body: dict = Body(default={})):
     notes = []
     if conflicts:
         out["kept_later_changes"] = conflicts
-        notes.append(
-            "Some values were changed after that action, so they were kept: "
-            + "; ".join(f"#{i}: {', '.join(v)}" for i, v in conflicts.items())
-            + ("." if moved or later else "")
-        )
+        # only what a person knows by name, not the app's bookkeeping about the card
+        said = {i: [KEPT_NAMES[k] for k in v if k in KEPT_NAMES] for i, v in conflicts.items()}
+        if any(said.values()):
+            notes.append(
+                "Some values were changed after that action, so they were kept: "
+                + "; ".join(f"#{i}: {', '.join(v)}" for i, v in said.items() if v)
+                + ("." if moved or later else "")
+            )
     if moved:  # the page shows the notice: without it "Undone" sounded as if the card was approved again
         notes.append(
             f"{', '.join('#' + str(i) for i in moved)} no longer {'passes' if len(moved) == 1 else 'pass'} the checks and went back to pending: open and approve again."
