@@ -112,7 +112,17 @@ def test_confirm_correct_versioned_archived_role_audit(env):
 def test_readme_totals_match_counts():
     src = "\n".join(
         open(os.path.join(os.path.dirname(U.__file__), n), encoding="utf-8").read()
-        for n in ("ui.py", "exporting.py", "admin_files.py", "privacy.py", "pages.py", "audit_log.py")
+        for n in (
+            "ui.py",
+            "exporting.py",
+            "admin_files.py",
+            "privacy.py",
+            "pages.py",
+            "audit_log.py",
+            "undoing.py",
+            "back_photo.py",
+            "ai_check.py",
+        )
     )  # audit 2026-10 P2: ui.py was split
     assert "v_ == k_" not in src
     cnt = MX.counts({1: (MX.NEW, ""), 2: (MX.NEW, ""), 3: (MX.REVIEW, ""), 4: (MX.LEFT, "")})

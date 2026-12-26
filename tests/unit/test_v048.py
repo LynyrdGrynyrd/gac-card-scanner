@@ -129,7 +129,10 @@ def test_v048_save_notice_on_exported_card(env):
         r["notice"] == "Saved. Edited after export, so it is not in the next file unless an admin includes it."
     )  # v0.4.9 #6: one wording
     src = (
-        "\n".join(open(f"app/{n}", encoding="utf-8").read() for n in ("ui.py", "exporting.py"))
+        "\n".join(
+            open(f"app/{n}", encoding="utf-8").read()
+            for n in ("ui.py", "exporting.py", "undoing.py", "back_photo.py", "ai_check.py")
+        )
         + open("app/static/ui/views/export.js", encoding="utf-8").read()
     )
     assert "MC Trade by hand" not in src and "Changed after export: export it again" not in src

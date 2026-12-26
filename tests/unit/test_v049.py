@@ -234,6 +234,9 @@ def test_v049_6_one_wording(env):
             "app/ui.py",
             "app/exporting.py",
             "app/audit_log.py",
+            "app/undoing.py",
+            "app/back_photo.py",
+            "app/ai_check.py",
             "app/static/ui/views/review.js",
             "app/static/ui/views/export.js",
         )
