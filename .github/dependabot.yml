@@ -7,9 +7,38 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # leave the ranges in requirements.txt alone when they already allow the new version; the pins move
+    versioning-strategy: increase-if-necessary
+    # One pull request per area, so an update that does not fit holds up only its own area. A package goes to the first group
+    # that matches. New major versions are in no group: each gets its own pull request.
     groups:
-      python-minor-and-patch:
+      test-tools:
+        dependency-type: development   # what is pinned in requirements-dev.txt
         update-types: [minor, patch]
+      web:
+        patterns: [fastapi, starlette, uvicorn, python-multipart, anyio, h11, idna, click, opentelemetry-api]
+        update-types: [minor, patch]
+      file-readers:   # photos, PDF, HEIC, QR codes and text: look at the accuracy job
+        patterns: [pillow, pillow-heif, pypdfium2, opencv-python, onnxruntime, numpy, zxing-cpp, pytesseract]
+        update-types: [minor, patch]
+      other:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # held in requirements.txt, which says why
+      - dependency-name: rapidocr-onnxruntime
+      - dependency-name: rapidfuzz
+        versions: [">=4"]
+      - dependency-name: opencv-python
+        versions: [">=5.1"]
+      # These only fit together with one version (or a narrow range) of each other, and Dependabot moves every pin on its
+      # own, so its pull request could not be installed. They move when the lock and requirements-dev.txt are made again.
+      - dependency-name: pydantic
+      - dependency-name: pydantic-core
+      - dependency-name: schemathesis
+      - dependency-name: jsonschema-rs
+      - dependency-name: graphql-core   # hypothesis-graphql sets the range
+      - dependency-name: pyee   # playwright sets the range
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

@@ -171,6 +171,10 @@ def test_installer_and_signing_scripts():
     assert 'if not exist "%SRV%"' in read("start-ai-checker.bat")
 
 
+def _dependabot():
+    return pytest.importorskip("yaml").safe_load(read(".github", "dependabot.yml"))
+
+
 def test_dependabot_does_not_propose_python_image_upgrades():
     """2026-11: the images stay on the Python the lock is compiled for (the FROM check above), so a Dependabot PR that bumps
     the image tag can only fail this suite. Digest updates of the same tag still come."""
@@ -179,3 +183,20 @@ def test_dependabot_does_not_propose_python_image_upgrades():
         r'ignore:\n(?:\s*#.*\n)*\s*- dependency-name: python\n\s*update-types: \["version-update:semver-major", "version-update:semver-minor"\]',
         docker,
     )
+
+
+def test_dependabot_splits_python_updates_and_leaves_the_held_ones_alone():
+    """2026-12: every weekly pull request mixed all updates, so one that could not be installed blocked the rest."""
+    pip = next(u for u in _dependabot()["updates"] if u["package-ecosystem"] == "pip")
+    groups = pip["groups"]
+    assert list(groups) == ["test-tools", "web", "file-readers", "other"]  # the first match wins, so "*" comes last
+    assert groups["test-tools"]["dependency-type"] == "development" and groups["other"]["patterns"] == ["*"]
+    pins = lock_pins()
+    for g in ("web", "file-readers"):
+        assert not [n for n in groups[g]["patterns"] if n not in pins], g
+    ignored = {i["dependency-name"]: i.get("versions") for i in pip["ignore"]}
+    assert ignored["rapidocr-onnxruntime"] is None
+    assert ignored["rapidfuzz"] == [">=4"] and ignored["opencv-python"] == [">=5.1"]  # as in requirements.txt
+    for n in ("pydantic", "pydantic-core", "schemathesis", "jsonschema-rs", "graphql-core", "pyee"):
+        assert n in ignored and ignored[n] is None, n
+    assert pip["versioning-strategy"] == "increase-if-necessary"  # the ranges in requirements.txt stay as written
