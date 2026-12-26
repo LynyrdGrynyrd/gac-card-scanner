@@ -56,6 +56,24 @@ def test_lock_is_a_full_pin_set_without_the_headless_opencv():
     assert not missing, missing
 
 
+def test_ranges_hold_back_the_updates_that_do_not_fit():
+    """2026-12: the lock is made from these ranges, and start.command / start.bat fall back to them, so what must not come in
+    is kept out here: other card readings, other name matching, OpenCV files for macOS 15 only, an unsafe Starlette."""
+    from packaging.requirements import Requirement
+
+    lines = (l.split("#", 1)[0].strip() for l in read("requirements.txt").splitlines())
+    spec = {r.name: r.specifier for r in map(Requirement, filter(None, lines))}
+    for name, refused in (
+        ("rapidocr-onnxruntime", "1.4.4"),
+        ("rapidfuzz", "4.0.1"),
+        ("opencv-python", "5.1.0.95"),
+        ("starlette", "1.3.0"),
+    ):
+        assert name in spec and not spec[name].contains(refused), name
+    pins = lock_pins()
+    assert not [n for n, s in spec.items() if not s.contains(pins[n])]
+
+
 def _workflow(name):
     yaml = pytest.importorskip("yaml")
     return read(".github", "workflows", name), yaml.safe_load(read(".github", "workflows", name))
