@@ -74,6 +74,17 @@ def test_ranges_hold_back_the_updates_that_do_not_fit():
     assert not [n for n, s in spec.items() if not s.contains(pins[n])]
 
 
+def test_ci_checks_the_lock_against_the_macos_we_promise():
+    """2026-12: an OpenCV update needed macOS 15 while the README promises 14, and nothing noticed: CI and the release build
+    on newer Macs. CI now asks PyPI for the files a Mac with the promised version can install."""
+    promised = re.search(r"Requires macOS (\d+)", read("README.md")).group(1)
+    runs = [str(st.get("run", "")) for j in _workflow("ci.yml")[1]["jobs"].values() for st in j["steps"]]
+    step = next((r for r in runs if "--platform macosx_" in r), "")
+    assert f"--platform macosx_{promised}_0_arm64" in step and "-r requirements.lock.txt" in step
+    # --ignore-installed: otherwise a package the runner already has counts as found
+    assert "--only-binary=:all:" in step and "--ignore-installed" in step
+
+
 def _workflow(name):
     yaml = pytest.importorskip("yaml")
     return read(".github", "workflows", name), yaml.safe_load(read(".github", "workflows", name))
