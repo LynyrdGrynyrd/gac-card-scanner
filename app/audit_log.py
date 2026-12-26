@@ -131,7 +131,9 @@ def _audit_text(action, frm, to, d):
         )
     if action == "mc_trade_choice":
         if d and isinstance(d, dict) and d.get("auto"):
-            return "added as new MC Trade contact automatically (may already be in MC Trade)"
+            return "approved without an MC Trade choice (may already be in MC Trade)"
+        if d == "undecided":
+            return "took the MC Trade choice back"
         return (
             "chose: update existing MC Trade contact"
             if d == "update_existing"

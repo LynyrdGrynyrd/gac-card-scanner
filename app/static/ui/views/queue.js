@@ -732,13 +732,20 @@ async function bulk_(status, btn, ids) {
         cap17(lk0, w => `<li>${cardLink(w.id)}: ${esc(why16(w.why))}</li>`),
       )}</li>`,
     );
-  if (new0.length)
-    line.push(
-      `<li>${plural(new0.length, "card")} may already be in MC Trade. Approve adds ${new0.length === 1 ? "it" : "them"} as new. ${show(
-        new0.length,
-        cap17(new0, x => `<li>${cardLink(x.id)}: ${esc(x.name)}${x.sample ? " (practice contacts)" : ""}</li>`),
-      )}</li>`,
-    );
+  for (const held of [true, false]) {
+    const xs = new0.filter(x => !!x.held === held),
+      it = xs.length === 1 ? "it" : "them",
+      then = held
+        ? `The MC Trade file leaves ${it} out until you say on the card who it is`
+        : `Approve adds ${it} as new`;
+    if (xs.length)
+      line.push(
+        `<li>${plural(xs.length, "card")} may already be in MC Trade. ${then}. ${show(
+          xs.length,
+          cap17(xs, x => `<li>${cardLink(x.id)}: ${esc(x.name)}${x.sample ? " (practice contacts)" : ""}</li>`),
+        )}</li>`,
+      );
+  }
   if (decided.length) line.push(`<li>${plural(decided.length, "card")} already decided.</li>`);
   const preHtml = line.length ? `<ul>${line.join("")}</ul>` : "";
   const alike = new Set(lk0.map(w => w.id)),

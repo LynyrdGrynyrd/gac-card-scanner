@@ -104,7 +104,9 @@ def test_newest_decision_wins_merge():
 def test_updates_one_row_per_profile_and_no_create_for_same_person():
     cs = [_card(56, 4, **OK), _card(32, 3, **(OK | {"title": "Owner"})), _card(28, 2, **OK), _card(70, 1, **OK)]
     act = {56: "update_existing", 32: "update_existing", 28: "update_existing", 70: "create_new"}
-    r = M.build(cs, "X", "gac", NOERR, crm_look=lambda c: {"sure": "1002"}, action=lambda c: act[c["id"]])
+    r = M.build(
+        cs, "X", "gac", NOERR, crm_look=lambda c: {"sure": "1002", "seen": ["1002"]}, action=lambda c: act[c["id"]]
+    )
     assert (
         len(r["updates"]) == 1
         and r["updates"][0][1]["ProfileID"] == "1002"

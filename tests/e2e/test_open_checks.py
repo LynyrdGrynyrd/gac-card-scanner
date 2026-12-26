@@ -135,7 +135,7 @@ def test_the_last_card_of_a_batch_approved_singly(new_page, server):
     expect(page.locator("#toast")).to_contain_text("This batch is done: no pending cards are left in Latest-Day.")
     expect(page.locator("#toast")).to_contain_text("3 more to review in your other batches.")
     said = [h["text"] for h in card_json(page, cid)["history"]]
-    assert "added as new MC Trade contact automatically (may already be in MC Trade)" in said, said
+    assert "approved without an MC Trade choice (may already be in MC Trade)" in said, said
 
 
 def test_bulk_approve_keeps_lookalikes_checks_and_mc_trade_contacts_apart(new_page, server):

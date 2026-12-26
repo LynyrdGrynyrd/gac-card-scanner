@@ -207,13 +207,15 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
     loaded = U._active()
     sel, metas, probs = _export_set(status, batch, loaded)
     flagged = [c["id"] for c in sel if (metas.get(c["id"]) or {}).get("override") or U.validate(c["fields"])]
-    rows_, held_, sc_ = None, [], None
+    rows_, held_, sc_, stop_ = None, [], None, ""
     if sel and len(sel) <= 500:  # v0.4.2 #4: ONE source: the page line uses the sheet's own "to check" list
         try:
             sc_ = counts_for(sel, metas, status, _inc(request), waiting=waiting_ids(batch, loaded) if batch else None)
             flagged = sc_["check_ids"]
             rows_ = sc_.get("rows")
             held_ = (sc_.get("changed_ids") or []) + (sc_.get("repeat_ids") or [])
+        except HTTPException as e:  # the contacts list can't be read
+            stop_ = e.detail
         except Exception:
             sc_ = None
     ok_batches = []
@@ -242,6 +244,8 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
         )
     if sent_before:
         why_ = f"{plural(sent_before, 'card')} already exported. Nothing new to import."
+    elif stop_:
+        why_, rows_ = stop_, 0
     elif sc_ or not sel:
         why_ = why_line(sc_, len(sel))
     else:
@@ -254,6 +258,7 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
         "sent_before": sent_before,
         "ready": (sc_ or {}).get("ready"),
         "why": why_,
+        "xlsx_only": bool(stop_),  # that line is about the MC Trade file: a CSV or vCard can still be made
         "duplicates": probs,
         "flagged": flagged,
         "same_names": same_names(sel),
@@ -269,25 +274,28 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
     }
 
 
-def strict_profile_id(c, existing=None):
+def strict_profile_id(c, existing=None, hits=None):
     """MC Trade Profile ID for an 'update existing' card, ONLY when certain (round 6, R3-8): the card's email matches the
-    profile exactly, or the exact same name + the same phone with a high score. Two different certain candidates, or
-    anything weaker (e.g. a similar name + a shared office line) -> None, and the card goes to review."""
+    profile exactly and the name fits (2026-12: an office mailbox used to be enough, and the update then renamed a colleague),
+    or the exact same name + the same phone with a high score. Two different certain candidates, or anything weaker (e.g. a
+    similar name + a shared office line) -> None, and the card goes to review. hits: match() of this card, when known."""
     sure = []
     existing = existing if existing is not None else crm_source.real()
     if existing is None:
         return None  # round 7: never a Profile ID from SAMPLE data
-    for m_ in U._crm_index(existing).match(c["fields"]):
+    ix = U._crm_index(existing)
+    for m_ in ix.match(c["fields"]) if hits is None else hits:
         exact_name = mctrade_sync.name_key(m_["name"]) == mctrade_sync.name_key(
             f"{c['fields'].get('first_name', '')} {c['fields'].get('last_name', '')}"
         )
-        if "email exact" in m_["why"] or (exact_name and "phone exact" in m_["why"] and m_["score"] >= 0.5):
+        mine = "email exact" in m_["why"] and mctrade_sync.name_fits(c["fields"], ix.byid[str(m_["profile_id"])])
+        if mine or (exact_name and "phone exact" in m_["why"] and m_["score"] >= 0.5):
             sure.append(m_["profile_id"])
     sure = list(dict.fromkeys(sure))
     return sure[0] if len(sure) == 1 else None
 
 
-def crm_look(c, existing=None):
+def crm_look(c, existing=None, hits=None):
     """Round 8: everything classify() needs about one card vs the REAL MC Trade contacts (see mctrade_export.classify)."""
     existing = existing if existing is not None else crm_source.real()
     if existing is None:
@@ -295,29 +303,70 @@ def crm_look(c, existing=None):
     f = c["fields"]
     nm = mctrade_sync.name_key(f"{f.get('first_name', '')} {f.get('last_name', '')}")
     ix = U._crm_index(existing)
-    email, strong, name = [], [], []
-    for m_ in ix.match(f):
+    hits = ix.match(f) if hits is None else hits
+    email, strong, name, same = [], [], [], []
+    for m_ in hits:
         pid = str(m_["profile_id"])
         exact = bool(nm) and mctrade_sync.name_key(m_["name"]) == nm
         if "email exact" in m_["why"]:
             email.append(pid)
             strong.append(pid)
+            if mctrade_sync.name_fits(f, ix.byid[pid]):
+                same.append(pid)
         elif exact and ("phone exact" in m_["why"] or any(w.startswith("org~") for w in m_["why"])):
             strong.append(pid)
         elif exact:
             name.append(pid)
-    email, strong, name = (list(dict.fromkeys(x)) for x in (email, strong, name))
-    sure = None if len(email) > 1 else strict_profile_id(c, existing)
+    email, strong, name, same = (list(dict.fromkeys(x)) for x in (email, strong, name, same))
+    sure = None if len(email) > 1 else strict_profile_id(c, existing, hits)
     pe = ((ix.byid.get(str(sure)) or {}).get("email") or "").strip().lower() if sure else ""
     return {
         "email": email,
         "strong": strong,
         "name": name,
+        "same": same,
         "sure": sure,
         # round 11 (mctrade-r7 F1): the UPDATES row writes the card's FIRST email; any difference from the profile's email
         # holds the card back (a match on the card's second email would otherwise overwrite the profile email)
         "email_differs": bool(sure and pe and (f.get("emails") or [""])[0].strip().lower() not in ("", pe)),
     }
+
+
+def crm_seen(m):
+    """The MC Trade profiles a person had on the screen when choosing "update" or "add as new"; None = no person chose."""
+    try:
+        return [str(x) for x in json.loads((m or {}).get("crm_seen") or "null")]
+    except (TypeError, ValueError):
+        return None
+
+
+def crm_state(c, m, rows, hits, updates_on):
+    """What the MC Trade file does with a card that may be one of the real contacts, for the page and the queue: the export's
+    own decision. -> (state, choice, profile an update would go to or None, is it the contact itself by name and email).
+    state: 'new' | 'update' | 'ask' (left out until a person says who it is) | 'same' (left out: this is the contact).
+    choice: what a person chose, '' when it was about other contacts than today's."""
+    from . import mctrade_export as mx
+
+    seen, act = crm_seen(m), m.get("crm_action") or ""
+    lk = crm_look(c, rows, hits) | {"seen": seen}
+    cat = mx.classify(c, act, {}, True, updates_on, lambda _c: lk)[0]
+    if act == "update_existing":
+        fits = lk["sure"] in (None, *(seen or ())) and set(seen or ()) & {str(x["profile_id"]) for x in hits}
+    else:
+        fits = {*lk["email"], *lk["strong"], *lk["name"]} <= set(seen or ())
+    if cat == mx.REVIEW:
+        cat = "same" if lk["same"] else "ask"
+    return cat, act if seen is not None and fits else "", lk["sure"], bool(lk["same"])
+
+
+def crm_hits(f, rows, sample=False):
+    """The contacts to show for a card. A real one with the exact name counts whatever its score: the export holds it."""
+    nm = mctrade_sync.name_key(f"{f.get('first_name', '')} {f.get('last_name', '')}")
+    return [
+        x
+        for x in U._crm_index(rows).match(f)
+        if x["score"] >= 0.3 or (not sample and nm and mctrade_sync.name_key(x["name"]) == nm)
+    ]
 
 
 def _note(c):
@@ -750,7 +799,9 @@ def build_export(
         def _kept_pair(a, b_):
             return b_ in U._kept(metas.get(a) or {}) or a in U._kept(metas.get(b_) or {})
 
-        _real = crm_source.real()
+        _real, bad_ = crm_source.real_checked()
+        if bad_:  # never without a word against no list, or the practice one
+            raise HTTPException(409, crm_source.UNREADABLE)
         _hint_rows, _ = crm_source.rows_for_hints()
 
         def _hint(c):
@@ -790,7 +841,7 @@ def build_export(
             U.hard_errors,
             kept=_kept_pair,
             confirmed=lambda f_: list(U.valid_confirmations(f_)),
-            crm_look=lambda c: crm_look(c, _real),
+            crm_look=lambda c: crm_look(c, _real) | {"seen": crm_seen(metas.get(c["id"]))},
             crm_real=_real is not None,
             crm_hint=_hint,
             updates_on=auth.get_setting("mctrade_updates_enabled") == "1",
@@ -857,7 +908,6 @@ def build_export(
             ]
         )
         why = {c["id"]: r for c, r in left}
-        updids = {c["id"] for c, _ in upd}
         cinfo = crm_source.info()
         _smp = []  # round 9 (newcomer r9 N1): cards in the new file that match a SAMPLE contact by email (SAMPLE data only)
         if not cinfo["real"]:
@@ -868,10 +918,28 @@ def build_export(
                 for c_ in sel
                 if c_["id"] in _in and any("email exact" in m_["why"] for m_ in mctrade_sync.match(c_["fields"], _sr))
             ]
+        updids = {c["id"] for c, _ in upd}
+        # two cards of one person: one row
+        _row_of = {x: t for t, ids_ in (res.get("merged") or {}).items() for x in ids_}
+        # 2026-12: what the review page said about a real contact goes along too. By profile number: a contact's name in a
+        # stored file would outlive a delete on request of that person
+        _maybe = {}
+        _new = {x["id"] for x, _ in rows}
+        for c in sel if _real is not None else ():
+            if _row_of.get(c["id"], c["id"]) not in _new or not (hits_ := crm_hits(c["fields"], _real)):
+                continue
+            t_ = "; ".join(
+                f"profile {x['profile_id']} ({U._why(x['why'])}{', inactive there' if x.get('inactive') else ''})"
+                for x in hits_[:3]
+            )
+            m_ = metas.get(c["id"]) or {}
+            by_ = ", added as new by choice" if m_.get("crm_action") == "create_new" and crm_seen(m_) else ""
+            _maybe[c["id"]] = f"May already be in MC Trade: {t_}{by_}"
         # v0.4.3 #4 (mctrade-admin L3): a possible MC Trade match is a note in the CSV Check column too
         _mcn = {i: "May already be in MC Trade (practice contacts only)" for i in _smp} | {
             i: "May already be in MC Trade" for i in res["possible"] if i not in _smp
         }  # v0.4.8 #8: capital M
+        _mcn |= _maybe
         _cap = lambda t_: t_[:1].upper() + t_[1:]
 
         def aud(c, _a=aud):
@@ -883,8 +951,6 @@ def build_export(
         _imp_ids = {c["id"] for c, _ in rows} | {c["id"] for c, _ in upd}
         _flagged = {c["id"] for c in sel if aud(c)[-1]}
         xb_ids, unseen_ = {}, {}
-        # two cards of one person: one row
-        _row_of = {x: t for t, ids_ in (res.get("merged") or {}).items() for x in ids_}
         # cards approved over a cross-batch look-alike warning (coordinator r1 #6): risk of a double import
         for c in sel:
             hist_ = U.history(c["id"])
@@ -915,6 +981,30 @@ def build_export(
         for i in res["possible"]:
             if i not in _smp:
                 _warn.setdefault(i, []).append("may already be in MC Trade")
+        for i, t_ in _maybe.items():
+            _warn.setdefault(_row_of.get(i, i), []).append(t_[:1].lower() + t_[1:])
+        # an update can't be taken back in MC Trade: whatever is odd about it is said
+        _old = {str(r_["profile_id"]): r_ for r_ in _real or ()}
+        _renamed = []
+        for c_, r_ in upd:
+            pid_, f_ = r_["ProfileID"], c_["fields"]
+            o_, w_ = _old.get(pid_) or {}, _warn.setdefault(c_["id"], [])
+            for k_, lab_ in (("last_name", "last name"), ("first_name", "first name")):
+                if mctrade_sync.name_key(o_.get(k_)) != mctrade_sync.name_key(f_.get(k_)):
+                    w_.append(f"changes the {lab_} in MC Trade profile {pid_} from {o_.get(k_)} to {f_.get(k_)}")
+                    if k_ == "last_name":
+                        _renamed.append(c_["id"])
+            if mctrade_sync.norm_email(o_.get("email")) not in [
+                mctrade_sync.norm_email(x) for x in f_.get("emails") or []
+            ]:
+                w_.append(
+                    f"matched MC Trade profile {pid_} by name and phone only (no email to compare): a relative with the "
+                    "same name?"
+                )
+            if o_.get("inactive"):
+                w_.append(f"MC Trade profile {pid_} is marked Inactive")
+            if not w_:
+                del _warn[c_["id"]]
         for i in xb_ids:
             _warn.setdefault(i, []).append("may match someone approved in another batch")
         for c_, _x, _k in _held_all:
@@ -934,7 +1024,12 @@ def build_export(
                 )
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
-        _wl = [f"Check #{i}: {_cap(' and '.join(v))}." for i, v in sorted(_warn.items())]
+        # new last names first, and all of them: MC Trade may match an update on the last name
+        _wl = [
+            f"Check #{i}: {_cap(' and '.join(v))}."
+            for i, v in sorted(_warn.items(), key=lambda x: (x[0] not in _renamed, x[0]))
+        ]
+        _wn = max(10, len(_renamed))
         # after _wl: about half the cards carry a Check, so the READ-ME gets one line with a number instead of one per card
         for i, low_ in unseen_.items():
             _warn.setdefault(i, []).extend(x[:1].lower() + x[1:] for x in _unseen(low_))
@@ -1110,7 +1205,7 @@ def build_export(
                     else "No list of MC Trade contacts is loaded, so the scanner could not check who is already in MC Trade."
                 ),
                 (
-                    f"Updates: {comp_name(rfn, '-UPDATES.xlsx')} ({plural(len(upd), 'row')}). MemberSince is left blank so it can't overwrite a member's real date."
+                    f"Updates: {comp_name(rfn, '-UPDATES.xlsx')} ({plural(len(upd), 'row')}). MemberSince is left blank: after the 2-row test, check that MC Trade kept the member's date."
                     if upd
                     else ""
                 ),
@@ -1147,8 +1242,8 @@ def build_export(
                     if unseen_
                     else ""
                 ),
-                *_wl[:10],
-                (f"… and {len(_wl) - 10} more cards to check (see the CSV)." if len(_wl) > 10 else ""),
+                *_wl[:_wn],
+                (f"… and {len(_wl) - _wn} more cards to check (see the CSV)." if len(_wl) > _wn else ""),
                 *(
                     ["Check, marked different but identical: " + x for x in res["conflicts"]]
                     if len(res["conflicts"]) <= 3
@@ -1418,7 +1513,9 @@ def export_versions(sel, ms=None):
     export is refused (409 'stale_review') instead of building a file nobody looked at."""
     # v0.4.12 (review F6): plus the card settings that decide which file a row goes to, or whether it is held back
     ms = U.all_metas() if ms is None else ms
-    mv = lambda i: "|".join(str((ms.get(i) or {}).get(k) or "") for k in ("crm_action", "kept_apart", "needs_admin"))
+    mv = lambda i: "|".join(
+        str((ms.get(i) or {}).get(k) or "") for k in ("crm_action", "crm_seen", "kept_apart", "needs_admin")
+    )
     cv = hashlib.sha256(
         ",".join(f"{c['id']}:{U.card_version(c)}:{mv(c['id'])}" for c in sorted(sel, key=lambda c: c["id"])).encode()
     ).hexdigest()[:12]
@@ -1501,7 +1598,7 @@ def waiting_ids(batch="", loaded=None):
 
 
 @U.router.get("/api/export/summary")
-def export_summary(request: Request, status: str = "approved_new", batch: str = ""):
+def export_summary(request: Request, status: str = "approved_new", batch: str = "", kind: str = "xlsx"):
     """v0.4 #5: the counts for the export sheet ("12 new, 1 to check"), from the same server re-check the export runs.
     Counts only: no names, no file, nothing marked as exported."""
     if _filter_refused(status, request.state.user):
@@ -1516,7 +1613,12 @@ def export_summary(request: Request, status: str = "approved_new", batch: str = 
     u_ = request.state.user or {}
     # v0.4.8 #12: an admin also sees how many wait in ALL batches (one list across batches)
     na_all = len(waiting_ids("", loaded)) if u_.get("role") == "admin" else None
-    sc_ = counts_for(sel, metas, status, _inc(request), waiting=w_ if batch else None)
+    try:
+        sc_ = counts_for(sel, metas, status, _inc(request), waiting=w_ if batch else None)
+    except HTTPException:  # the contacts list can't be read. A CSV or vCard isn't compared with it: the count is enough
+        if kind not in ("csv", "vcf"):
+            raise
+        sc_ = {"count": len(sel)}
     return {
         "blocked": bool(probs),
         "needs_admin": len(w_),

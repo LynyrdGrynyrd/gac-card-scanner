@@ -72,8 +72,11 @@ This guide covers what the data team does day to day. For first-time installatio
    - In the **same batch**, the same photo, email or phone counts as scanned twice. Then you can only merge the two or reject one.
    - Cards are merged only within one batch. For a look-alike in another batch, say **Different** if it is another person. If it is the same person, reject the copy you don't need.
 2. **May already be in MC Trade.** The scanner found the person in the list of MC Trade contacts.
-   - **Same person**, and an admin has switched on **Allow updating existing contacts**: choose **Same person: update their MC Trade contact**, then approve. With the same email, the card goes into the updates file. (Approved it already? Click **Move back to pending**, then **Change** and **Update existing contact**.)
-   - **Anything else:** approve the card as usual. But if the email or the full name is the same as in GAC's real contacts file, the card is **left out of the import file**, also when it is a different person. Nobody gets into MC Trade twice that way. The export counts the card as **to decide**, and someone has to change or add the contact by hand in MC Trade.
+   The box names everybody it may be, and says what the MC Trade file does with the card.
+   - **"The MC Trade file leaves this card out until you say who it is"**: the email or the full name is the same as in GAC's real contacts file. Until somebody answers, the card is **left out of the import file** and the export counts it as **to decide**. Is it another person, for example a colleague who shares the office mailbox? Press **Somebody else: add as new**. The card then goes into the import file with a **Check** line. Is it the same person? Then change the contact by hand in MC Trade. You can do this on an approved card too, until it is exported. **Change** takes a choice back.
+   - **"Already in MC Trade"**: the name and the email are both the same. The card stays out of the file, so nobody gets into MC Trade twice. Change the contact by hand in MC Trade.
+   - **"Approve adds it as new, marked Check"**: only a similar name and company, or the same phone. The export lists it under **Check**.
+   - If an admin has switched on **Allow updating existing contacts**, you can also choose **Same person: update their MC Trade contact**. Only the contact you saw is updated. If the contacts file is replaced and the card now matches somebody else, the scanner asks again.
 
 If the person was approved or exported before in another batch, **Approve** asks once. Two cards of the same person in one batch block the export until you answer.
 

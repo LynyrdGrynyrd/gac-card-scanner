@@ -279,6 +279,17 @@
 - Everything that goes into the installers is a fixed version. The build tools, Python and Tesseract's language data are also compared with a checksum. A release without proof of where it was built is no longer published, and the list of checksums (`SHA256SUMS.txt`) has that proof too.
 - README says how to remove the app and all its data from a Mac. Dragging it to the Trash keeps the cards, photos and backups.
 
+### MC Trade updates
+- **A shared office mailbox no longer changes the wrong person in MC Trade.** An update used to need only the same email address. Now the name has to fit as well. Otherwise the card waits, and the review page shows both names.
+- **An update goes only to the contact you saw.** If the contacts file is replaced and the card now matches somebody else, the scanner holds the card and asks again.
+- **"Add as new" now works for a look-alike.** For a colleague on the same mailbox or somebody with the same name, press **Somebody else: add as new**. The card goes into the import file with a **Check** line. You can also do this on an approved card until it is exported, and take it back with **Change**.
+- **The page says what the MC Trade file does with the card.** It used to say "Approve adds it as new" for cards that were then left out of the file. The review page, the queue and the bulk approve question now say so.
+- **A possible match is marked Check in the export too.** If the review page says that a person may already be in MC Trade, the READ-ME and the CSV say it as well, with the MC Trade number. An update that rests on the name and phone only, with no email to compare, is marked Check too.
+- **A contacts file that can't be read stops the MC Trade export.** Before, everybody counted as new until the file was uploaded again. Now the export says what is wrong and works again as soon as the file is free. Spreadsheet (CSV) and vCard exports still work meanwhile.
+- The settings show the year and the age of the MC Trade contacts file, and say so when the file can't be read.
+- Organizations in the contacts file are no longer taken for people, and contacts marked Inactive are shown as such.
+- The READ-ME lists every update that changes a last name, and no longer promises that MC Trade keeps the member-since date.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

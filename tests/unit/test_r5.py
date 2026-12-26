@@ -98,9 +98,8 @@ def test_update_existing_goes_to_updates_file(env, monkeypatch):
         phones=[{"type": "work", "number": "330-555-0190"}],
     )
     ui.set_meta(cid, batch="r5u", batch_label="R5U")
-    assert _approve(rev, cid, crm_action="update_existing").status_code == 200, _approve(
-        rev, cid, crm_action="update_existing"
-    ).text
+    r = _approve(rev, cid, crm_action="update_existing", crm_seen=["990004"])  # the contact the page showed
+    assert r.status_code == 200, r.text
     r = adm.get("/api/export/xlsx?status=approved&batch=r5u")
     assert r.status_code == 200
     ws = load_workbook(io.BytesIO(r.content)).active

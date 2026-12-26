@@ -102,6 +102,22 @@ def same_first(a, b):
     return bool(first_forms(a) & first_forms(b))
 
 
+def name_fits(fields, r):
+    """Can contact r be the person on the card, once a mailbox or a phone matches? Several people share those. The first name
+    has to be the same (or a form of it), and the last name too, unless a mailbox of that person's own ties them (a new last
+    name after a wedding)."""
+    from .mctrade_export import ROLE
+
+    a, b = _given(fields.get("first_name")), _given(r.get("first_name"))
+    if not a or not b or not same_first(a, b):
+        return False
+    last = _last(fields.get("last_name"))
+    if last and last == _last(r.get("last_name")):
+        return True
+    mail = norm_email(r.get("email"))
+    return "@" in mail and mail.split("@")[0] not in ROLE and mail in map(norm_email, fields.get("emails") or [])
+
+
 def _given(s):
     """The first name without a middle name or initials: 'Robert James' and 'J. Robert' -> 'robert'."""
     w = name_key(s).split()
@@ -197,8 +213,8 @@ def load_existing(path=SAMPLE):
 def match(fields, existing=None, near_names=False):
     """Who this card may be, best first. near_names: cards against cards (the Same / Different question); without it, the card
     against the MC Trade contacts, where two more rules hold: a colleague on the same main phone line is left out, and another
-    form of the first name counts ('nickname'). That is a hint for a person: a Profile ID or a held-back export needs the same
-    email or the exact name (exporting.strict_profile_id, crm_look)."""
+    form of the first name counts ('nickname'). That is a hint for a person: a held-back export needs the same email or the
+    exact name (exporting.crm_look), a Profile ID a name that fits as well (exporting.strict_profile_id)."""
     existing = existing if existing is not None else load_existing()
     emails = {norm_email(e) for e in fields.get("emails", [])}
     phones = {_digits(p["number"]) for p in fields.get("phones", [])}
@@ -238,6 +254,7 @@ def match(fields, existing=None, near_names=False):
                     "score": round(min(score, 1), 2),
                     "why": why,
                 }
+                | ({"inactive": True} if r.get("inactive") else {})
             )
     return sorted(res, key=lambda x: -x["score"])
 
