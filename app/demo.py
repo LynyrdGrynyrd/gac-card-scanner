@@ -178,7 +178,7 @@ KEEP_TABLES = {"users", "settings", "sqlite_sequence"}
 
 def wipe(reseed=True):
     """Delete every card, upload, export, thumbnail, history row and sign-in log entry, then re-seed."""
-    from . import store, ui, auth
+    from . import store, ui, auth, exporting
 
     with _LOCK:
         ui.reset_jobs()  # audit 2026-10 P1 (F09): old jobs/queues first, so nothing from before the wipe can come back
@@ -188,6 +188,7 @@ def wipe(reseed=True):
             for (t,) in c.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall():
                 if t not in KEEP_TABLES:
                     c.execute(f'DELETE FROM "{t}"')
+        exporting.forget_people()  # nor the copies kept in memory
         for d in (ui.UP, ui.EXP, ui.THUMBS, ui.INBOX, ui.DONE):
             for p in glob.glob(os.path.join(d, "*")):
                 if os.path.isdir(p):

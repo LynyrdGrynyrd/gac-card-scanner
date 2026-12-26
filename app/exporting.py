@@ -21,8 +21,9 @@ def _in_batch(m, batch):
     return not batch or ((m or {}).get("batch") or "__none__") == batch
 
 
-def _export_set(status, batch=""):
-    cs, metas = U._active()
+def _export_set(status, batch="", loaded=None):
+    """loaded: what U._active() gave this request, when the caller asks for several batches."""
+    cs, metas = loaded or U._active()
     mm = lambda c: metas.get(c["id"]) or {}
     # v0.4.9 #2: 'not yet exported' = not yet in an MC Trade import file (a contacts list doesn't count), or edited since
     if status == "approved_new":
@@ -217,12 +218,13 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
         )
     if _batch_refused(batch, request.state.user):
         return JSONResponse({"error": BATCH_MSG, "admin_only": True}, 403)
-    sel, metas, probs = _export_set(status, batch)
+    loaded = U._active()
+    sel, metas, probs = _export_set(status, batch, loaded)
     flagged = [c["id"] for c in sel if (metas.get(c["id"]) or {}).get("override") or U.validate(c["fields"])]
     rows_, held_, sc_ = None, [], None
     if sel and len(sel) <= 500:  # v0.4.2 #4: ONE source: the page line uses the sheet's own "to check" list
         try:
-            sc_ = counts_for(sel, metas, status, _inc(request), waiting=waiting_ids(batch) if batch else None)
+            sc_ = counts_for(sel, metas, status, _inc(request), waiting=waiting_ids(batch, loaded) if batch else None)
             flagged = sc_["check_ids"]
             rows_ = sc_.get("rows")
             held_ = (sc_.get("changed_ids") or []) + (sc_.get("repeat_ids") or [])
@@ -231,12 +233,12 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
     ok_batches = []
     if probs and not batch:  # all batches is blocked: say which single batches can be exported right now
         for b in sorted({(metas.get(c["id"]) or {}).get("batch") or "__none__" for c in sel}):
-            s2, m2, p2 = _export_set(status, b)
+            s2, m2, p2 = _export_set(status, b, loaded)
             if s2 and not p2:
                 ok_batches.append(
                     {"batch": b, "label": (m2.get(s2[0]["id"]) or {}).get("batch_label") or b, "count": len(s2)}
                 )
-    cs_, metas_ = U._active()
+    cs_, metas_ = loaded
     pend = [
         {
             "id": c["id"],
@@ -399,6 +401,7 @@ def forget_people():
     """Delete on request (privacy.hard_delete): the cached person keys hold the deleted person's name and emails."""
     _IDX_CACHE.update(sig=None, val=None)
     _PEOPLE_CACHE.clear()
+    U.forget_cards()
 
 
 def _file_people(path):
@@ -1402,12 +1405,12 @@ def _export_release(key):
         EXPORT_BUSY.pop(key, None)
 
 
-def export_versions(sel):
+def export_versions(sel, ms=None):
     """Round 16 (manager/coordinator r15 H1): what an export sign-off was reviewed against: the template, the contacts file
     and the exact cards (id + version). The page sends these back with the real export; if any changed meanwhile the
     export is refused (409 'stale_review') instead of building a file nobody looked at."""
     # v0.4.12 (review F6): plus the card settings that decide which file a row goes to, or whether it is held back
-    ms = U.all_metas()
+    ms = U.all_metas() if ms is None else ms
     mv = lambda i: "|".join(str((ms.get(i) or {}).get(k) or "") for k in ("crm_action", "kept_apart", "needs_admin"))
     cv = hashlib.sha256(
         ",".join(f"{c['id']}:{U.card_version(c)}:{mv(c['id'])}" for c in sorted(sel, key=lambda c: c["id"])).encode()
@@ -1480,9 +1483,9 @@ def website_warnings(sel, metas, rows=None, merged=None):
     return out
 
 
-def waiting_ids(batch=""):
+def waiting_ids(batch="", loaded=None):
     """v0.4.7 #4 / v0.4.8 #8: pending cards waiting for an admin in this batch (all batches when none is given)."""
-    cs_, m_ = U._active()
+    cs_, m_ = loaded or U._active()
     return sorted(
         c["id"]
         for c in cs_
@@ -1500,11 +1503,12 @@ def export_summary(request: Request, status: str = "approved_new", batch: str = 
         )
     if _batch_refused(batch, request.state.user):
         return JSONResponse({"error": BATCH_MSG, "admin_only": True}, 403)
-    sel, metas, probs = _export_set(status, batch)
-    w_ = waiting_ids(batch)
+    loaded = U._active()
+    sel, metas, probs = _export_set(status, batch, loaded)
+    w_ = waiting_ids(batch, loaded)
     u_ = request.state.user or {}
     # v0.4.8 #12: an admin also sees how many wait in ALL batches (one list across batches)
-    na_all = len(waiting_ids("")) if u_.get("role") == "admin" else None
+    na_all = len(waiting_ids("", loaded)) if u_.get("role") == "admin" else None
     sc_ = counts_for(sel, metas, status, _inc(request), waiting=w_ if batch else None)
     return {
         "blocked": bool(probs),
@@ -1567,7 +1571,7 @@ _RCL = threading.Lock()
 def counts_for(sel, metas, status, include_changed=False, waiting=None):
     """v0.4.9 #1: THE count source (batch list, Export page, Save dialog, README, SUMMARY, dry run): summary_counts,
     cached per exact card set + template + contacts + export settings + earlier import files + cards waiting for an admin."""
-    v = export_versions(sel)
+    v = export_versions(sel, metas)
     sig = _IDX_CACHE["sig"] or tuple(
         U.db().execute("SELECT COUNT(*), MAX(id) FROM exports WHERE kind='xlsx'").fetchone()
     )

@@ -10,9 +10,10 @@ _INIT_LOCK = threading.RLock()
 _TX = threading.local()
 
 
-def connect(path=None):
-    """A connection with the settings every caller needs (row dicts, a busy wait). No schema work."""
-    c = sqlite3.connect(path or DB, timeout=BUSY_MS / 1000)
+def connect(path=None, any_thread=False):
+    """A connection with the settings every caller needs (row dicts, a busy wait). No schema work.
+    any_thread: the caller shares it between threads and holds a lock of its own around every use."""
+    c = sqlite3.connect(path or DB, timeout=BUSY_MS / 1000, check_same_thread=not any_thread)
     c.row_factory = sqlite3.Row
     c.execute(f"PRAGMA busy_timeout={BUSY_MS}")
     return c
@@ -190,10 +191,15 @@ def get(i):
     return _row(r) if r else None
 
 
+def fields_of(text):
+    """The fields of a card as stored (cards.fields)."""
+    f = json.loads(text)
+    return textclean.clean(f) if textclean.needs_clean(text) else f  # saved before 2026-12
+
+
 def _row(r):
     d = dict(r)
-    f = json.loads(d["fields"])
-    d["fields"] = textclean.clean(f) if textclean.needs_clean(d["fields"]) else f  # saved before 2026-12
+    d["fields"] = fields_of(d["fields"])
     return d
 
 

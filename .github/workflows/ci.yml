@@ -44,18 +44,15 @@ jobs:
           choco install tesseract --version "$env:CHOCO_TESSERACT_VERSION" -y --no-progress
           if (!(Test-Path "C:\Program Files\Tesseract-OCR\tesseract.exe")) { throw "tesseract not installed" }
           # The installer sometimes reports success without its language files (2026-12). Installing again hangs: it waits for
-          # a click in its own uninstaller. So only the missing files are fetched; they are the ones Ubuntu's package has.
-          $dir = "C:\Program Files\Tesseract-OCR\tessdata"
-          $want = @{
-            eng = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
-            osd = "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
-          }
-          foreach ($lang in $want.Keys) {
-            $file = "$dir\$lang.traineddata"
-            if (Test-Path $file) { continue }
-            Write-Host "$lang.traineddata is missing: fetching it"
-            Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/$lang.traineddata" -OutFile $file
-            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $want[$lang]) { throw "wrong checksum: $lang.traineddata" }
+          # a click in its own uninstaller. So only the English file is fetched when it is missing, the same one as in Ubuntu's
+          # package. Nothing here uses the others.
+          $file = "C:\Program Files\Tesseract-OCR\tessdata\eng.traineddata"
+          if (!(Test-Path $file)) {
+            Write-Host "eng.traineddata is missing: fetching it"
+            $url = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
+            Invoke-WebRequest $url -OutFile $file -MaximumRetryCount 8 -RetryIntervalSec 15  # it can answer 503 for a while
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+            if ($hash -ne "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2") { throw "wrong checksum" }
           }
           "C:\Program Files\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Tesseract (macOS, Homebrew)

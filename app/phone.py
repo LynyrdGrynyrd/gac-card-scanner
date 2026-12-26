@@ -338,6 +338,8 @@ phone_app.add_middleware(_BodyLimit, limit=MAX_BODY, message=TOO_LARGE, headers=
 
 @phone_app.middleware("http")
 async def _guard(request: Request, call_next):
+    from starlette.concurrency import run_in_threadpool
+
     ip = auth._client(request)
     if request.method not in ("GET", "HEAD", "POST"):
         return JSONResponse({"error": "Not allowed."}, 405, headers=SEC)
@@ -358,7 +360,8 @@ async def _guard(request: Request, call_next):
     if request.method == "POST" and request.url.path == "/m/api/upload":
         # 2026-12: decided before the photo is stored, not after.
         # The body is still read (and dropped), or the phone would see a broken connection instead of the message.
-        refused = _upload_refused(request)
+        # In a worker thread: its database read can wait for a writer, and this event loop serves every phone.
+        refused = await run_in_threadpool(_upload_refused, request)
         if refused:
             with contextlib.suppress(ClientDisconnect):
                 async for _ in request.stream():
@@ -489,7 +492,11 @@ def _upload_refused(request):
 async def p_upload(
     request: Request, image: UploadFile = File(...), back: UploadFile | None = File(None), batch_label: str = Form("")
 ):
-    tok, v = _session(request)  # _guard checked it and the CSRF token; the pairing can end while the photo is sent
+    from starlette.concurrency import run_in_threadpool
+
+    tok, v = await run_in_threadpool(
+        _session, request
+    )  # _guard checked it and the CSRF token; the pairing can end while the photo is sent
     if not v:
         return _expired()
     now = time.time()
@@ -509,7 +516,6 @@ async def p_upload(
     if bdata is not None and (not bdata or len(bdata) > ui.MAX_BYTES):
         return JSONResponse({"error": "Back photo is empty or larger than 25 MB."}, 422)
     if bdata:  # same shared image checks as the desktop "Add back of card" (merge R7)
-        from starlette.concurrency import run_in_threadpool
         from . import formats
 
         try:
@@ -520,10 +526,14 @@ async def p_upload(
         if problem:
             return JSONResponse({"error": "Back photo: " + problem}, 422)
     if batch_label.strip() and ui.clean_batch_label(batch_label.strip()[:60]) != v["batch_label"]:
-        with _LOCK:
-            v["batch_label"] = ui.unique_batch_label(
-                batch_label.strip()[:60], v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
-            )
+
+        def rename():
+            with _LOCK:
+                v["batch_label"] = ui.unique_batch_label(
+                    batch_label.strip()[:60], v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
+                )
+
+        await run_in_threadpool(rename)
     r = await ui.enqueue_upload(
         data,
         image.filename or "phone.jpg",

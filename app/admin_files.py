@@ -1,6 +1,6 @@
 """Admin uploads: the MC Trade import template and contacts export, with optimistic versions, and the dry run. Split out of app/ui.py (audit 2026-10 P2)."""
 
-import io, os, re, hashlib, html as _html
+import asyncio, io, os, re, hashlib, threading, html as _html
 from fastapi import UploadFile, File, Request
 from fastapi.responses import Response, JSONResponse
 from . import auth, crm_source
@@ -181,6 +181,15 @@ def _check_template(data):
     return hdr
 
 
+_STORING = threading.Lock()
+
+
+def _one_at_a_time(store_file, *args):
+    """Two uploads at the same moment take turns: both write the same '.uploading' file and rotate the same backups."""
+    with _STORING:
+        return store_file(*args)
+
+
 def _refused(user, what, fname, why):
     auth.alog(user, f"settings: REFUSED {what} upload ({_safe_fname(fname)}): {why}")
 
@@ -189,17 +198,18 @@ def _refused(user, what, fname, why):
 async def upload_template(request: Request, image: UploadFile = File(...)):
     """Admin: GAC's MC Trade import template -> data/mctrade_template.xlsx. Checked (sizes, zip ratio, columns, headers) in a
     worker thread so a bad file can't block the server. Up to 5 previous files are kept (.bak ... .bak5); revert in Settings."""
-    import asyncio
-    from . import mctrade_export as mx
-
     u = request.state.user["username"]
-    st_ = stale_admin(
-        "MC Trade template",
-        (await request.form()).get("expected_version") or request.query_params.get("expected_version"),
-        template_version(),
-        "settings: %template%",
-        u,
-        f"upload ({_safe_fname(image.filename)})",
+    expected = (await request.form()).get("expected_version") or request.query_params.get("expected_version")
+    # files and the database: in a worker thread, like the check below, so nobody else's page waits for them
+    st_ = await asyncio.to_thread(
+        lambda: stale_admin(
+            "MC Trade template",
+            expected,
+            template_version(),
+            "settings: %template%",
+            u,
+            f"upload ({_safe_fname(image.filename)})",
+        )
     )
     if st_:
         return st_
@@ -207,11 +217,17 @@ async def upload_template(request: Request, image: UploadFile = File(...)):
     try:
         hdr = await asyncio.wait_for(asyncio.to_thread(_check_template, data), timeout=20)
     except asyncio.TimeoutError:
-        _refused(u, "template", image.filename, "took too long to read")
+        await asyncio.to_thread(_refused, u, "template", image.filename, "took too long to read")
         return JSONResponse({"error": "The file took too long to read: refused."}, 422)
     except ValueError as e:
-        _refused(u, "template", image.filename, str(e))
+        await asyncio.to_thread(_refused, u, "template", image.filename, str(e))
         return JSONResponse({"error": str(e)}, 422)
+    return await asyncio.to_thread(_one_at_a_time, _store_template, u, image.filename, data)
+
+
+def _store_template(u, fname, data):
+    from . import mctrade_export as mx
+
     dst = mx.TEMPLATE_XLSX
     prev = len([h for h in mx.headers()[0] if h]) if os.path.isfile(dst) else 0
     # audit 2026-10 P1 (F03): written in full first; the current template is only replaced after that
@@ -226,7 +242,7 @@ async def upload_template(request: Request, image: UploadFile = File(...)):
     unknown = [h for h in hdr if h and not mx.canonical(h)]
     auth.alog(
         u,
-        f"settings: uploaded the MC Trade import template ({_safe_fname(image.filename)}, {len([h for h in hdr if h])} columns"
+        f"settings: uploaded the MC Trade import template ({_safe_fname(fname)}, {len([h for h in hdr if h])} columns"
         + (
             f"; replaced the previous template ({prev} columns), kept as .bak"
             if had
@@ -351,20 +367,21 @@ def _check_contacts(data, ext):
 @U.router.post("/api/admin/mctrade-contacts")
 async def upload_contacts(request: Request, image: UploadFile = File(...)):
     """Admin: GAC's real MC Trade contacts export. Used for Profile IDs in the export AND by the in-app dry run (same source)."""
-    import asyncio
-
     u = request.state.user["username"]
     ext = os.path.splitext(image.filename or "")[1].lower().lstrip(".")
     if ext not in ("xlsx", "csv"):
-        _refused(u, "MC Trade contacts", image.filename, "not .xlsx/.csv")
+        await asyncio.to_thread(_refused, u, "MC Trade contacts", image.filename, "not .xlsx/.csv")
         return JSONResponse({"error": "Upload the MC Trade export as .xlsx or .csv."}, 422)
-    st_ = stale_admin(
-        "MC Trade contacts file",
-        (await request.form()).get("expected_version") or request.query_params.get("expected_version"),
-        contacts_version(),
-        "settings: %contacts%",
-        u,
-        f"upload ({_safe_fname(image.filename)})",
+    expected = (await request.form()).get("expected_version") or request.query_params.get("expected_version")
+    st_ = await asyncio.to_thread(
+        lambda: stale_admin(
+            "MC Trade contacts file",
+            expected,
+            contacts_version(),
+            "settings: %contacts%",
+            u,
+            f"upload ({_safe_fname(image.filename)})",
+        )
     )
     if st_:
         return st_
@@ -372,11 +389,17 @@ async def upload_contacts(request: Request, image: UploadFile = File(...)):
     try:
         rows, n, skipped = await asyncio.wait_for(asyncio.to_thread(_check_contacts, data, ext), timeout=30)
     except asyncio.TimeoutError:
-        _refused(u, "MC Trade contacts", image.filename, "took too long")
+        await asyncio.to_thread(_refused, u, "MC Trade contacts", image.filename, "took too long")
         return JSONResponse({"error": "The file took too long to read: refused."}, 422)
     except ValueError as e:
-        _refused(u, "MC Trade contacts", image.filename, str(e))
+        await asyncio.to_thread(_refused, u, "MC Trade contacts", image.filename, str(e))
         return JSONResponse({"error": str(e)}, 422)
+    return await asyncio.to_thread(
+        _one_at_a_time, _store_contacts, request.state.user, image.filename, ext, data, rows, skipped
+    )
+
+
+def _store_contacts(user, fname, ext, data, rows, skipped):
     # audit 2026-10 P1 (F03): the new file is written in full BEFORE the old one goes (a failed write used to leave no
     # contacts file at all); the old one is still wiped, not kept (round 8)
     _cp = os.path.join(crm_source.DATA, f"mctrade_contacts.{ext}")
@@ -397,16 +420,16 @@ async def upload_contacts(request: Request, image: UploadFile = File(...)):
     ]:
         crm_source.secure_delete(p_)
     # round 11 (mctrade-r7 C1): who loaded it, and when, is shown with the source
-    crm_source.write_loader(request.state.user)
+    crm_source.write_loader(user)
     auth.alog(
-        u,
-        f"settings: uploaded the MC Trade contacts export ({_safe_fname(image.filename)}, {len(rows)} people with a Profile ID); "
+        user["username"],
+        f"settings: uploaded the MC Trade contacts export ({_safe_fname(fname)}, {len(rows)} people with a Profile ID); "
         "exports and the dry run now use it"
         + (f"; {skipped} {U._s(skipped, 'row')} with the scanner's SAMPLE emails skipped" if skipped else "")
         + f"; contacts version {contacts_version()}",
     )
-    # reads the whole file again: in a thread, or nobody gets an answer meanwhile (2-3 s with 20,000 people)
-    return {"ok": True, "skipped_sample_rows": skipped} | await asyncio.to_thread(contacts_info)
+    # reads the whole file again (2-3 s with 20,000 people): fine here, this runs in a worker thread
+    return {"ok": True, "skipped_sample_rows": skipped} | contacts_info()
 
 
 @U.router.post("/api/admin/mctrade-contacts/remove")
