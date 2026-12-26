@@ -7,6 +7,17 @@ from PIL import Image
 from test_app import mk
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _nothing_left_in_line(env):
+    """Photos that tests of other files sent are read first. On a busy computer they were still in line here, got the
+    stand-in's answer below, and its made-up person turned up on a card that no test here had deleted."""
+    end = time.time() + 120
+    while time.time() < end:
+        if not any(j.get("state") in ("queued", "reading", "splitting") for j in list(env["ui"].JOBS.values())):
+            break
+        time.sleep(0.1)
+
+
 @pytest.fixture
 def p(env, monkeypatch):
     """env, with a stand-in for reading a photo (p["back"] = what is on the back of the card)."""
