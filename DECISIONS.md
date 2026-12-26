@@ -25,3 +25,25 @@ The office laptop needs about 3 minutes per card for a read, so a reviewer reach
 **What stays:** every-card queueing, the full read without hints, the apply guards (`ui._ai_blocker`, checked again under the lock), the second OCR through `pipeline.scan(vlm_result=...)`, the full before/after record in History, source `ai` with the Check flag until a person edits the field (or the card is decided), the suggestion flow of 04bf6ef for cards a person touched first, the draft mirror with its retry, reason codes for a reading that was not applied, `AI_MAX_WAIT` 4 hours.
 
 **Known limits:** a card that came with a back photo is not auto-filled (its history holds `back_added`), it gets suggestions; a filled value is changed by editing it, and the earlier value stays in the card's History; editing one name part leaves the "name" flag while the other part is still the AI's.
+
+## 2026-12-25: Answers to the questions of the December review
+
+**Decisions (owner),** all built in the version after 0.4.15:
+- **Where it runs:** one computer plus the phones and computers of the office network. Hosting it on the internet is left out.
+- **Several cards on one photo:** split it where that works, what is left over becomes an extra card, and a doubtful card gets a message and stays out of "Approve selected".
+- **MC Trade:** only new people for now. Updates of existing contacts stay off until the import of two test rows has worked.
+- **A look-alike in MC Trade:** a person may press "Add as new"; the row then carries a Check line.
+- **A card that names nobody** gets a tick, "business only". It stays in the scanner and the CSV, and is left out of the MC Trade files and listed there.
+- **Approving many cards at once** says how many carry a Check, offers to approve the others, and still allows all.
+- **A forgotten admin password** can be reset by anyone who sits at the scanner computer. The audit log says so.
+- **AI helper:** a computer with less than 12 GB of memory gets a warning, and the admin may go on.
+- **Phones** stay connected while photos arrive, for up to 4 hours.
+- **Backups** run out within 30 days (only the newest one with cards always stays), and a restore does not bring back a person who was deleted on request. The app does not encrypt them: the guides point to BitLocker and FileVault.
+
+## 2026-12-26: The check for a new version stays on
+
+**Decision (owner):** the scanner goes on asking GitHub for a newer version when it starts and once a day, unless an admin turns it off. The privacy note and the privacy page in the app say so.
+
+**Why:** with the check off by default, security updates are easily missed. It sends no card data and never installs anything.
+
+**Accuracy figures** are kept in one place since this day: README.md, "Results".
