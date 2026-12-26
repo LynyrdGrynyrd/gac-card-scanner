@@ -106,6 +106,18 @@ def test_opened_again_before_the_old_one_has_ended(box, monkeypatch):  # noqa: F
     assert not r["ok"] and "still running" in r["message"]
 
 
+def test_the_app_opened_twice(box):  # noqa: F811
+    """Nothing appears while the app waits for the old copy, so people click the icon again. The second copy then said that
+    the backup was not put back, although the first one had done it."""
+    recovery.request_restore(box.make(), box.data)
+    scan(box.db, 4)
+    with restore._stopped(box.data, "?"):
+        threading.Timer(0.6, os.remove, [os.path.join(box.data, recovery.REQUEST)]).start()  # the first copy takes it
+        t = time.monotonic()
+        assert recovery.apply_request(box.data) is None and time.monotonic() - t < recovery.WAIT / 2
+    assert ids(box.db) == [1, 2, 3, 4]  # left to the first copy
+
+
 def test_a_restore_that_was_cut_off_is_finished_and_said(box, monkeypatch):  # noqa: F811
     recovery.request_restore(box.make(), box.data)
     scan(box.db, 4)

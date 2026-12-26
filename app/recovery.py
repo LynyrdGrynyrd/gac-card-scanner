@@ -33,7 +33,8 @@ def _shown(path, made_at, cards):
 
 def request_restore(path, data_dir):
     """Use this backup at the next start. It is read from end to end first: a person who has closed the scanner should not
-    have to hear then that the file is damaged. Raises RestoreError with a text for the person; then nothing is asked for."""
+    have to hear then that the file is damaged. (Only the restore itself opens the database in it, so a backup from a newer
+    version is refused there.) Raises RestoreError with a text for the person; then nothing is asked for."""
     path = os.path.abspath(path)
     man = restore.read_archive(path)
     if not man.get("cards"):
@@ -45,18 +46,16 @@ def apply_request(data_dir):
     """Before the scanner starts: put the backup back that was asked for, or finish a restore that was cut off.
     -> what restore.restore_backup returns, None when there was nothing to do."""
     p = os.path.join(data_dir, REQUEST)
-    if not os.path.exists(p):
+    _wait_until_closed(data_dir, p)
+    archive = None
+    try:
+        with contextlib.suppress(OSError, ValueError, AttributeError), open(p, encoding="utf-8") as fh:
+            archive = json.load(fh).get("archive")
+        os.remove(p)  # first: a restore that fails, or crashes the app, must not come back at every start
+    except FileNotFoundError:  # nothing was asked for; or the app was opened twice, and the other copy does it
         with contextlib.suppress(restore.RestoreError):  # can't be finished yet: the server says so when it starts
             return restore.finish_interrupted(data_dir)
         return None
-    _wait_until_closed(data_dir)
-    try:
-        with open(p, encoding="utf-8") as fh:
-            archive = json.load(fh).get("archive")
-    except (OSError, ValueError, AttributeError):
-        archive = None
-    try:
-        os.remove(p)  # first: a restore that fails, or crashes the app, must not come back at every start
     except OSError as e:
         return restore._no(f"The backup was not put back, because {p} could not be removed: {e}")
     if not isinstance(archive, str):
@@ -64,9 +63,9 @@ def apply_request(data_dir):
     return restore.restore_backup(archive, data_dir)
 
 
-def _wait_until_closed(data_dir):
+def _wait_until_closed(data_dir, request):
     until = time.monotonic() + WAIT
-    while time.monotonic() < until:
+    while os.path.exists(request) and time.monotonic() < until:
         with contextlib.suppress(restore.RestoreError):
             with restore._stopped(data_dir, "still running"):
                 return
