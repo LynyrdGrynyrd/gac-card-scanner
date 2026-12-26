@@ -2490,7 +2490,8 @@ def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False, u
             )[0]
             data = None
         with JLOCK:
-            JOBS[jid]["card_id"] = cid
+            if jid in JOBS:
+                JOBS[jid]["card_id"] = cid
         bp = _inbox(jid, ".back")
         if os.path.isfile(bp) and not meta(cid).get("back_image"):  # phone mode: front + back sent together
             _run_back(cid, bp, who)
@@ -2518,16 +2519,19 @@ def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False, u
     # the final state is published only after the done record is written and the inbox files (.reading included) are
     # gone, so nobody polling the job sees "done" while the reader still owns its files (flaky on Windows CI)
     with JLOCK:
-        j = dict(JOBS.get(jid) or {}) | final
+        j = {"id": jid} | (JOBS.get(jid) or {}) | final  # it can have left the list while it was read
     _done_record(jid, j)
     if final["state"] == "error":
         _keep_failed(jid)
     else:
         _inbox_clear(jid)
     with JLOCK:
-        if JOBS[jid]["state"] == "cancelled":  # also in the last moment: no details of a deleted card in the list
+        j = JOBS.get(jid)
+        if j is None:
+            return
+        if j["state"] == "cancelled":  # also in the last moment: no details of a deleted card in the list
             final = {"state": "cancelled", "finished": time.time()}
-        JOBS[jid] |= final
+        j |= final
 
 
 def _run_back(cid, path, who):

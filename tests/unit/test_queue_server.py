@@ -698,9 +698,39 @@ def test_delete_permanently_while_the_card_s_upload_is_being_finished(q, monkeyp
     assert h[0] == "deleted_on_request", "nothing is written about the card afterwards"
     assert set(os.listdir(ui.UP)) == photos, "the back photo is not left there either"
     assert q["adm"].post(f"/api/jobs/{jid}/retry", json={}).status_code == 404
+    while not ui.JOBS[jid].get("finished") and time.time() < end:  # "cancelled" shows before the reader is done with it
+        time.sleep(0.02)
     ui.JOBS.clear()
     (j,) = c.get("/api/jobs?ids=" + jid).json()["jobs"]
     assert j["state"] in ("cancelled", "error") and not j.get("file") and "card" not in j
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_an_upload_that_left_the_list_while_it_was_read_does_not_break_the_list(q, monkeypatch, fails):
+    """Its stored result had no number, and /api/jobs answered every request for it with an error page."""
+    ui, c = q["ui"], q["rev"]
+    here, go = threading.Event(), threading.Event()
+
+    def scan(*a, **k):
+        here.set()
+        assert go.wait(20)
+        if fails:
+            raise ValueError("unreadable")
+        return answer()
+
+    q["scan"] = scan
+    jid = ui._enqueue_one(photo(f"left {fails}"), "quill.jpg", "auto", "qs-left", "qs-left", "", "RR", None)["job"]
+    assert here.wait(20)
+    with ui.JLOCK:
+        ui.JOBS.pop(jid)
+    go.set()
+    record, end = os.path.join(ui.DONE, jid + ".json"), time.time() + 10
+    while (not os.path.exists(record) or inbox(ui, jid) - {".failed", ".bin"}) and time.time() < end:
+        time.sleep(0.02)
+    r = c.get("/api/jobs?ids=" + jid)
+    assert r.status_code == 200, r.text
+    (j,) = r.json()["jobs"]
+    assert j["id"] == jid and j["state"] == ("error" if fails else "done")
 
 
 def test_phone_photo_can_be_tried_again_on_the_phone(q, monkeypatch):
