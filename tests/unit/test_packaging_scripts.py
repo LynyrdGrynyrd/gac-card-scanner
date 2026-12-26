@@ -1,7 +1,7 @@
 """2026-12: the scripts that build, check and start the scanner, run for real with stand-ins for the parts
 that need a Mac, the internet or GitHub. What the build files say is checked in test_packaging_files.py."""
 
-import importlib.util, os, plistlib, shutil, struct, subprocess, sys, venv
+import importlib.util, os, plistlib, re, shutil, struct, subprocess, sys, tarfile, venv
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -115,6 +115,32 @@ def test_wrong_language_data_stops_the_build(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="eng.traineddata: wrong checksum"):
         m.main(str(tmp_path / "tessdata"))
     assert not os.listdir(tmp_path / "tessdata")
+
+
+@pytest.mark.parametrize("system", [("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64")])
+def test_the_apps_get_a_current_python_with_a_checksum(tmp_path, monkeypatch, system):
+    """2026-12: python.org's last installer for 3.12 is 3.12.10, so the apps got no security fix of Python any more."""
+    monkeypatch.syspath_prepend(os.path.join(ROOT, "packaging"))
+    m, runs = tool("fetch_python"), []
+
+    def download(url, sha256, path):
+        assert "/python-build-standalone/releases/download/" in url and re.fullmatch("[0-9a-f]{64}", sha256)
+        assert m.SYSTEMS[system] in url and sha256 == m.SHA256[m.SYSTEMS[system]]
+        with tarfile.open(path, "w:gz") as t:
+            t.addfile(tarfile.TarInfo("python/LICENSE.txt"))
+
+    monkeypatch.setattr(m, "download", download)
+    monkeypatch.setattr(m.sys, "platform", system[0])
+    monkeypatch.setattr(m.platform, "machine", lambda: system[1])
+    monkeypatch.setattr(m.subprocess, "run", lambda cmd, check: runs.append((cmd[0], cmd[-1], check)))
+    monkeypatch.setenv("GITHUB_PATH", str(tmp_path / "path"))
+    m.main(str(tmp_path / "new"))
+    home = str(tmp_path / "new" / "python")
+    windows = system[0] == "win32"
+    assert (tmp_path / "path").read_text().splitlines()[-1] == (home if windows else os.path.join(home, "bin"))
+    # started once: a build for another system, or another version than it says, stops the release
+    assert runs == [(os.path.join(home, "python.exe" if windows else "bin/python3"), m.VERSION, True)]
+    assert m.VERSION.startswith("3.12.") and int(m.VERSION.split(".")[2]) > 10
 
 
 # ---- known security holes ----

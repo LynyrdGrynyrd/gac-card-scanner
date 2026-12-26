@@ -138,6 +138,8 @@ def test_the_build_tools_have_checksums():
     for job in ("windows", "macos"):
         run = _run(wf, job)
         assert "python packaging/install_packages.py" in run and "pip install" not in run, job
+        # into the Python that goes into the app, not the one of actions/setup-python
+        assert -1 < run.find("packaging/fetch_python.py") < run.index("packaging/install_packages.py"), job
 
 
 def test_a_release_uses_no_shared_cache_and_no_unchecked_language_data():

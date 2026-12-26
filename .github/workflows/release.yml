@@ -90,6 +90,8 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || V="0.0.0-dev.${GITHUB_RUN_NUMBER}"
           echo "GAC_VERSION=$V" >> "$GITHUB_ENV"; echo "$V" > VERSION; git rev-parse --short HEAD > COMMIT   # footer "version X (commit)", not "(unknown)"
+      - name: Python for the app (the newest 3.12; the one above only downloads it)
+        run: python packaging/fetch_python.py "${{ runner.temp }}/app-python"
       - name: Python packages and build tools
         run: python packaging/install_packages.py
       - name: Tesseract (UB-Mannheim build via Chocolatey) -> packaging/build/tesseract
@@ -179,6 +181,8 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || V="0.0.0-dev.${GITHUB_RUN_NUMBER}"
           echo "GAC_VERSION=$V" >> "$GITHUB_ENV"; echo "$V" > VERSION; git rev-parse --short HEAD > COMMIT   # footer "version X (commit)", not "(unknown)"
+      - name: Python for the app (the newest 3.12; the one above only downloads it)
+        run: python packaging/fetch_python.py "${{ runner.temp }}/app-python"
       - name: Python packages and build tools
         run: python packaging/install_packages.py
       - name: Tesseract (built from pinned sources) -> packaging/build/tesseract

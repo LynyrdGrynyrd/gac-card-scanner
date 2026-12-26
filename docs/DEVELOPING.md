@@ -214,9 +214,10 @@ about the current version under the results in `README.md` (a unit test wants th
 then tag `vX.Y.Z`. The workflow stops if the tag and `VERSION` differ, if a security hole is known in a pinned package, if CI has
 not passed on that commit, or if a file in the Mac app needs a newer macOS than the app promises.
 
-What goes into the apps is fixed: the packages (`requirements.lock.txt`), the build tools with checksums
-(`packaging/requirements-desktop.txt`; its first lines say how to change them), Tesseract and its language data
-(`packaging/fetch_tessdata.py`). Dependabot updates only the first of these. The build uses no download cache, because other
+What goes into the apps is fixed: Python (`packaging/fetch_python.py`), the packages (`requirements.lock.txt`), the build
+tools with checksums (`packaging/requirements-desktop.txt`; its first lines say how to change them), Tesseract and its
+language data (`packaging/fetch_tessdata.py`). Dependabot updates only the packages: look for a newer Python 3.12 before a
+release. The build uses no download cache, because other
 runs in this repository could write to it.
 
 Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer is
