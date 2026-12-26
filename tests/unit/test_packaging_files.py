@@ -90,6 +90,11 @@ def _workflow(name):
     return read(".github", "workflows", name), yaml.safe_load(read(".github", "workflows", name))
 
 
+def _run(wf, job):
+    """What a job runs, in one text."""
+    return "\n".join(str(st.get("run", "")) for st in wf["jobs"][job]["steps"])
+
+
 @pytest.mark.parametrize("name", ["ci.yml", "release.yml", "weekly.yml"])
 def test_actions_pinned_by_sha_and_checkout_without_credentials(name):
     text, wf = _workflow(name)
@@ -110,10 +115,41 @@ def test_release_permissions_version_check_and_pins():
     assert writers == {"release"}
     assert wf["jobs"]["provenance"]["permissions"] == {"contents": "read", "id-token": "write", "attestations": "write"}
     assert "VERSION" in str(wf["jobs"]["check"]) and "--notes-file" in text
-    for k in ("PYINSTALLER_VERSION", "PYWEBVIEW_VERSION"):
-        assert re.fullmatch(r"\d+(\.\d+)+", wf["env"][k])
     assert re.fullmatch(r"[0-9a-f]{64}", wf["env"]["WEBVIEW2_SHA256"]) and "Get-FileHash" in text
     assert "sign.ps1" in text and "sign_notarize.sh" in text
+
+
+def test_the_build_tools_have_checksums():
+    """2026-12: PyInstaller and pywebview had a version, but what they bring along was whatever PyPI had that day, and a
+    part of it ends up in the apps."""
+    lines = code(read("packaging", "requirements-desktop.txt")).replace("\\\n", " ").splitlines()
+    tools = {}
+    for line in lines:
+        m = re.fullmatch(r"([a-z0-9-]+)==(\S+)( ; [^-]+?)?((?: +--hash=sha256:[0-9a-f]{64})+) *", line)
+        assert m, line
+        tools[m.group(1)] = m.group(2)
+    wanted = dict(re.findall(r"^([a-z-]+)==(\S+)", read("packaging", "requirements-desktop.in"), re.M))
+    assert {"pyinstaller", "pyinstaller-hooks-contrib", "pywebview", "onnxruntime"} == set(wanted)
+    assert {n: tools[n] for n in wanted} == wanted and "setuptools" in tools
+    # A package on both lists would be installed twice, with two versions after the next update of one list. onnxruntime is
+    # the exception: Intel Macs need an older one (install_packages.py).
+    assert set(tools) & set(lock_pins()) == {"onnxruntime"}
+    wf = _workflow("release.yml")[1]
+    for job in ("windows", "macos"):
+        run = _run(wf, job)
+        assert "python packaging/install_packages.py" in run and "pip install" not in run, job
+
+
+def test_a_release_uses_no_shared_cache_and_no_unchecked_language_data():
+    text, wf = _workflow("release.yml")
+    steps = [st for j in wf["jobs"].values() for st in j["steps"]]
+    assert not [st for st in steps if "cache" in str(st.get("uses")) or "cache" in str(st.get("with"))]
+    assert "fetch_tessdata.py" in _run(wf, "windows") and "traineddata" not in text
+    mac = code(read("packaging", "macos", "bundle_tesseract.sh"))
+    assert "fetch_tessdata.py" in mac and "brew install cmake\n" in mac and "--prefix tesseract" not in mac
+    # CI on Windows fetches the same file when the installer leaves it out
+    eng = re.search(r'"eng\.traineddata": "([0-9a-f]{64})"', read("packaging", "fetch_tessdata.py")).group(1)
+    assert eng in read(".github", "workflows", "ci.yml")
 
 
 def test_release_waits_for_green_ci():
@@ -130,11 +166,6 @@ def test_release_waits_for_green_ci():
     )
     for name in ("windows", "macos"):
         assert wf["jobs"][name]["needs"] == "check"
-
-
-def _run(wf, job):
-    """What a job runs, in one text."""
-    return "\n".join(str(st.get("run", "")) for st in wf["jobs"][job]["steps"])
 
 
 def test_the_mac_app_says_which_macos_it_needs():
@@ -157,6 +188,7 @@ def test_known_security_holes_are_looked_for_in_ci_the_release_and_every_week():
     for name, job in (("ci.yml", "pip-audit"), ("release.yml", "check"), ("weekly.yml", "audit")):
         run = _run(_workflow(name)[1], job)
         assert "scripts/audit_packages.sh" in run and "pip install pip-audit==2.10.1" in run, name
+        assert "requirements.lock.txt" in run and "packaging/requirements-desktop.txt" in run, name
     text, wf = _workflow("weekly.yml")
     on = wf[True]  # YAML reads the word "on" as true
     assert set(on) == {"schedule", "workflow_dispatch"}  # never part of a pull request

@@ -1,7 +1,7 @@
-"""2026-12 (CARDSCAN-31): the scripts that build, check and start the scanner, run for real with stand-ins for the parts
+"""2026-12: the scripts that build, check and start the scanner, run for real with stand-ins for the parts
 that need a Mac, the internet or GitHub. What the build files say is checked in test_packaging_files.py."""
 
-import os, plistlib, shutil, struct, subprocess, sys, venv
+import importlib.util, os, plistlib, shutil, struct, subprocess, sys, venv
 import pytest
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -70,6 +70,51 @@ def test_the_macos_check_reads_old_and_shared_files(tmp_path):
     code, out = check_app(tmp_path / "c", "14.0", shared=both(macho(INTEL, 10), macho(ARM, 26)))
     assert code == 1 and "shared.dylib needs macOS 26.0" in out
     assert check_app(tmp_path / "d", None)[0] == 1  # an app that promises nothing can't be checked
+
+
+# ---- what goes into the desktop apps ----
+
+
+def tool(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "packaging", f"{name}.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("system", [("darwin", "arm64"), ("darwin", "x86_64"), ("win32", "AMD64")])
+def test_build_tools_are_installed_with_checksums(tmp_path, monkeypatch, system):
+    m, calls = tool("install_packages"), []
+    monkeypatch.setattr(m, "WORK", str(tmp_path))
+    monkeypatch.setattr(m.sys, "platform", system[0])
+    monkeypatch.setattr(m.platform, "machine", lambda: system[1])
+    monkeypatch.setattr(m.subprocess, "run", lambda cmd, check: calls.append((cmd[3:], check)))
+    m.main()
+    app, setuptools, tools = (tmp_path / n for n in ("app.txt", "setuptools.txt", "tools.txt"))
+    assert calls == [
+        (["install", "--no-deps", "-r", str(app)], True),
+        (["install", "--no-deps", "--require-hashes", "-r", str(setuptools)], True),
+        (["install", "--no-deps", "--require-hashes", "--no-build-isolation", "-r", str(tools)], True),
+        (["check"], True),
+    ]
+    assert ("\nonnxruntime==" in app.read_text()) == (system != ("darwin", "x86_64"))
+    assert len([n for n in app.read_text().splitlines() if "==" in n]) > 35
+    only = setuptools.read_text().splitlines()  # one package with all its checksums
+    assert only[0].startswith("setuptools==") and len(only) > 1 and all("--hash=" in n for n in only[1:])
+
+
+def test_wrong_language_data_stops_the_build(tmp_path, monkeypatch):
+    m = tool("fetch_tessdata")
+
+    def download(cmd, check):
+        assert check and cmd[0] == "curl" and "/4.1.0/" in cmd[-1]
+        with open(cmd[cmd.index("-o") + 1], "wb") as f:
+            f.write(b"changed")
+
+    monkeypatch.setattr(m.subprocess, "run", download)
+    with pytest.raises(SystemExit, match="eng.traineddata: wrong checksum"):
+        m.main(str(tmp_path / "tessdata"))
+    assert not os.listdir(tmp_path / "tessdata")
 
 
 # ---- known security holes ----
@@ -145,7 +190,7 @@ def weekly(tmp_path, main, release, **env):
     repo, state, output = tmp_path / "repo", tmp_path / "state", tmp_path / "output"
     write(repo / "scripts" / "audit_packages.sh", "", None)
     shutil.copy2(os.path.join(ROOT, "scripts", "audit_packages.sh"), repo / "scripts" / "audit_packages.sh")
-    for name in ("requirements.lock.txt", "requirements-dev.txt"):
+    for name in ("requirements.lock.txt", "requirements-dev.txt", "packaging/requirements-desktop.txt"):
         write(repo / name, main)
     write(repo / "release" / "requirements.lock.txt", release)
     write(output, "")

@@ -9,10 +9,8 @@ permissions:
   contents: read
 env:
   PYTHON_VERSION: "3.12"
-  # build tools, pinned (bump deliberately; Dependabot does not see these)
-  PYINSTALLER_VERSION: "6.22.3"
-  PYINSTALLER_HOOKS_VERSION: "2026.8"
-  PYWEBVIEW_VERSION: "6.2.1"
+  # PyInstaller and the other build tools: packaging/requirements-desktop.txt (bump deliberately; Dependabot does not see
+  # them, nor this one)
   CHOCO_TESSERACT_VERSION: "5.5.3.20260724"
   # Microsoft Edge WebView2 Evergreen bootstrapper, pinned by content. go.microsoft.com/fwlink/p/?LinkId=2124703 always
   # serves the newest one (Microsoft replaces it often), so the build downloads this exact file and checks its SHA-256 and
@@ -51,7 +49,7 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           pip install pip-audit==2.10.1
-          scripts/audit_packages.sh requirements.lock.txt
+          scripts/audit_packages.sh requirements.lock.txt packaging/requirements-desktop.txt
       - name: CI is green for the tagged commit
         # v0.4.11: 0.4.5 to 0.4.10 were released while CI's pip-audit was red (Pillow advisories). A tag now waits for the
         # CI run of its commit (pushed to a branch first, e.g. main) and releases only when every CI job passed.
@@ -86,16 +84,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-          cache: pip
-          cache-dependency-path: requirements.lock.txt
+          python-version: ${{ env.PYTHON_VERSION }}   # no cache: other runs of this repository can write to it
       - name: Version
         shell: bash
         run: |
           V="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || V="0.0.0-dev.${GITHUB_RUN_NUMBER}"
           echo "GAC_VERSION=$V" >> "$GITHUB_ENV"; echo "$V" > VERSION; git rev-parse --short HEAD > COMMIT   # footer "version X (commit)", not "(unknown)"
-      - name: Python deps
-        run: pip install -r requirements.lock.txt "pyinstaller==${{ env.PYINSTALLER_VERSION }}" "pyinstaller-hooks-contrib==${{ env.PYINSTALLER_HOOKS_VERSION }}" "pywebview==${{ env.PYWEBVIEW_VERSION }}"
+      - name: Python packages and build tools
+        run: python packaging/install_packages.py
       - name: Tesseract (UB-Mannheim build via Chocolatey) -> packaging/build/tesseract
         shell: pwsh
         run: |
@@ -105,8 +101,9 @@ jobs:
           $dst = "packaging\build\tesseract"; New-Item -ItemType Directory -Force $dst | Out-Null
           Get-ChildItem $src -File | Where-Object { $_.Extension -in ".exe",".dll" -and $_.Name -notlike "unins*" } | Copy-Item -Destination $dst
           Copy-Item "$src\doc\*" $dst -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force "$dst\tessdata" | Out-Null
-          Copy-Item "$src\tessdata\eng.traineddata","$src\tessdata\osd.traineddata" "$dst\tessdata\"
+          # Not the installer's own copy: it downloads the newest one unchecked, and sometimes leaves it out.
+          python packaging/fetch_tessdata.py "$dst\tessdata"
+          if ($LASTEXITCODE) { throw "language data not downloaded" }
           & "$dst\tesseract.exe" --version
       - name: PyInstaller
         run: pyinstaller packaging/gac.spec --noconfirm
@@ -182,13 +179,9 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"; [[ "$GITHUB_REF_TYPE" == tag ]] || V="0.0.0-dev.${GITHUB_RUN_NUMBER}"
           echo "GAC_VERSION=$V" >> "$GITHUB_ENV"; echo "$V" > VERSION; git rev-parse --short HEAD > COMMIT   # footer "version X (commit)", not "(unknown)"
-      - name: Python deps
-        run: |
-          cp requirements.lock.txt "$RUNNER_TEMP/req.txt"
-          # onnxruntime stopped shipping Intel-mac wheels after 1.23
-          if [ "${{ matrix.arch }}" = x86_64 ]; then sed -i '' 's/^onnxruntime==.*/onnxruntime==1.23.2/' "$RUNNER_TEMP/req.txt"; fi
-          pip install -r "$RUNNER_TEMP/req.txt" "pyinstaller==$PYINSTALLER_VERSION" "pyinstaller-hooks-contrib==$PYINSTALLER_HOOKS_VERSION" "pywebview==$PYWEBVIEW_VERSION"
-      - name: Tesseract (Homebrew, dylibs relocated) -> packaging/build/tesseract
+      - name: Python packages and build tools
+        run: python packaging/install_packages.py
+      - name: Tesseract (built from pinned sources) -> packaging/build/tesseract
         run: bash packaging/macos/bundle_tesseract.sh
       - name: PyInstaller
         run: pyinstaller packaging/gac.spec --noconfirm

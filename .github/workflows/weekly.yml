@@ -49,8 +49,11 @@ jobs:
             [ "$rc" -le 1 ] || { echo "::error::Not checked: $title"; exit 1; } # that is not the same as nothing found
             if [ "$rc" = 1 ]; then report="$report"$'\n'"### $title"$'\n'"$table"$'\n'; fi
           }
-          look "Version $TAG, the latest release" release/requirements.lock.txt
-          look "The code on main" requirements.lock.txt requirements-dev.txt
+          tools=packaging/requirements-desktop.txt # parts of these are inside the desktop apps
+          released=(release/requirements.lock.txt)
+          if [ -f "release/$tools" ]; then released+=("release/$tools"); fi # 0.4.15 and older have no such list
+          look "Version $TAG, the latest release" "${released[@]}"
+          look "The code on main" requirements.lock.txt requirements-dev.txt "$tools"
           echo "${report:-Nothing known.}"
           { echo "report<<END-OF-REPORT"; echo "$report"; echo "END-OF-REPORT"; } >> "$GITHUB_OUTPUT"
 
