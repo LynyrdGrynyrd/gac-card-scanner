@@ -312,7 +312,7 @@ def test_a_place_and_a_job_is_no_person_beside_an_unknown_first_name():
     ],
 )
 def test_particles_and_double_first_names(line, want):
-    got = _name(line)
+    got = _name(line, "", "Sales Manager")  # a name with nothing else to back it always gets a Check
     assert got[:2] == want and got[4] >= 0.6
 
 

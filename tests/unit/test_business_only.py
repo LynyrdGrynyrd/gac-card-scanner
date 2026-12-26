@@ -1,8 +1,10 @@
 """Cards that name no person (2026-12): "Business only" lets a reviewer approve a shop's card without inventing somebody, the
-card stays out of the MC Trade files with its reason. Made-up shops and people only."""
+card stays out of the MC Trade files with its reason, and the reader no longer makes a person of a shop name or a slogan.
+Made-up shops and people only."""
 
-import csv, io
+import csv, io, json
 
+import pytest
 from test_app import mk
 from test_dup_export import _names, _ph, _xlsx
 from test_speed import _bulk, fresh  # noqa: F401 (fixture)
@@ -229,3 +231,66 @@ def test_a_business_only_card_is_left_out_whatever_was_chosen_before(env):
     _tick(rev, ui, st, cid)
     v = rev.get("/api/export/xlsx?preview=1&view=1&status=approved_new&batch=bo7").json()
     assert v["left"] == [[cid, WHY]]
+
+
+# ---- reading
+A = ["12 Main Street", "Akron, OH 44308", "330-555-0142"]
+
+
+def _read(*lines):
+    from app import consistency, parser, plausibility, surecheck
+
+    text = "\n".join(lines)
+    f = consistency.apply(parser.parse(text))
+    plausibility.apply(f)
+    return surecheck.apply(f, text)
+
+
+@pytest.mark.parametrize(
+    "lines, company",
+    [
+        (["Rose Garden", "Fine Chinese Dining", *A, "www.rosegarden.example"], "Rose Garden"),
+        (["Virginia Bakery", *A, "www.virginiabakery.example"], "Virginia Bakery"),
+        (["VIRGINIA BAKERY", "Cakes and Pies", *A], "Virginia Bakery"),
+        (["Harbor Orchard", "Fresh Flowers Daily", *A], "Harbor Orchard"),
+        (["Jade Palace", "Dine In or Carry Out", *A, "info@jadepalace.example"], "Jade Palace"),
+        (["Paris Fashion", "Tailoring and Alterations", *A], "Paris Fashion"),
+        (["Highland Books", "New and Used", *A, "hello@highlandbooks.example"], "Highland Books"),
+        (["Highland Books", *A, "books@gmail.com"], "Highland Books"),
+        (["Rosie's Diner", *A], "Rosie's Diner"),
+        (["THE KETTLE GRILL", *A, "www.kettlegrill.example"], "The Kettle Grill"),
+    ],
+)
+def test_a_shop_card_gives_no_person_and_the_right_company(lines, company):
+    f = _read(*lines)
+    assert (f["first_name"], f["last_name"], f["title"], f["company"]) == ("", "", "", company)
+    if lines[0] != "THE KETTLE GRILL":  # that one was always read as a company
+        assert f["confidence"]["company"] < 0.6 and "company" in f["needs_review"]
+
+
+@pytest.mark.parametrize(
+    "lines, name, marked",
+    [
+        # nothing but the name says that this is a person: kept, and marked
+        (["Dana Whitman", *A], "Dana Whitman", True),
+        (["Dana Whitman", *A, "www.danawhitman.example"], "Dana Whitman", True),
+        (["Dana Whitman", "Whitman Realty", *A, "www.danawhitman.example"], "Dana Whitman", True),
+        # a job, letters after the name or an own mailbox say it: as before
+        (["Whitman Realty", "Dana Whitman", "Owner", *A], "Dana Whitman", False),
+        (["Dana Whitman, CPA", *A], "Dana Whitman", False),
+        (["Dana Whitman", *A, "dana@whitmanrealty.example"], "Dana Whitman", False),
+        # somebody whose last name is a shop word
+        (["Rose Garden", "Realtor", *A], "Rose Garden", False),
+        (["Rose Garden", *A, "rgarden@whitmanhomes.example"], "Rose Garden", False),
+        (["Rose Garden", "Whitman Homes", *A], "Rose Garden", True),
+    ],
+)
+def test_a_person_keeps_the_name(lines, name, marked):
+    f = _read(*lines)
+    assert f"{f['first_name']} {f['last_name']}" == name
+    assert ("name" in f["needs_review"]) is marked and (f["confidence"]["name"] < 0.6) is marked
+
+
+def test_a_shop_card_with_a_person_on_it_reads_the_person():
+    f = _read("Rose Garden", "Fine Chinese Dining", "Maria Lopez, Manager", *A, "www.rosegarden.example")
+    assert (f["first_name"], f["last_name"], f["title"], f["company"]) == ("Maria", "Lopez", "Manager", "Rose Garden")

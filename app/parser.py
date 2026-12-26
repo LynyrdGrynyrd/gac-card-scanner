@@ -4,6 +4,7 @@ cross-checks, title lexicon, address grammar (US + common intl), layout meta (he
 
 import re, unicodedata, phonenumbers
 from difflib import SequenceMatcher
+from .consistency import _own_login
 from .mctrade_export import EXT
 
 try:  # required (requirements.txt). Without it first/last-name ordering is weaker, so say so loudly instead of silently differing.
@@ -166,6 +167,15 @@ TITLE_WORDS = r"president|ceo|cfo|coo|cto|cio|cmo|owner|owners|founder|co-founde
 TITLE = re.compile(rf"\b({TITLE_WORDS})\b", re.I)
 COMPANY = re.compile(
     r"\b(inc|incorporated|llc|l\.l\.c|llp|ltd|limited|corp|corporation|co\.|company|group|bank|hospital|university|college|associates|partners|solutions|services|industries|chamber|foundation|clinic|law|consulting|systems|tire|rubber|realty|insurance|construction|labs?|gmbh|ag|s\.a\.|sa|plc|pty|enterprises|entertainment|designs?|studios?|media|trading|computer|computers|games|restaurant|cafe|center|centre|galeria|gallery|embassy|agency|institute|team|club|association|society|council|network|holdings|capital|financial|partners|technologies|technology|tech|electronics|motors|works|werke|aktiengesellschaft|foods|market|press|publishing|records|radio|realty|properties|homes|builders|dental|medical|health|healthcare|pharmacy|church|ministries|school|academy|museum|hotel|inn|resort|salon|spa|fitness|logistics|transport|manufacturing|supply|supplies|wikimedia|wikipedia)\b",
+    re.I,
+)
+# 2026-12: what a shop is called and a person seldom is. For a name nothing else on the card backs ('Rose Garden' above a street
+# address, see names_nobody in parse): too common in last names and slogans to be in COMPANY
+SHOP = re.compile(
+    r"\b(baker(?:y|ies)|bistro|books?|bookstore|boutique|brewery|bridal|burgers?|cafe|catering|chocolates|cleaners|coffee|"
+    r"crafts|dairy|deli|diner|dining|fashions?|florists?|flowers|furniture|gardens?|gifts|grill|grocery|hardware|"
+    r"jewel(?:er|ers|ry)|kitchen|laundry|liquors?|market|motors|nursery|orchards?|palace|photography|pizza|pizzeria|salon|"
+    r"shoes|spa|steakhouse|sushi|tavern|toys|winery)\b",
     re.I,
 )
 DEPT = re.compile(
@@ -1165,6 +1175,7 @@ def parse(text: str, meta=None) -> dict:
             and len(c[2]) <= 3
             and (c[1] in inline_t or c[1] + 1 < n and TITLE.search(lines[c[1] + 1]))
             and not COMPANY.search(lines[c[1]])
+            and not SHOP.search(lines[c[1]])  # 'Fine Chinese Dining' above 'Maria Lopez, Manager'
             and not TITLE.search(" ".join(c[2]))
             and not DEPT.search(lines[c[1]])
         ]
@@ -1539,6 +1550,28 @@ def parse(text: str, meta=None) -> dict:
             for i, l in enumerate(lines)
         ):
             conf["address"] = min(conf["address"], 0.5)
+    # 2026-12: a card that names nobody ('Rose Garden / Fine Chinese Dining / 12 Main Street') gave a person called Rose Garden.
+    # Without a job title (a slogan below the name is none), letters after the name or a mailbox of its own, a name is a guess
+    names_nobody = (
+        f["first_name"]
+        and not TITLE.search(f["title"])
+        and not f["credentials"]
+        and not any(
+            _own_login(lp, _letters(f["first_name"]), _letters(f["last_name"])) and not SHOP.fullmatch(lp)
+            for lp in locals_
+        )
+    )
+    # unless another line is a firm ('Rose Garden / Whitman Homes'): that may be a person with a shop's word for a last name
+    if (
+        names_nobody
+        and SHOP.search(f"{f['first_name']} {f['last_name']}")
+        and (is_shop(bi) or not COMPANY.search(f["company"]))
+    ):
+        f["company"] = _tc(name_line)
+        f["first_name"] = f["last_name"] = f["title"] = ""
+        conf["company"] = 0.5
+    elif names_nobody:
+        conf["name"] = min(conf["name"], 0.5)
     present = {
         "name": bool(f["first_name"]),
         "title": bool(f["title"]),
