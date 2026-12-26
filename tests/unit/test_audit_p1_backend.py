@@ -110,7 +110,8 @@ def test_backup_status_reports_last_backup_and_error(tmp_path, monkeypatch):
     monkeypatch.setenv("GAC_BACKUP_DIR", str(tmp_path))
     old = tmp_path / "gac-backup-20260101-023000.tgz"
     old.write_bytes(b"x" * 10)
-    os.utime(old, (time.time() - 3600,) * 2)  # Windows' clock moves in steps: a file made just now can look newer than "now"
+    # Windows' clock moves in steps: a file made just now can look newer than "now"
+    os.utime(old, (time.time() - 3600,) * 2)
     backup.STATE.update(last_error="disk full", last_error_at=time.time())
     st = backup.status()
     assert st["count"] == 1 and st["last_size"] == 10 and st["last_error"] == "disk full"
