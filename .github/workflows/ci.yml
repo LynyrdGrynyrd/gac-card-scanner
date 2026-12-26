@@ -89,6 +89,7 @@ jobs:
 
   e2e:
     # Playwright (Chromium) against the real app on a free port: first run, scan, review, approve, export; roles; keyboard.
+    # Those three once more in WebKit, Safari's engine: iPhones, iPads and the window of the Mac app use it.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -104,10 +105,14 @@ jobs:
             requirements-dev.txt
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - run: pip install -r requirements.lock.txt -r requirements-dev.txt
-      - name: Chromium for Playwright
-        run: python -m playwright install --with-deps chromium
+      - name: Chromium and WebKit for Playwright
+        run: python -m playwright install --with-deps chromium webkit
       - name: Browser tests
         run: python -m pytest -q -p no:cacheprovider tests/e2e
+      - name: Main flows in WebKit
+        env:
+          GAC_E2E_BROWSER: webkit
+        run: python -m pytest -q -p no:cacheprovider tests/e2e/test_flows.py
 
   docker:
     # The container starts, reads a card, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).

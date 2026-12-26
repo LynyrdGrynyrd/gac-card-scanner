@@ -152,6 +152,14 @@ def test_the_mac_app_says_which_macos_it_needs():
     assert run.index("gac.spec") < run.index("check_min_macos.py") < run.index("make_dmg.sh")
 
 
+def test_ci_tries_safaris_engine_and_a_card_in_the_container():
+    wf = _workflow("ci.yml")[1]
+    webkit = next(st for st in wf["jobs"]["e2e"]["steps"] if (st.get("env") or {}).get("GAC_E2E_BROWSER") == "webkit")
+    assert "tests/e2e/test_flows.py" in webkit["run"] and "chromium webkit" in _run(wf, "e2e")
+    assert "GAC_E2E_BROWSER" in read("tests", "e2e", "conftest.py")
+    assert "tests/docker_restore.sh" in _run(wf, "docker") and "/api/scan" in read("tests", "docker_restore.sh")
+
+
 def test_docker_image_uses_the_lock_and_ships_what_the_app_reads():
     t = code(read("Dockerfile"))
     assert "pip install -r requirements.lock.txt" in t and "requirements.txt" not in t.replace(
