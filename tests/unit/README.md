@@ -7,7 +7,7 @@ index lists, per feature, the files with the most tests for it (by test name; a 
 
 Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see `conftest.py`).
 
-- **Sign-in, sessions, roles, CSRF, security headers:** `test_temporary_password.py` (all), `tests/e2e/test_temporary_password.py`, `test_app.py` (3), `test_audit_p0.py` (3), `test_audit_p1_backend.py` (3), `test_demo.py` (2), `test_r5.py` (2), `test_r6_features.py` (2), `test_r22.py` (1), `test_r23.py` (1)
+- **Sign-in, sessions, roles, CSRF, security headers:** `test_temporary_password.py` (all), `tests/e2e/test_temporary_password.py`, `test_app.py` (3), `test_audit_p0.py` (3), `test_audit_p1_backend.py` (3), `test_demo.py` (2), `test_r5.py` (2), `test_r6_features.py` (2), `test_r22.py` (1), `test_r23.py` (1), `test_protect_signin.py` (all: passwords, sign-out, a changed or deactivated account)
 - **Several cards on one photo or page:** `test_multicard.py` (all), `test_r18.py` (3), `tests/e2e/test_several_cards.py`
 - **Turned, blurred and small photos:** `test_turned_photos.py` (all), `tests/e2e/test_blurred_photo.py`
 - **Uploads, scan jobs, cancel, recovery, PDF/HEIC:** `test_queue_server.py` (38: closing, crashes, PDFs, try again, cancel, turns, the AI line after a restart), `test_r18.py` (11), `test_r20.py` (9), `test_audit_p1_backend.py` (5), `test_frontend_desktop.py` (3), `test_r21.py` (3), `test_r23.py` (3), `test_app.py` (2), `test_audit_p0.py` (2)
