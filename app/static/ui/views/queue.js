@@ -406,7 +406,7 @@ function filtered() {
       inBatch(c, Q.batch) &&
       (!Q.att || c.needs_attention) &&
       (!Q.na || c.needs_admin) &&
-      (!Q.nx || !c.in_mctrade_file) &&
+      (!Q.nx || (!c.in_mctrade_file && !c.business_only)) &&
       (!Q.dup || c.dup) &&
       hit(c),
   );

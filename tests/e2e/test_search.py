@@ -172,23 +172,27 @@ def test_review_queue_clicked_twice_shows_the_cards(cards):
 
 
 def test_a_csv_only_card_is_not_in_an_mc_trade_file(cards, server):
-    """The page's filter goes by the MC Trade file, not by the "exported" mark, which a CSV also sets."""
+    """The page's filter goes by the MC Trade file, not by the "exported" mark, which a CSV also sets. A card that names no
+    person will never be in one, so it is not listed as still to do."""
     page, _ = cards
     c, now, ids = _db(server), time.time(), []
     with c:
-        for i, name in enumerate(("Csvonly", "Filed")):
+        for i, name in enumerate(("Csvonly", "Filed", "")):
             q = "INSERT INTO cards(created,status,engine,raw_text,fields,image,note) VALUES(?,'approved','test','',?,?,'')"
-            f = json.dumps({"first_name": name, "last_name": "Export", "emails": [f"{name.lower()}@export.example"]})
+            who = (
+                {"first_name": name, "last_name": "Export"} if name else {"no_person": True, "company": "Export Bakery"}
+            )
+            f = json.dumps(who | {"emails": [f"{name.lower() or 'shop'}@export.example"]})
             ids.append(c.execute(q, (now + i, f, f"x-{i}.jpg")).lastrowid)
             q = "INSERT INTO card_meta(card_id,batch,batch_label,filename,exported) VALUES(?,'files','files',?,?)"
             c.execute(q, (ids[i], f"x-{i}.jpg", now))
         q = "INSERT INTO exports(ts,username,initials,kind,filter,count,filename,card_ids) VALUES(?,?,?,?,?,?,?,?)"
-        c.execute(q, (now, "admin", "AD", "csv", "approved", 2, "cards.csv", json.dumps(ids)))
-        c.execute(q, (now, "admin", "AD", "xlsx", "approved", 1, "IMPORT-ME_test.xlsx", json.dumps(ids[1:])))
+        c.execute(q, (now, "admin", "AD", "csv", "approved", 3, "cards.csv", json.dumps(ids)))
+        c.execute(q, (now, "admin", "AD", "xlsx", "approved", 1, "IMPORT-ME_test.xlsx", json.dumps(ids[1:2])))
     c.close()
     rows = page.locator("#qBody tr")
     page.goto("/ui#queue?s=approved&batch=files")
-    expect(rows).to_have_count(2)
+    expect(rows).to_have_count(3)
     page.get_by_label("Not in an MC Trade file yet").check()
     expect(rows).to_have_count(1)
     expect(rows.first).to_have_attribute("data-id", str(ids[0]))

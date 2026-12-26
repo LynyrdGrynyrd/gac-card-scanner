@@ -5111,6 +5111,7 @@ def _cards(request, status, batch, archived, q=""):
         m = metas.get(c["id"]) or {}
         # like the export page: a CSV is no MC Trade file, and a card changed since its file must go into another one
         o["in_mctrade_file"] = c["id"] in sent and not m.get("reexport")
+        o["business_only"] = business_only(c["fields"])  # goes in no such file, so it is not still to do
         if batch:  # the page has the whole batch and searches it by itself
             o["search"] = _search_text(c, m)
     if lim > 0:
