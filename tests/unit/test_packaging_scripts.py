@@ -192,7 +192,7 @@ FAKE_GH = """#!/bin/sh
 echo "$*" >>"$STATE/calls"
 for a in "$@"; do case $a in body=*) body=${a#body=} ;; title=*) echo "${a#title=}" >"$STATE/title" ;; esac; done
 case "$*" in
-  *state=open*) [ -f "$STATE/open" ] && echo 7; exit 0 ;;
+  *state=open*) [ -z "$GH_DOWN" ] || exit 1; [ -f "$STATE/open" ] && echo 7; exit 0 ;;
   *state=closed*) rm "$STATE/open" ;;
   */comments*) printf '%s' "$body" >"$STATE/comment" ;;
   *"--jq .body"*) cat "$STATE/open" ;;
@@ -233,8 +233,8 @@ def weekly(tmp_path, main, release, **env):
     env["REPORT"] = rest[: rest.index(f"\n{end}\n")]
     assert name == "report"
     r = run(step("weekly.yml", "report", "Open, update or close the issue"))
-    assert r.returncode == 0, r.stderr
-    return True, (state / "calls").read_text()
+    assert r.returncode == 0 or env.get("GH_DOWN"), r.stderr
+    return r.returncode == 0, (state / "calls").read_text()
 
 
 @needs_shell
@@ -258,6 +258,14 @@ def test_the_weekly_check_does_not_close_the_issue_when_it_could_not_look(tmp_pa
     weekly(tmp_path, "good==2.0\n", "holey==1.0\n")
     worked, out = weekly(tmp_path, "good==2.0\n", "holey==1.0\n", OFFLINE="1")
     assert not worked and "Not checked" in out and (tmp_path / "state" / "open").exists()
+
+
+@needs_shell
+def test_the_weekly_check_opens_no_second_issue_when_it_could_not_look_for_the_first(tmp_path):
+    weekly(tmp_path, "good==2.0\n", "holey==1.0\n")
+    for release in ("holey==1.0\n", "good==2.0\n"):
+        worked, calls = weekly(tmp_path, "good==2.0\n", release, GH_DOWN="1")
+        assert not worked and len(calls.splitlines()) == 1
 
 
 # ---- start.command and start.bat ----

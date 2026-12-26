@@ -72,8 +72,10 @@ jobs:
           TITLE: Known security holes in the packages the scanner uses
         run: |
           issues="repos/$GITHUB_REPOSITORY/issues"
-          number="$(gh api --paginate "$issues?state=open&per_page=100" \
-            --jq '.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]" and .pull_request == null) | .number' | head -n 1)"
+          # not through a pipe: a failed look would count as "no issue", and a second one would be opened
+          numbers="$(gh api --paginate "$issues?state=open&per_page=100" \
+            --jq '.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]" and .pull_request == null) | .number')"
+          number="${numbers%%$'\n'*}"
           if [ -z "$REPORT" ]; then
             [ -n "$number" ] || { echo "Nothing known, no issue open."; exit 0; }
             gh api "$issues/$number/comments" -f body="Nothing is left: closed by the weekly check." --silent
