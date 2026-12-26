@@ -45,7 +45,8 @@ The scanner listens on this computer only and uses plain http there. When `certs
 - `python -m app.make_cert` writes a self-signed pair into `certs/` for this computer's name and addresses. Browsers show a
   warning once. [mkcert](https://github.com/FiloSottile/mkcert) makes a pair without the warning (command in
   `app/make_cert.py`).
-- Docker: create the pair on the host, then uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`.
+- Docker: create the pair on the host, uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`, and on Linux
+  let the container read the key: `sudo chown 10001 certs/key.pem`. Step by step: [HANDOFF.md](../HANDOFF.md#https).
 
 "Scan with phone" does not need this: it opens its own small page on the office network while a pairing is live
 ([PHONE-MODE.md](PHONE-MODE.md)).

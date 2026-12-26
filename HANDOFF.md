@@ -62,6 +62,12 @@ GAC_HOST=0.0.0.0 ./start.command      # or: .venv/bin/uvicorn app.main:app --hos
 docker compose up -d --build     # http://localhost:8765, data in volume gac-data
 docker compose exec scanner python -m app.admin create-admin admin "Admin Name"
 ```
+### HTTPS
+Not needed on one computer, nor for "Scan with phone". When `certs/cert.pem` and `certs/key.pem` exist, `start.command`, `start.bat`, `scripts/serve.sh` and Docker serve https instead of http.
+1. Make the pair in the project folder: `python -m app.make_cert` (browsers warn once; good for 825 days), or with mkcert for no warning (command in `app/make_cert.py`).
+2. Docker: uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`. On Linux the key can only be read by the person who made it, and the container runs as user 10001: `sudo chown 10001 certs/key.pem`. If this is missing, the scanner does not start, and `docker compose logs scanner` says so. It never falls back to http by itself.
+3. Start the scanner again and open `https://localhost:8765`. Nothing renews the pair: make a new one before it runs out, and repeat step 2.
+
 Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hybrid default), `USE_VLM=1` (optional local VLM), `GAC_ALLOW_REMOTE_SETUP=1` (Docker first-run only), `CARD_CROP`, plus:
 - `SURE_CHECK=0`, `READ_CHECK=0`: switch off the rules that mark a doubtful field "Check" (`app/surecheck.py`: the card does not back the value up; `app/readcheck.py`: the text readers disagree). Values are the same either way.
 - `GAC_ALLOWED_HOSTS`: comma-separated extra host names to trust. First-admin setup and the open `/api/scan` API trust loopback clients only when the request's Host is an IP address, `localhost` or this computer's name (DNS-rebinding guard, audit P0-11); add the name here when you reach the scanner through a reverse proxy or a fixed office name. While it is set, or when a request carries a forwarding header, loopback is not trusted at all (a proxy on the same machine makes every visitor look local): `/api/scan` needs a session, and the first admin is created with `python -m app.admin create-admin <username>` or with `GAC_ALLOW_REMOTE_SETUP=1`. A proxy must set these three headers itself (nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme;`): the wrong-password limit and the sign-in log use the visitor's address, and the cross-site check compares host and scheme.
