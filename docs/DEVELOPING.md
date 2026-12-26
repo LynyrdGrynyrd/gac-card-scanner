@@ -126,7 +126,7 @@ There is no live connection to MC Trade: the scanner writes an import file, and 
 | `app/pages.py`, `privacy.py`, `exporting.py`, `audit_log.py`, `admin_files.py` | Parts split out of `ui.py`: pages and photos, delete and retention, exports, audit log, MC Trade files |
 | `app/auth.py`, `app/admin.py` | Accounts, sessions, roles, settings; the same from the command line |
 | `app/pipeline.py` | The one entry point for reading a card photo |
-| `app/ocr.py`, `parser.py`, `qr.py`, `merge.py`, `postfix.py`, `consistency.py`, `plausibility.py`, `surecheck.py`, `boxes.py` | The reading steps: engines, rules, QR contact codes, merging the AI's reading, clean-ups and the "Check" marks, where each field is on the photo |
+| `app/ocr.py`, `parser.py`, `qr.py`, `merge.py`, `postfix.py`, `consistency.py`, `plausibility.py`, `email_evidence.py`, `surecheck.py`, `readcheck.py`, `boxes.py` | The reading steps: engines, rules, QR contact codes, merging the AI's reading, clean-ups and the "Check" marks, where each field is on the photo |
 | `app/reader.py`, `app/formats.py` | Turn uploads (HEIC, PDF, several cards on one sheet) into card photos and read them, in separate processes with memory and time limits |
 | `app/vlm.py`, `app/ai_helper.py` | The optional local AI: asking it, and downloading and running it |
 | `app/phone.py` | "Scan with phone" |
@@ -135,6 +135,8 @@ There is no live connection to MC Trade: the scanner writes an import file, and 
 | `app/mctrade_sync.py`, `app/crm_source.py` | Compare cards with the MC Trade contacts file (`data/existing_contacts.csv` is a fake sample) |
 | `app/backup.py`, `app/updates.py` | Nightly backup; the check for a newer version |
 | `app/restore.py`, `app/recovery.py` | Putting a backup back; that and a new admin password for the desktop app's window |
+| `app/textclean.py`, `jsonio.py`, `bodylimit.py` | What every request goes through: broken characters are removed, and a body that is too large is refused |
+| `app/paths.py`, `app/demo.py` | Where the data folder is and who may open it; demo mode |
 | `app/static/ui/` | The browser part: plain ES modules, no framework, no build step |
 | `packaging/` | Desktop launcher and installers |
 | `tests/`, `bench/` | Tests, generated cards with their right answers, benchmarks |
@@ -188,7 +190,8 @@ Install Faker in the development environment and run `python tests/gen_synth2.py
 that directory's `gt.json` and the directory itself to `bench/eval_bench.py`.
 
 ## Compare OCR engines
-The app uses PP-OCRv4. From a source checkout, `python bench/install_ocr_trial.py` installs PP-OCRv6 small under
+The app uses PP-OCRv4. **PP-OCRv6 small was tried on 36 real cards in November 2026 and rejected** (11 fields fixed, 9 broken, slightly
+more wrong fields without a warning; [OSS-SURVEY.md](../OSS-SURVEY.md)). The trial stays for anyone who wants to measure again. From a source checkout, `python bench/install_ocr_trial.py` installs PP-OCRv6 small under
 `.venv/ocr-v6`, with its own OpenCV, and verifies the three bundled models locally. For the trial, set `OCR_MODEL=v6` and run the
 app or the benchmark with the trial's Python. On macOS or Linux:
 ```bash

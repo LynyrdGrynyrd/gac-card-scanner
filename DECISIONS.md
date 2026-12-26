@@ -16,6 +16,12 @@ The office laptop needs about 3 minutes per card for a read, so a reviewer reach
 
 **Also decided (same day):** `AI_MAX_WAIT` default raised from 30 minutes to 4 hours (14400 s): a 38-card stack needs about 1 h 45 min of reading, so 30 minutes skipped most of it. A skipped card keeps its scanned values.
 
+## 2026-11-20: Stay on the text reader PP-OCRv4 (written down on 2026-12-26)
+
+**Decision (owner):** no switch to PP-OCRv6. The trial (`OCR_MODEL=v6`, docs/DEVELOPING.md) stays for anyone who wants to measure again.
+
+**Why (the same 36 real cards, rules only):** PP-OCRv6 small read 276 of 360 fields right, against 274: 11 fields fixed, 9 broken. Wrong fields without a warning went up from 34 to 36. Most misses on real cards come from the rules, not from the text reader, so the switch is not worth its upkeep. Source: [PR #10](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/10).
+
 ## 2026-11-20 (later): Simplify: no per-field Keep/Undo for AI-filled cards
 
 **Decision (owner):** "Simplify, then merge. Remove the per-field Keep/Undo buttons for AI-filled cards. The AI fills the form, AI-set fields stay marked Check and show the earlier value as plain text; to change one you just edit it. No further review rounds." The project is an experiment: simplicity and low upkeep first.

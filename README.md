@@ -32,9 +32,12 @@ Read these numbers with their limits:
   can repeat the test. Source: [PR #36](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/36).
 - **Other cards can score much lower.** 41 public cards from the US and Canada, old ones among them, scored 67% with an earlier
   version and its AI ([PR #31](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/31)).
-- **Generated test cards score much higher** (97.5% without the AI) and are used only to catch regressions. On 114 sharp photos of 57
-  printed cards from a public set (Stanford Mobile Visual Search, 2010), the scanner alone got 73% of the fields right.
-- **That is why a person approves every card.**
+- **Generated test cards score much higher** and are used only to catch regressions: 97% of the fields on the 48 cards the reading
+  rules were developed on, 90% on 36 others (26 December 2026, without the AI). On 114 sharp photos of 57 printed cards from a public
+  set (Stanford Mobile Visual Search, 2010), the scanner alone got 73% of the fields right, and only 20% of the photos completely
+  right. That was measured with the reading rules of November 2026.
+- **In all of these, a field that is not on the card and stays empty counts as right.**
+- **That is why every card needs a look:** a person compares it with the photo and approves it.
 
 The AI column is newer than version 0.4.15, the latest download in December 2026: there the AI suggests changes, and does not
 fill in the form yet.

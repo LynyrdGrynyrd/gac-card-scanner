@@ -96,9 +96,28 @@ def test_front_page_says_what_goes_online():
 
 
 def test_generated_card_score_is_never_quoted_alone():
-    """97.5% holds for generated cards only; without the figure for photos of printed cards next to it, it misleads."""
-    bullets = [" ".join(b.split()) for b in re.split(r"\n(?=- |\n)", read("README.md")) if "97.5%" in b]
-    assert bullets and all("Generated test cards" in b and "73%" in b for b in bullets)
+    """97% holds for generated cards only; without the figures for photos of printed cards next to it, it misleads."""
+    parts = [" ".join(b.split()) for b in re.split(r"\n(?=- |\n)", read("README.md"))]
+    generated = [b for b in parts if "Generated test cards" in b]
+    assert generated and all("73%" in b and "only 20%" in b for b in generated)
+    assert not [b for b in parts if b not in generated and re.search(r"\b9[5-9](\.\d)?%", b)]
+
+
+def test_accuracy_is_stated_in_one_place():
+    """HANDOFF gave 85% and 93% (26 cards) next to README's 76% and 92% (36 cards). Now README has the figures and the
+    others link to it, so there is one place to correct after the next measurement."""
+    assert "## Results" in read("README.md")
+    limits = read("HANDOFF.md").split("## Known limits", 1)[1].split("\n## ", 1)[0]
+    line = next(ln for ln in limits.splitlines() if "**Accuracy:**" in ln)
+    assert "README.md#results" in line and not re.search(r"\d ?%", line)
+
+
+@pytest.mark.parametrize("page", ["CLAUDE.md", "OSS-SURVEY.md", "docs/DEVELOPING.md", "DECISIONS.md"])
+def test_the_newer_text_reader_is_written_down_as_tried_and_rejected(page):
+    """On 36 real cards it fixed 11 fields and broke 9. The documents still called it the next step."""
+    t = " ".join(read(page).split())
+    assert re.search(r"PP-OCRv6.{0,400}11 (fields )?fixed, 9 broken", t), page
+    assert not re.search(r"adopt(ing)? after a real-card check|not yet adopted", t), page
 
 
 def test_front_page_does_not_promise_a_verified_mc_trade_file():
