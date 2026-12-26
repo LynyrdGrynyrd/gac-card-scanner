@@ -381,6 +381,9 @@ def test_the_app_is_killed_and_started_again(box, monkeypatch):
         AH._proc["p"] = None  # the app was killed: the next one knows nothing about the server
         s = AH.status()
         assert s["leftover"] is True and s["running"] is False
+        # with gigabytes in memory the port of the ended server answers a moment longer than the program can be seen
+        port, late = AH._port_answers, [True] * 3
+        monkeypatch.setattr(AH, "_port_answers", lambda: late.pop() if late else port())
         assert AH.start() is True and answers()
         assert first.wait(5) is not None and [p.poll() is None for p in made] == [False, True]
         assert (box / "api-key").read_text() != key and AH.status()["leftover"] is False
