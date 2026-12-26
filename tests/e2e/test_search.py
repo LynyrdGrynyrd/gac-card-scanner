@@ -96,6 +96,8 @@ def test_one_batch_and_all_batches_find_the_same(cards):
         "quillpost.example": 1,
         "(330) 555-7391": 1,
         "+13305557391": 1,
+        "(330) 555-7391 x204": 1,
+        "330.555.7391 ext. 204": 1,
         "gasket": 1,
         "img_9000": 1,
         f"#{old}": 1,

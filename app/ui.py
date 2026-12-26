@@ -5015,15 +5015,21 @@ def _name_index(cards):
 
 def _search_text(c, m):
     """What the queue's search looks through: every text on the card as name_key writes it (no accents, capitals or
-    punctuation), and its phones as digits only, with the country code. Not from name_key's cache: that would keep the
-    details of a deleted card in memory."""
+    punctuation), and its phones without spaces, with the country code ('13305557391x204'). Not from name_key's cache: that
+    would keep the details of a deleted card in memory."""
     f, words = c["fields"], [c.get("note"), m.get("filename")]
     for k in LABEL:
         if k not in ("name", "note", "phones"):
             words += f[k] if isinstance(f.get(k), list) else [f.get(k)]
     nums = [str(p.get("number") or "").strip() for p in f.get("phones") or []]
-    nums = [("" if n.startswith(("+", "1")) else "1") + re.sub(r"\D", "", n) for n in nums if n]
-    return " ".join([mctrade_sync.name_key.__wrapped__(" ".join(str(w) for w in words if w)), *nums])
+    nums = [("" if n.startswith(("+", "1")) else "1") + re.sub(r"[\W_]", "", n.lower()) for n in nums if n]
+    # an extension is found as x204 and as ext. 204, whichever the card has
+    nums += [f"x{m[1]} ext{m[1]}" for n in nums if (m := re.search(r"[a-z](\d+)$", n))]
+    return " ".join([_search_key(" ".join(str(w) for w in words if w)), *nums])
+
+
+def _search_key(s):
+    return mctrade_sync.name_key.__wrapped__(s.replace("´", ""))  # typed for an apostrophe; NFKD makes it a space
 
 
 def _search(cards, metas, q):
@@ -5031,7 +5037,7 @@ def _search(cards, metas, q):
     n = re.fullmatch(r"(#?)\s*(\d+)", q.strip())
     if n and n[1]:
         return [c for c in cards if str(c["id"]) == n[2]]
-    words = {w for w in map(mctrade_sync.name_key.__wrapped__, q.split()) if w}
+    words = {w for w in map(_search_key, q.split()) if w}
 
     def hit(c):
         t = _search_text(c, metas.get(c["id"]) or {})

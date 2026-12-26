@@ -69,6 +69,9 @@ TYPED = [
     "3305557391",
     "5557391",
     "7946 0991",
+    "(330) 555-7391 x204",
+    "330.555.7391 ext. 204",
+    "330-555-7391x204",
     "img_7741",
     "dovetail",
     "jquillf",
@@ -79,6 +82,24 @@ TYPED = [
 @pytest.mark.parametrize("q", TYPED)
 def test_a_card_is_found_by_anything_on_it(env, zelma, q):
     assert _found(env, q, batch="srch-z") == [zelma]
+
+
+def test_a_phone_is_found_as_the_card_has_it(env):
+    """The extension is part of the number people read off the card or copy from the app."""
+    ways = ["(330) 555-7364 x204", "330.555.7364 ext. 204", "330-555-7364 Ext 204", "+1 330 555 7364 extension 204"]
+    ids = [
+        _card(env, "srch-ext", first_name="Extie", last_name=f"Line{x}", phones=[{"type": "work", "number": n}])
+        for x, n in zip("abcd", ways)
+    ]
+    for q in [*ways[:3], "330-555-7364", "+13305557364", "x204", "ext 204"]:
+        assert _found(env, q, batch="srch-ext") == ids[::-1], q
+    assert _found(env, "330-555-7364 x205", batch="srch-ext") == []
+
+
+def test_an_accent_typed_as_an_apostrophe_is_one(env):
+    ids = [_card(env, "srch-ap", first_name="Nell", last_name=n) for n in ("O’Brackenby", "O´Brackenby")]
+    for q in ("O'Brackenby", "O´Brackenby", "o`brackenby", "obrackenby"):
+        assert _found(env, q, batch="srch-ap") == ids[::-1], q
 
 
 def test_every_word_must_be_on_the_card(env, zelma):
