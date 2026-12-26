@@ -135,6 +135,7 @@ def test_a_reload_during_an_upload_asks_first_and_says_what_is_unsure(new_page):
     expect(page.locator("#clearBatch")).to_be_visible()
     page.reload()
     assert asked == ["beforeunload"]  # nothing is waiting any more: no question
+    jobs.let_go()  # the end of a test waits for every request it holds
 
 
 def test_signing_out_during_an_upload_does_not_ask_twice(new_page):
@@ -150,6 +151,7 @@ def test_signing_out_during_an_upload_does_not_ask_twice(new_page):
     page.locator("#logout").click()
     expect(page).to_have_url(re.compile("/login"))
     assert asked == []
+    jobs.let_go()  # as above
 
 
 def _origin(page):
