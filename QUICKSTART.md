@@ -19,11 +19,11 @@ The Card Scanner turns photos of business cards into a contact list you can chec
 
 ![First-time setup](app/static/ui/help-img/00_first_time_setup.webp)
 
-4. Go to **Admin → Reviewers** and add an account for each person on the data team. Give each person their username and temporary password; they choose their own password at first sign-in.
+4. Go to **Admin → Reviewers** and add an account for each person on the data team. Give each person their username and temporary password; they choose their own password at first sign-in. Create **at least two admins**, so one can reset the other's password.
 
 **Other ways to run it** (for IT; most offices don't need them): from the source code with `start.command` (Mac) / `start.bat` (Windows), which need Python 3.12 and Tesseract installed, or with Docker. See docs/DEVELOPING.md ("Run from source", "Run with Docker"). Then the scanner is at **http://localhost:8765** in your browser, and the black window must stay open while you work.
 
-Backups: while it runs, the app makes a backup every night (or about 10 minutes after it starts, if it missed one) into a folder next to its data folder (Windows: `%LOCALAPPDATA%\GAC Card Scanner Backups`; Mac: `~/Library/Application Support/GAC Card Scanner Backups`). Copy that folder to another drive now and then.
+Backups: while it runs, the app makes a backup every night (or about 10 minutes after it starts, if it missed one) into a folder next to its data folder (Windows: `%LOCALAPPDATA%\GAC Card Scanner Backups`; Mac: `~/Library/Application Support/GAC Card Scanner Backups`). Copy that folder to another drive now and then. To put a backup back, choose **File → Backups and passwords** in the menu of the scanner window.
 
 ## 2. Scan cards (anyone with an account)
 
@@ -65,5 +65,6 @@ Open **Scan cards → More → Scan with phone** and scan the QR code with a pho
 
 ## Help
 - **Forgot password:** ask an admin (Admin → Reviewers → Reset password).
-- **Nobody can sign in:** see "Locked out" in DATA-TEAM-GUIDE.md.
+- **No admin can sign in:** on the scanner computer, choose **File → Backups and passwords** in the menu of the scanner window. (Docker or source code: "Locked out" in DATA-TEAM-GUIDE.md.)
+- **New version:** **Admin → Settings** says when there is one. Close the scanner, download the installer and install it as in part 1. Your cards and settings stay.
 - **Something looks wrong:** take a screenshot and note the card number (#).

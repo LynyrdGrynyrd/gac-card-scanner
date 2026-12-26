@@ -87,12 +87,13 @@ The installers are not code-signed yet, so Windows and macOS warn you the first 
 - **Your data** is in `%LOCALAPPDATA%\GAC Card Scanner` (Windows) or `~/Library/Application Support/GAC Card Scanner` (Mac);
   **File → Open data folder** shows it. Uninstalling the app keeps it: delete that folder and the `GAC Card Scanner Backups` folder next to it to
   remove the cards too.
+- **File → Backups and passwords** puts a backup back, and gives an admin a new password when no admin can sign in.
 - **File → Open in browser** opens the same scanner in your normal browser, for printing or if the window misbehaves.
 - Guides for the people who use it: [QUICKSTART.md](QUICKSTART.md) and [DATA-TEAM-GUIDE.md](DATA-TEAM-GUIDE.md).
 
 ## Privacy
 - **Card photos and contact details stay on the computer that runs the scanner.** No online text reading, no usage statistics.
-- **What does go online:** when it starts, the app asks GitHub whether there is a newer version (an admin can turn this off). If an admin
+- **What does go online:** when it starts and once a day, the app asks GitHub whether there is a newer version (an admin can turn this off). If an admin
   downloads the AI helper, it comes from GitHub and Hugging Face. Neither sends any card data.
 - **Photos of approved and rejected cards, and the stored copies of exports, are deleted after 30 days** (an admin can change this). An
   admin can delete a card for good when someone asks. Details: [PRIVACY-NOTE.md](PRIVACY-NOTE.md).

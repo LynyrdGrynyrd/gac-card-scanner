@@ -127,3 +127,12 @@ def test_settings_name_a_new_version(new_page):
     )
     expect(line.get_by_role("link")).to_have_attribute("href", url)
     expect(page.locator("#updBanner")).to_be_hidden()  # no pop-up
+
+
+def test_the_sign_in_page_leads_to_the_way_out(new_page):
+    signed_in_admin(new_page)
+    page = new_page()
+    page.goto("/login")
+    page.get_by_role("link", name="No admin can sign in?").click()
+    expect(page.locator("#locked-out")).to_be_in_viewport()
+    expect(page.locator("#locked-out")).to_contain_text("File → Backups and passwords")

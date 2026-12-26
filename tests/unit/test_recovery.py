@@ -415,3 +415,19 @@ def test_settings_can_say_when_the_check_did_not_work(env, monkeypatch):
     assert u["checked"] is False and u["update_available"] is False
     monkeypatch.setattr(updates, "STATE", dict.fromkeys(updates.STATE) | {"checked": 5.0, "latest": "v0.0.1"})
     assert env["adm"].get("/api/update").json()["checked"] is True
+
+
+# ---------------------------------------------------------------- the guides
+@pytest.mark.parametrize(
+    "p",
+    ["app/static/ui/help-admin.html", "DATA-TEAM-GUIDE.md", "docs/GO-LIVE-CHECKLIST.md", "HANDOFF.md", "QUICKSTART.md"],
+)
+def test_the_guides_name_the_way_that_exists_in_each_installation(p):
+    """The admin guide sent people with the desktop app to a script and a command it doesn't have."""
+    text = " ".join(re.sub(r"<[^>]+>|\*\*|`", "", read(*p.split("/"))).replace("&gt;", ">").split())
+    assert "File > Backups and passwords" in text or "File → Backups and passwords" in text
+
+
+def test_the_guides_ask_for_two_admins():
+    for p in (("app", "static", "ui", "help-admin.html"), ("docs", "GO-LIVE-CHECKLIST.md"), ("QUICKSTART.md",)):
+        assert re.search(r"at least two admins", read(*p), re.I), p
