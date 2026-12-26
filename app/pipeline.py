@@ -2,7 +2,7 @@
 Stages: QR/vCard decode -> hybrid OCR (PP-OCR det + Tesseract rec) -> rule parser -> optional local VLM merge."""
 
 import difflib, json, os, re
-from . import email_evidence, ocr, parser, qr, surecheck
+from . import email_evidence, formats, ocr, parser, qr, surecheck
 
 FIX_KEYS = ("title", "company", "emails", "phones", "website", "address")
 
@@ -86,6 +86,9 @@ def mark_read_changes(f, text):
 
 def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     r = ocr.run_ocr(data, engine)
+    photo = r.get("photo") or {}  # how the photo was taken: turned (degrees clockwise to upright)
+    if photo.get("turn"):  # the crop, the QR code and the AI get the upright photo, as it is stored (ui.ingest)
+        data = formats.turned(data, photo["turn"])
     lines0 = r.get("lines")  # v0.4: full-frame lines (the crop pass has other coordinates)
     f = parser.from_vlm(r["structured"]) if "structured" in r else parser.parse(r["text"], r.get("lines"))
     crop_lines, cropped, filled = [], None, {}
@@ -196,4 +199,6 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         f["boxes"] = boxes.locate(f, lines0)  # v0.4 tap-to-zoom (display only)
     except Exception:
         f["boxes"] = {}
+    if photo:
+        f["photo"] = photo
     return {"engine": r["engine"], "text": r["text"], "fields": f}

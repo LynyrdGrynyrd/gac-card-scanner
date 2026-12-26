@@ -78,6 +78,14 @@ def heif_to_jpeg(data: bytes, max_pixels=60_000_000) -> bytes:
     return to_jpeg(im)
 
 
+def turned(data: bytes, degrees: int) -> bytes:
+    """The photo turned clockwise by 90, 180 or 270 degrees, on top of the direction the camera stored, as JPEG."""
+    from PIL import Image, ImageOps
+
+    im = ImageOps.exif_transpose(Image.open(io.BytesIO(data), formats=RASTER))
+    return to_jpeg(im.rotate(-degrees, expand=True))
+
+
 def page_scale(w, h, dpi=PDF_DPI):
     """Render scale for a page of w x h points: dpi/72, lowered so the page stays under PAGE_MAX_PIXELS / PAGE_MAX_SIDE."""
     scale = dpi / 72

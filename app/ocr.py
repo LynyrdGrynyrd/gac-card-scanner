@@ -5,6 +5,7 @@ from PIL import Image, ImageOps, ImageFilter
 import pytesseract
 import subprocess
 from functools import lru_cache
+from statistics import median
 
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")  # tesseract: no thread oversubscription (QA P4)
 
@@ -269,6 +270,7 @@ def _line_crops(rgb, detections):
             hm=h,
             ym=int(ys.min()),
             alt=txt,
+            quad=q,
         )
         yield segment, Image.fromarray(g)
 
@@ -305,6 +307,46 @@ def _recognize_lines(batch):
         for (line, _), text in zip(retries, _read_batch([im for _, im in retries]), strict=True):
             line["reread"] = text
     return out
+
+
+def _agree(lines):
+    """Do the two readers read about the same? PP-OCR reads a turned line all the same, Tesseract doesn't."""
+    return median(l["sim"] for l in lines) >= 0.5
+
+
+def _upside_down(img, lines):
+    """Turns the longest lines over and reads them with Tesseract: two more of them than now have to fit PP-OCR's text,
+    because a wrong turn is worse than none (a blurred or a Japanese card fits neither way)."""
+    import numpy as np
+    from difflib import SequenceMatcher
+
+    latin = [l for l in lines if len(_nospace(l["alt"])) >= 4]  # Tesseract reads no other letters here
+    longest = sorted(latin, key=lambda l: -len(_nospace(l["alt"])))[:5]
+    # the same box, with the opposite corner as its top left
+    crops = _line_crops(np.array(img), [(np.roll(l["quad"], 2, axis=0), l["alt"], 0) for l in longest])
+    texts = _read_batch([im for _, im in crops])
+    fits = [SequenceMatcher(None, _nospace(t), _nospace(l["alt"])).ratio() for t, l in zip(texts, longest, strict=True)]
+    return sum(x >= 0.6 for x in fits) >= sum(l["sim"] >= 0.6 for l in longest) + 2
+
+
+def find_turn(img, lines):
+    """(degrees clockwise that make the text upright, the turned photo, its lines). An upright photo costs nothing."""
+    if len(lines) < 3:
+        return 0, img, lines
+    if median(l["h"] / max(1, l["x1"] - l["x"]) for l in lines) > 1.5:
+        # sideways. The corners of tilted boxes come in another order then: the readers agree on some of those, on others
+        # they can't. So it is turned and read before anything is compared
+        side = img.rotate(-90, expand=True)
+        read = hybrid_segments(side)
+        if len(read) >= 3 and _agree(read):
+            return 90, side, read
+        turn = 270 if len(read) >= 3 and _upside_down(side, read) else 0
+    else:
+        turn = 180 if not _agree(lines) and _upside_down(img, lines) else 0
+    if turn:  # read again: the order of the lines and the columns are worked out from an upright page
+        img = img.rotate(-turn, expand=True)
+        lines = hybrid_segments(img)
+    return turn, img, lines
 
 
 def hybrid_segments(img):
@@ -454,11 +496,14 @@ def hybrid_ocr(data: bytes, crop=False):
     if max(img.size) < T:
         s = T / max(img.size)
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
-    return _finish(
+    lines = hybrid_segments(img)
+    turn, img, lines = (0, img, lines) if crop else find_turn(img, lines)  # the photo is cropped after it was turned
+    r = _finish(
         img,
-        arrange(hybrid_segments(img), img, reocr=False),
+        arrange(lines, img, reocr=False),
         "ppocr-v6+tesseract" if _model() == "v6" else "ppocr+tesseract",
     )
+    return r | {"photo": {"turn": turn} if turn else {}}
 
 
 def tesseract_ocr(data: bytes):

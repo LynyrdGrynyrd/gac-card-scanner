@@ -1,0 +1,187 @@
+"""A card photographed sideways or upside down is read and saved upright. Generated cards (invented people) only."""
+
+import hashlib, io, json, os, sys
+import numpy as np
+import pytest
+from PIL import Image, ImageChops, ImageDraw, ImageStat
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "r18"))
+import gen_r18 as G
+from app import formats, ocr, pipeline
+
+CARDS = os.path.join(os.path.dirname(__file__), "..", "cards")
+VALUES = ("first_name", "last_name", "title", "company", "emails", "phones", "website", "address")
+
+
+def _open(name="card1_left.jpg"):
+    with Image.open(os.path.join(CARDS, name)) as im:
+        return im.convert("RGB")
+
+
+def _jpg(im, **kw):
+    b = io.BytesIO()
+    im.save(b, "JPEG", quality=92, **kw)
+    return b.getvalue()
+
+
+def _values(f):
+    return {k: f.get(k) for k in VALUES}
+
+
+def _same_picture(a, b):
+    """Two pictures of the same card the same way up (a JPEG saved again differs a little)"""
+    if a.size != b.size:
+        return False
+    a, b = (x.convert("L").resize((200, 200)) for x in (a, b))
+    return ImageStat.Stat(ImageChops.difference(a, b)).mean[0] < 4
+
+
+@pytest.fixture(scope="module")
+def upright():
+    return pipeline.scan(_jpg(_open()), use_vlm=False)["fields"]
+
+
+def _saved(ui, cid, key="image"):
+    name = (ui.store.get(cid) if key == "image" else ui.meta(cid))[key]
+    with Image.open(os.path.join(ui.UP, name)) as im:
+        return im.convert("RGB")
+
+
+# ---------------------------------------------------------------- turned
+@pytest.mark.parametrize("turn", [90, 180, 270])
+def test_a_turned_card_is_read_and_saved_upright(env, upright, turn):
+    ui = env["ui"]
+    im = _open()
+    data = _jpg(im.rotate(turn, expand=True))  # counter-clockwise, so this is also how far it has to be turned back
+    sha = hashlib.sha256(data).hexdigest()
+    cid = ui.ingest(data, None, ".jpg", meta_kw={"batch": f"turned{turn}", "sha256": sha})[0]
+    f = ui.store.get(cid)["fields"]
+    assert _values(f) == _values(upright)
+    assert f["photo"] == {"turn": turn}
+    assert _same_picture(_saved(ui, cid), im)
+    assert ui.meta(cid)["sha256"] == sha  # of the file that was sent, so sending it again is still noticed
+    x, y, w, h = f["boxes"]["emails.0"]
+    ex, ey, ew, eh = upright["boxes"]["emails.0"]
+    assert abs(x - ex) < 0.03 and abs(y - ey) < 0.03 and abs(w - ew) < 0.05  # the zoom shows the right place
+
+
+def test_the_direction_the_camera_stored_is_followed_first(env):
+    """The phone says "turn me", but it lay flat on the table and guessed wrong: the card is still upside down. A PNG is
+    saved as JPEG, under a name that says so."""
+    ui, im = env["ui"], G.card(1)
+    ex = Image.Exif()
+    ex[0x0112] = 6  # turn 90 clockwise to see it
+    wrong = im.rotate(180).rotate(90, expand=True)
+    cid = ui.ingest(_jpg(wrong, exif=ex.tobytes()), None, ".jpg", meta_kw={"batch": "turned-exif"})[0]
+    assert ui.store.get(cid)["fields"]["photo"] == {"turn": 180} and _same_picture(_saved(ui, cid), im)
+    b = io.BytesIO()
+    im.rotate(180).save(b, "PNG")
+    cid = ui.ingest(b.getvalue(), None, ".png", meta_kw={"batch": "turned-png"})[0]
+    name = ui.store.get(cid)["image"]
+    assert name.endswith(".jpg") and _same_picture(_saved(ui, cid), im)
+    with open(os.path.join(ui.UP, name), "rb") as fh:
+        assert formats.is_jpeg(fh.read(8))
+
+
+def _portrait():
+    im = Image.new("RGB", (600, 1050), "white")
+    d = ImageDraw.Draw(im)
+    rows = ("Avery Testwell", "Operations Manager", "Example Widgets LLC", "avery@example.com", "330-555-0101")
+    for k, t in enumerate(rows):
+        d.text((50, 200 + 120 * k), t, fill=(20, 20, 30), font=G._font(44))
+    return im
+
+
+def test_a_sideways_card_that_is_also_tilted():
+    """The corners of its text boxes come in another order, and both readers read most lines although it lies on its side"""
+    im = Image.new("RGB", (1400, 1000), (122, 88, 62))
+    im.paste(G.card(5), (175, 200))
+    im = im.rotate(8, fillcolor=(122, 88, 62)).rotate(90, expand=True)
+    f = pipeline.scan(_jpg(im), use_vlm=False)["fields"]
+    assert f["photo"] == {"turn": 90} and f["emails"] == ["tfixture@example.com"]
+
+
+@pytest.mark.parametrize("im", [G.card(0), _portrait()], ids=["landscape", "portrait"])
+def test_an_upright_card_is_not_turned_and_not_read_twice(monkeypatch, im):
+    reads = []
+    real = ocr.hybrid_segments
+    monkeypatch.setattr(ocr, "hybrid_segments", lambda i: reads.append(i.size) or real(i))
+    monkeypatch.setattr(ocr, "_upside_down", lambda *a: pytest.fail("an upright card costs no extra reading"))
+    assert ocr.hybrid_ocr(_jpg(im))["photo"] == {} and len(reads) == 1
+
+
+@pytest.mark.parametrize("tall", [False, True])
+@pytest.mark.parametrize("printed,seen", [("見本商事 info@example.jp", "|: RA ~ iy"), ("見本商事株式会社", "")])
+def test_no_clear_winner_means_no_turn(monkeypatch, tall, printed, seen):
+    """A Japanese card, also one written from top to bottom: Tesseract reads it neither way up."""
+    im = Image.new("RGB", (400, 400), "white")
+    w, h = (30, 300) if tall else (300, 30)
+    quads = [[(x, 10), (x + w, 10), (x + w, 10 + h), (x, 10 + h)] for x in (10, 30, 50, 70)]
+    lines = [s | {"sim": 0.1} for s, _ in ocr._line_crops(np.array(im), [(q, printed, 0.9) for q in quads])]
+    monkeypatch.setattr(ocr, "_read_batch", lambda images: [seen] * len(images))
+    monkeypatch.setattr(ocr, "hybrid_segments", lambda i: lines)
+    assert ocr.find_turn(im, lines) == (0, im, lines)
+
+
+def test_the_back_photo_is_saved_upright_too(env):
+    ui, back = env["ui"], G.card(6)
+    cid = ui.store.add("t", "Una Back", {"first_name": "Una", "last_name": "Back", "confidence": {}}, "x.jpg")
+    ui.set_meta(cid, batch="turned-back")
+    r = ui.attach_back(cid, _jpg(back.rotate(180)), ".png", "RR", confirm_other_person=True)
+    assert "card" in r, r
+    assert ui.meta(cid)["back_image"].endswith("_back.jpg") and _same_picture(_saved(ui, cid, "back_image"), back)
+
+
+def test_a_turned_sheet_of_cards(env):
+    """Cut up: every card is turned on its own. Not cut up (two white cards on white): still flagged as more than one."""
+    pg = Image.new("RGB", (2550, 1700), (252, 252, 250))
+    for k in range(4):
+        pg.paste(G.card(k), (150 + (k % 2) * 1200, 100 + (k // 2) * 760))
+    parts = formats.expand(_jpg(pg.rotate(180)), "sheet.jpg")
+    assert len(parts) == 4
+    names = set()
+    for data, _ in parts:
+        f = pipeline.scan(data, use_vlm=False)["fields"]
+        assert f["photo"] == {"turn": 180}
+        names.add(f["first_name"])
+    assert names == {p[0].split()[0] for p in G.PEOPLE[:4]}
+
+    from app.consistency import several_cards
+    from test_multicard import _page, _white
+
+    mixed = _page([_white(1), _white(3)]).crop((0, 0, 2550, 900)).rotate(180)
+    r = pipeline.scan(_jpg(mixed), use_vlm=False)
+    assert r["fields"]["photo"]["turn"] == 180 and several_cards(r["fields"], r["text"])
+
+
+def test_an_ai_reading_keeps_what_the_photo_was_like(env, monkeypatch):
+    """The AI's answer replaces the whole set of fields, and the saved photo is upright by then."""
+    from test_aifill import stub
+
+    ui = env["ui"]
+    cid = ui.ingest(_jpg(G.card(4).rotate(180)), None, ".jpg", meta_kw={"batch": "turned-ai"})[0]
+    f = ui.store.get(cid)["fields"]
+    assert f["photo"] == {"turn": 180}
+    keys = ("first_name", "last_name", "company", "emails", "website", "address")
+    answer = {k: f.get(k) or ([] if k == "emails" else "") for k in keys} | {"title": "Chief Financial Officer"}
+    answer["phones"] = [{"type": p["type"], "number": p["number"]} for p in f["phones"]]
+    stub(monkeypatch, ui, answer)
+    ui._ai_run(cid, ["read"])
+    assert json.loads(ui.meta(cid)["ai_detail"]).get("applied")
+    g = ui.store.get(cid)["fields"]
+    assert g["photo"] == {"turn": 180} and g["boxes"]
+    hist = [
+        json.loads(d)
+        for (d,) in ui.db().execute("SELECT detail FROM card_history WHERE card_id=? AND action='ai_checked'", (cid,))
+    ]
+    assert "photo" not in hist[0]["changed"]
+
+    # a card from before photos were saved upright: its photo stays as it is, so no box may point into it
+    old = ui.ingest(_jpg(G.card(4)), None, ".jpg", meta_kw={"batch": "turned-ai"})[0]
+    p = os.path.join(ui.UP, ui.store.get(old)["image"])
+    with open(p, "wb") as fh:
+        fh.write(_jpg(G.card(4).rotate(180)))
+    ui._ai_run(old, ["read"])
+    assert json.loads(ui.meta(old)["ai_detail"]).get("applied")
+    g = ui.store.get(old)["fields"]
+    assert g["boxes"] == {} and "photo" not in g

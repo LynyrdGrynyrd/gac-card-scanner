@@ -2608,7 +2608,7 @@ def _job_card(jid):
 def ingest(data, engine, ext, jid=None, meta_kw=None, who=None, detail=None):
     """Image -> card using the shared pipeline (QR/vCard decode + OCR + parser). Returns (card_id, field_sources).
     who, detail: the card's 'scanned' history line, saved together with the card."""
-    from . import qr
+    from . import formats, qr
 
     r = scan_limited(
         data,
@@ -2617,6 +2617,8 @@ def ingest(data, engine, ext, jid=None, meta_kw=None, who=None, detail=None):
         **({"key": jid} if jid else {}),
     )
     f = r["fields"]
+    if turn := (f.get("photo") or {}).get("turn"):  # saved upright: the field boxes, the zoom and later AI reads fit it
+        data, ext = formats.turned(data, turn), ".jpg"
     src = {}
     qrv = None
     if (f.get("sources") or {}).get("qr"):
@@ -4251,6 +4253,7 @@ _AI_META = (
     "vlm_fields",
     "auto_fixed",
     "boxes",
+    "photo",
 )  # what pipeline.scan computes ABOUT the values
 
 
@@ -4272,6 +4275,12 @@ def _ai_apply(cid, c, r, why, secs, read=None):
     for k in ("address", "other_address"):
         if isinstance(g.get(k), str):
             g[k] = re.sub(r"\s*[\r\n]+\s*", ", ", g[k]).strip(" ,")
+    # what the first reading found out about the photo stays: the photo it saved is upright, so this one saw no turn
+    photo = g.pop("photo", None) or {}
+    if photo.pop("turn", None):
+        g["boxes"] = {}  # a card from before photos were saved upright: read turned, but its photo stays as it is
+    if f.get("photo") or photo:
+        g["photo"] = f.get("photo") or photo
     changed = {
         k: {"from": f.get(k), "to": g.get(k)}
         for k in QR_KEYS + ("credentials", "other_address")
@@ -5353,6 +5362,7 @@ def _apply_fields(f, body_fields):
             "sources",
             "boxes",
             "auto_fixed",
+            "photo",
         ):
             continue  # v0.4: boxes come from OCR only
         if k in ("emails", "social"):
@@ -6451,6 +6461,8 @@ async def add_back(cid: CardId, request: Request, image: UploadFile = File(...),
 
 def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None):
     """Reads a back-of-card photo and fills gaps on card cid. Returns a dict, or (error_body, status) on refusal."""
+    from . import formats
+
     c = store.get(cid)
     if not c:
         return BACK_GONE
@@ -6473,6 +6485,8 @@ def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None)
             },
             409,
         )
+    if turn := (b0.get("photo") or {}).get("turn"):  # saved upright, like the front (ingest)
+        data, ext = formats.turned(data, turn), ".jpg"
     name = uuid.uuid4().hex + "_back" + (ext if ext in (".jpg", ".jpeg", ".png", ".webp") else ".jpg")
     with open(os.path.join(UP, name), "wb") as fh:
         fh.write(data)
