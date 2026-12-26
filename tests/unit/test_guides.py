@@ -118,6 +118,17 @@ def test_the_privacy_note_does_not_call_phone_scanning_https():
     assert "HTTPS" not in text and "Scan with phone" in text and "not encrypted" in text
 
 
+def test_the_ai_model_may_be_used_by_the_chamber():
+    """start-ai-checker.command still offered Qwen2.5-VL-3B, whose licence forbids commercial use, and three texts named it.
+    The two start files use the model the app downloads (Apache-2.0)."""
+    from app import ai_helper
+
+    for p in ("start-ai-checker.command", "start-ai-checker.bat", "HANDOFF.md"):
+        assert ai_helper.MODEL[0] in read(p) and ai_helper.MMPROJ[0] in read(p), p
+    for p in ("start-ai-checker.command", "start-ai-checker.bat", "HANDOFF.md", "THIRD-PARTY-NOTICES.md"):
+        assert not re.search(r"qwen ?2\.?5|GAC_VLM", read(p), re.I), p
+
+
 def test_sign_out_phone_and_ai_times():
     guide = flat("DATA-TEAM-GUIDE.md")
     assert auth.idle_minutes() == 30 and "30 minutes" in guide and "12 hours" not in guide
