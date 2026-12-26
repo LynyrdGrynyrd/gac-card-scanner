@@ -207,3 +207,43 @@ def test_an_export_whose_answer_is_lost_points_to_the_file(new_page, server, bro
         with page.expect_download() as dl:
             first.get_by_role("link", name="Download").click()
         assert "Colby" in open(dl.value.path(), encoding="utf-8-sig").read()
+
+
+# ---------------------------------------------------------------- sign-out and Undo
+def test_a_failed_sign_out_says_so_and_keeps_the_page_safe(new_page, server):
+    page = signed_in_admin(new_page)
+    (a,) = _cards(page, server, "E2E sign out", _person("Quin", "Harper", 95))
+    busy = '{"error": "The database is busy."}'
+    page.route(
+        "**/api/auth/logout", lambda r: r.fulfill(status=400, content_type="application/json", body=busy)
+    )  # a 5xx is a console error, which no browser test may leave behind
+    page.locator("#title").fill("Founder")
+    page.wait_for_timeout(600)
+    page.locator("#logout").click()
+    page.locator("#dlg[open]").get_by_role("button", name="Sign out").click()
+    expect(page.locator("#toast")).to_contain_text("You are still signed in. Try again.")
+    assert page.evaluate("id => Object.keys(localStorage).some(k => k.endsWith('-' + id))", a)  # the draft is back
+    page.goto("/ui#upload")
+    expect(page.locator("#dlg[open]").get_by_role("heading")).to_have_text(f"Leave card #{a}?")
+    page.locator("#dlg[open]").get_by_role("button", name="Leave").click()
+    # the same from the question on the Scan page
+    page.evaluate("() => { delete sessionStorage.whoSigned; delete sessionStorage.whoOk }")
+    page.locator("#fPhotos").set_input_files(os.path.join(CARDS, FIVE[0]))
+    page.locator("#dlg[open]").get_by_role("button", name="No, sign out so I can sign in").click()
+    expect(page.locator("#toast")).to_contain_text("You are still signed in. Try again.")
+    assert page.url.endswith("#upload")
+
+
+def test_undo_on_the_export_page_undoes_what_the_button_names(new_page, server):
+    adm = signed_in_admin(new_page)
+    page = _reviewer(adm, new_page, user="wanda25")
+    (old,) = _cards(page, server, "E2E undo older", _person("Rolf", "Ibsen", 97), show=False)
+    _cards(page, server, "E2E undo newer", _person("Sven", "Jarvis", 98), show=False)
+    _open(page, old)
+    page.locator("#bApprove").click()
+    _status(page, old, "approved")
+    expect(page.locator("#undoBtn")).to_contain_text(f"#{old}")
+    page.locator("nav").get_by_role("link", name="Export").click()
+    expect(page.locator("#v-export")).to_be_visible()
+    page.locator("#undoBtn").click()
+    _status(page, old, "pending")
