@@ -2,7 +2,7 @@
 
 import io, re, csv, json, datetime
 from fastapi.responses import JSONResponse, Response
-from . import auth
+from . import auth, textclean
 from . import ui as U
 
 
@@ -101,7 +101,8 @@ def _audit_text(action, frm, to, d):
     if action == "edited":
         return "edited " + ", ".join(
             f"{U.LABEL.get(k, k)}: “{_fmtv(v.get('from'))}” → “{_fmtv(v.get('to'))}”"
-            for k, v in d.items()
+            # email and phone first: the line is cut on screen, and those say where a contact now leads
+            for k, v in sorted(d.items(), key=lambda kv: kv[0] not in ("emails", "phones"))
             if isinstance(v, dict)
         )
     if action == "scanned":
@@ -221,6 +222,7 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
                 "ts": r["ts"],
                 "who": r["reviewer"] or "system",
                 "what": U.clip(txt, 240),
+                "full": txt,
                 "card": r["card_id"],
                 "kind": "card",
             }
@@ -256,11 +258,13 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
         )  # round 11: each card once (manager-r10)
         if kind == "account" and ev.startswith("export ("):
             kind = "export"  # v0.4.9 (mctrade-admin #8): the nothing-new row is an export row
+        from_ = f" (from {r['ip']})" if r["ip"] else ""
         rows.append(
             {
                 "ts": r["ts"],
                 "who": r["username"],
-                "what": U.clip(ev, 300) + (f" (from {r['ip']})" if r["ip"] else ""),
+                "what": U.clip(ev, 300) + from_,
+                "full": ev + from_,
                 "card": ids_[0] if ids_ else None,
                 "cards": ids_,
                 "kind": kind,
@@ -290,7 +294,10 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
             {"ts": r["undone"], "who": r["username"], "what": f"undo: {r['label']}", "card": None, "kind": "undo"}
         )
     rows.sort(key=lambda x: -x["ts"])
+    # 2026-12: the whole line is searched and downloaded; only the screen shows it cut (an email changed together with two long
+    # values was in neither)
     for r in rows:
+        r["full"] = r.get("full") or r["what"]
         r["who"] = _w(r["who"])
         r["initials"] = _u2i.get(r["who"], "")
     if q:
@@ -304,7 +311,7 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
                 + " "
                 + str(r.get("initials") or "")
                 + " "
-                + r["what"]
+                + r["full"]
                 + " #"
                 + str(r["card"])
                 + "".join(f" #{i}" for i in (r.get("cards") or []))
@@ -317,18 +324,23 @@ def audit(q: str = "", limit: int = 500, fmt: str = "json"):
         w.writerow(["time", "who", "initials", "type", "card", "what"])
         for r in rows:
             w.writerow(
-                [
+                U.safe_cell(x)  # every column: not only "what" can hold text that somebody typed
+                for x in (
                     U._when(r["ts"]),
                     r["who"],
                     r.get("initials") or "",
                     r["kind"],
                     " ".join(f"#{i}" for i in (r.get("cards") or ([r["card"]] if r["card"] else []))),
-                    U.safe_cell(r["what"]),
-                ]
+                    r["full"],
+                )
             )
         return Response(
-            b.getvalue(),
+            textclean.mend(b.getvalue()),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="GAC-scanner-audit-{datetime.date.today()}.csv"'},
         )
+    for r in rows:
+        full = r.pop("full")
+        if q and q.lower() not in r["what"].lower() and q.lower() in full.lower():
+            r["what"] = full  # found in the part that is cut: show all of it, or the hit looks like a mistake
     return rows

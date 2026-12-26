@@ -20,11 +20,12 @@ flowchart LR
 | File | Purpose | Owner notes |
 |---|---|---|
 | `app/main.py` | FastAPI app, legacy server-rendered pages (now shadowed by redirects), `/api/scan` (JSON contract, OCR in threadpool) | registers `auth.router`, `ui.router` **before** legacy routes, and the auth middleware |
-| `app/auth.py` | users (PBKDF2-SHA256, 310k iterations), sessions (random token, SHA-256 stored, 12 h sliding), roles, settings, auth_log, first-run setup | setup allowed only from loopback unless `GAC_ALLOW_REMOTE_SETUP=1` |
+| `app/auth.py` | users (PBKDF2-SHA256, 310k iterations), sessions (random token, SHA-256 stored, 12 h sliding), roles, settings, auth_log, first-run setup | setup allowed only from loopback (not through a proxy) unless `GAC_ALLOW_REMOTE_SETUP=1` |
 | `app/admin.py` | CLI: `python -m app.admin create-admin|reset-password|list` | for lockouts / Docker |
 | `app/ui.py` | all /ui JSON APIs: async scan jobs, cards, validation, `attention()`, duplicates (CRM sample + in-queue + photo hash), bulk, archive, **undo** (row snapshots in `actions`), exports + history, retention purge, audit | single source of truth for "needs attention" |
 | `app/static/ui/` | `index.html`, `main.js` + ES modules in `core/`, `ui/`, `views/` (no framework, no build step), `ui.css`, `login.html`, `privacy.html` | |
 | `app/pipeline.py`, `ocr.py`, `parser.py`, `qr.py`, `vlm.py`, `merge.py` | recognition pipeline | owned by the accuracy work; UI only calls `pipeline.scan()` and `qr.decode/parse_vcard` (for per-field source) |
+| `app/textclean.py`, `jsonio.py` | control and broken characters are removed from requests, QR codes, AI answers, stored cards and exports | a new router that takes text uses `route_class=jsonio.CleanText` |
 | `app/store.py`, `export.py`, `mctrade_sync.py` | card table, CSV/vCard, duplicate scoring | `mctrade_sync.match()` is reused for in-queue duplicates |
 | `app/make_cert.py` | self-signed HTTPS cert with LAN IP SANs | |
 
@@ -37,11 +38,11 @@ flowchart LR
 - `users`, `sessions`, `settings` (image_retention_days, export_retention_days, retention_enabled), `auth_log`.
 
 ### Key rules (server-enforced; the UI only mirrors them)
-- Every request except `/login`, `/setup`, `/static/*`, `/api/auth/*`, `/health`, `/privacy` needs a session. `/api/scan` is open **from loopback only** (scripts/benchmarks on the same machine).
+- Every request except `/login`, `/setup`, `/static/*`, `/api/auth/*`, `/health`, `/privacy` needs a session. `/api/scan` is open **from loopback only** (scripts/benchmarks on the same machine; not behind a proxy, see `GAC_ALLOWED_HOSTS`).
 - Reviewer identity = signed-in user's initials (client-supplied reviewer is ignored).
 - Approve requires `validate()` to pass or an `override_reason`; re-deciding needs `confirm_redecide`; approve is refused if an approved card is the same person (unless keep_both) or a CRM match has no `crm_action`.
 - Exports return 409 while the export set contains unresolved in-set duplicates.
-- A card value sent to save, validate or merge is at most 1,000 characters (`ui.FIELD_MAX`, checked in `fields_shape_problem`); longer gets a 422. The one-value form inputs carry the same `maxlength`; emails, phones and social hold several values in one box, so only the server limits those.
+- A card value sent to save, validate or merge is at most 1,000 characters (`ui.FIELD_MAX`, checked in `fields_shape_problem`), a list at most 50 entries (`ui.LIST_MAX`), a note at most 5,000 characters (`ui.NOTE_MAX`); more gets a 422. The one-value form inputs carry the same `maxlength`; emails, phones and social hold several values in one box, so only the server limits those.
 - Legacy URLs: `/`, `/queue`, `/card/{id}`, `/export.*` redirect to `/ui`; `POST /card/{id}` returns 410; `POST /scan` → /ui.
 
 ## Run
@@ -58,9 +59,9 @@ docker compose exec scanner python -m app.admin create-admin admin "Admin Name"
 ```
 Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hybrid default), `USE_VLM=1` (optional local VLM), `GAC_ALLOW_REMOTE_SETUP=1` (Docker first-run only), `CARD_CROP`, plus:
 - `SURE_CHECK=0`, `READ_CHECK=0`: switch off the rules that mark a doubtful field "Check" (`app/surecheck.py`: the card does not back the value up; `app/readcheck.py`: the text readers disagree). Values are the same either way.
-- `GAC_ALLOWED_HOSTS`: comma-separated extra host names to trust. First-admin setup and the open `/api/scan` API trust loopback clients only when the request's Host is an IP address, `localhost` or this computer's name (DNS-rebinding guard, audit P0-11); add the name here when you reach the scanner through a reverse proxy or a fixed office name.
+- `GAC_ALLOWED_HOSTS`: comma-separated extra host names to trust. First-admin setup and the open `/api/scan` API trust loopback clients only when the request's Host is an IP address, `localhost` or this computer's name (DNS-rebinding guard, audit P0-11); add the name here when you reach the scanner through a reverse proxy or a fixed office name. While it is set, or when a request carries a forwarding header, loopback is not trusted at all (a proxy on the same machine makes every visitor look local): `/api/scan` needs a session, and the first admin is created with `python -m app.admin create-admin <username>` or with `GAC_ALLOW_REMOTE_SETUP=1`. A proxy must set these three headers itself (nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme;`): the wrong-password limit and the sign-in log use the visitor's address, and the cross-site check compares host and scheme.
 - `GAC_DB_BUSY_MS` (default 30000): how long SQLite waits for another writer before failing ("database is locked").
-- `GAC_DATA_DIR` (default `data/`; the desktop app sets it to `%LOCALAPPDATA%\GAC Card Scanner` / `~/Library/Application Support/GAC Card Scanner`).
+- `GAC_DATA_DIR` (default `data/`; the desktop app sets it to `%LOCALAPPDATA%\GAC Card Scanner` / `~/Library/Application Support/GAC Card Scanner`). On Mac and Linux a data folder with ordinary rights (0755/0775) is closed to other accounts when the server starts (0700); rights you set yourself, such as 0750 for a backup group, stay (`paths.keep_private`).
 - `GAC_BACKUP_DIR`, `BACKUP_KEEP` (default 7): nightly backups. Default location: desktop app `<data folder> Backups` (a sibling of the data folder, e.g. `%LOCALAPPDATA%\GAC Card Scanner Backups`, so an upgrade never touches it); Docker `/srv/gac/backups` = the `gac-backups` volume (docker-compose.yml); source install `backups/` in the checkout. Restore: `scripts/restore_backup.sh <file>`, or in Docker the commands at the top of `docker-compose.yml` (scanner stopped both times). Both use `restore_backup()` in `app/restore.py`, which checks the archive first, swaps the files by a list on disk and is finished at the next start after a crash. `GAC_BACKUP=0` switches the schedule off; the result of the last backup is in `data/backup-status.json`.
 - `VLM_URL` (default `http://127.0.0.1:8090`), `VLM_API_KEY` (Bearer key for a llama-server started with `--api-key`/`--api-key-file`; the desktop AI helper's own per-start key is read from `<data>/ai-helper/api-key` automatically), `GAC_AI_PORT` (desktop helper port, 8090), `VLM_TIMEOUT`.
 

@@ -51,7 +51,10 @@ def main(out="certs"):
         .add_extension(x509.SubjectAlternativeName(san), critical=False)
         .sign(key, hashes.SHA256())
     )
-    with open(os.path.join(out, "key.pem"), "wb") as f:
+    kp = os.path.join(out, "key.pem")  # 2026-12: only this account may read the private key (Mac/Linux)
+    if os.path.exists(kp):  # it would keep its old rights, or belong to Docker's user by now, who alone may write to it
+        os.remove(kp)
+    with open(os.open(kp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
         f.write(
             key.private_bytes(
                 serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()
@@ -60,6 +63,9 @@ def main(out="certs"):
     with open(os.path.join(out, "cert.pem"), "wb") as f:
         f.write(cert.public_bytes(serialization.Encoding.PEM))
     print("Created certs/cert.pem and certs/key.pem")
+    if os.name == "posix":
+        print("Only this account can read key.pem. For Docker on Linux, give it to the container's user:")
+        print("   sudo chown 10001 certs/key.pem")
     print("On a phone on the same Wi-Fi, open one of:")
     for i in lan_ips():
         if i != "127.0.0.1":

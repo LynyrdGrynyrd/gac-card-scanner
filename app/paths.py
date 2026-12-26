@@ -5,11 +5,24 @@ import os
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATA = os.path.abspath(os.environ.get("GAC_DATA_DIR") or os.path.join(ROOT, "data"))
-os.makedirs(DATA, exist_ok=True)
+os.makedirs(DATA, 0o700, exist_ok=True)
 
 
 def data(*p):
     return os.path.join(DATA, *p)
+
+
+def keep_private():
+    """2026-12: other accounts on this Mac or Linux computer must not read the cards. Called when the server starts: a data
+    folder with the rights every new folder gets is closed to them. Rights somebody chose (0750 for a backup group, say) stay,
+    and so does a folder that holds no card database. Windows: the desktop app's folder is private to the account already."""
+    if os.name != "posix" or not os.path.exists(data("cards.db")):
+        return
+    try:
+        if os.stat(DATA).st_mode & 0o7777 in (0o755, 0o775):
+            os.chmod(DATA, 0o700)
+    except OSError:
+        pass  # someone else's folder, or a disk without rights: as before
 
 
 def try_lock(fd):

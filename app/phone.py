@@ -16,10 +16,12 @@ How it works
   phone's camera app over plain http on iOS Safari and Android Chrome. See docs/PHONE-MODE.md.
 """
 
-import hashlib, hmac, io, os, re, secrets, socket, threading, time
+import contextlib, hashlib, hmac, io, os, re, secrets, socket, threading, time
 from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile, Body
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from starlette.requests import ClientDisconnect
 from . import auth
+from .jsonio import CleanText
 
 PORT = int(os.getenv("PHONE_PORT", "8766"))
 TTL = int(os.getenv("PHONE_TOKEN_MINUTES", "15")) * 60
@@ -221,7 +223,7 @@ def _reaper():
 
 
 # ---------------------------------------------------------------- desktop side (signed-in, main app)
-router = APIRouter()
+router = APIRouter(route_class=CleanText)
 
 
 def _qr_svg(url):
@@ -353,6 +355,18 @@ async def _guard(request: Request, call_next):
             return JSONResponse({"error": TOO_LARGE}, 413, headers=SEC)
     if _blocked(ip):
         return JSONResponse({"error": "Too many attempts. Wait a minute and scan the QR code again."}, 429, headers=SEC)
+    if request.method == "POST" and request.url.path == "/m/api/upload":
+        # 2026-12: decided before the photo is stored, not after.
+        # The body is still read (and dropped), or the phone would see a broken connection instead of the message.
+        refused = _upload_refused(request)
+        if refused:
+            with contextlib.suppress(ClientDisconnect):
+                async for _ in request.stream():
+                    pass
+            for k, v in SEC.items():
+                refused.headers.setdefault(k, v)
+            refused.headers["Cache-Control"] = "no-store"
+            return refused
     resp = await call_next(request)
     for k, v in SEC.items():
         resp.headers.setdefault(k, v)
@@ -461,17 +475,23 @@ def p_state(request: Request):
     }
 
 
+def _upload_refused(request):
+    tok, v = _session(request)
+    if not v:
+        _bad(auth._client(request))
+        return _expired()
+    if not hmac.compare_digest(request.headers.get(CSRF_HEADER, ""), csrf_for(tok)):
+        return JSONResponse({"error": "Security token missing. Reload the page.", "need": "reload"}, 403)
+    return None
+
+
 @phone_app.post("/m/api/upload")
 async def p_upload(
     request: Request, image: UploadFile = File(...), back: UploadFile | None = File(None), batch_label: str = Form("")
 ):
-    tok, v = _session(request)
-    ip = auth._client(request)
+    tok, v = _session(request)  # _guard checked it and the CSRF token; the pairing can end while the photo is sent
     if not v:
-        _bad(ip)
         return _expired()
-    if not hmac.compare_digest(request.headers.get(CSRF_HEADER, ""), csrf_for(tok)):
-        return JSONResponse({"error": "Security token missing. Reload the page.", "need": "reload"}, 403)
     now = time.time()
     with _LOCK:
         v["times"] = [x for x in v["times"] if now - x < 60]

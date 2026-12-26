@@ -98,7 +98,7 @@ const nextUrl = () => {
     $("#help").textContent = "";
     if (!s.setup_allowed) {
       $("#err").textContent =
-        "Setup must be done on the computer running the scanner: open http://localhost:8765 there.";
+        "Setup must be done on the computer running the scanner: open http://localhost:8765 there. If that shows this message too (the scanner runs behind a proxy), create the first admin there with: python -m app.admin create-admin <username>";
       $("#go").disabled = true;
     }
   }

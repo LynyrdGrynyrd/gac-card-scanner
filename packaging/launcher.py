@@ -106,7 +106,10 @@ def _dlg(kind):
 
 
 class Api:
-    """Exposed to the page as window.pywebview.api (see app/static/ui/desktop.js)."""
+    """What the desktop window can do for the page and the menu. The page gets only the methods named in PAGE (as
+    window.pywebview.api, see app/static/ui/desktop.js), never this object: see open_window."""
+
+    PAGE = ("save_file", "pick_folder", "open_url")
 
     def __init__(self, url, d):
         self.url, self.d, self.win, self.last_dir = url, d, None, None
@@ -204,6 +207,15 @@ def collect_folder(root, max_files=PICK_MAX_FILES, max_file=PICK_MAX_FILE, max_t
     }
 
 
+def open_window(webview, api, url):
+    """2026-12: the functions are exposed one by one and js_api is not used: with js_api the page gets an object and what that
+    object leads to, not only the methods meant for it. An exposed function is found by its exact name only."""
+    win = webview.create_window(APP, url, width=1280, height=860, min_size=(900, 600), text_select=True)
+    win.expose(*(getattr(api, n) for n in api.PAGE))
+    api.win = win
+    return win
+
+
 def main(argv=None):
     a = argparse.ArgumentParser()
     a.add_argument("--headless", action="store_true")
@@ -247,7 +259,10 @@ def main(argv=None):
 
     _auth.PUBLIC.add("/__desktop/focus")
 
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info", log_config=None))
+    # nothing sits in front of the desktop app, so a client address in a header (X-Forwarded-For) is never believed
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="info", log_config=None, proxy_headers=False)
+    )
     print(f"{APP}: serving {url} (data: {d})", flush=True)
 
     def stop_all():
@@ -295,10 +310,7 @@ def main(argv=None):
         # pywebview cancels every download unless ALLOW_DOWNLOADS is set (edgechromium on_download_starting, cocoa, qt):
         # with it, a download the page can't route through desktop.js still gets a native Save dialog instead of vanishing
         webview.settings["ALLOW_DOWNLOADS"] = True
-        api.win = webview.create_window(
-            APP, url, js_api=api, width=1280, height=860, min_size=(900, 600), text_select=True
-        )
-        api.win.events.closed += stop_all
+        open_window(webview, api, url).events.closed += stop_all
         webview.start(
             menu=menu,
             icon=os.path.join(base_dir(), "packaging", "icon.png"),

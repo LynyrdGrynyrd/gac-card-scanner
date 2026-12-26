@@ -7,7 +7,7 @@ import asyncio, collections, copy, heapq, io, os, re, json, sqlite3, time, uuid,
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Body, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import Response, JSONResponse
-from . import store, mctrade_sync, auth, crm_source, demo, reader
+from . import store, mctrade_sync, auth, crm_source, demo, reader, textclean
 
 
 def _scope_guard(request: Request):
@@ -35,7 +35,9 @@ def _scope_guard(request: Request):
 
 from fastapi import Depends as _Depends
 
-router = APIRouter(dependencies=[_Depends(_scope_guard)])
+from .jsonio import CleanText as _CleanText
+
+router = APIRouter(dependencies=[_Depends(_scope_guard)], route_class=_CleanText)
 
 
 def is_admin(u):
@@ -652,6 +654,8 @@ TEXT_FIELDS = (
     "other_address",
 )
 FIELD_MAX = 1000  # fuzz 2026-11: no printed card value comes near this; a 65,000-letter company kept /api/validate busy for more than 10 s (the email pattern is quadratic on one long word)
+LIST_MAX = 50  # 2026-12: emails, phones or profiles on one card; 20,000 of them kept every queue load busy for seconds
+NOTE_MAX = 5000
 
 
 def fields_shape_problem(fields):
@@ -689,6 +693,8 @@ def fields_shape_problem(fields):
     for k, v in fields.items():
         if any(len(x) > FIELD_MAX for x in _texts(k, v)):
             return f"{_field_label(k.removeprefix('x_'))} is too long (at most {FIELD_MAX} characters)."
+        if k in ("emails", "phones", "social") and len(v or []) > LIST_MAX:
+            return f"{_field_label(k)}: at most {LIST_MAX} on one card."
     return None
 
 
@@ -2570,6 +2576,8 @@ async def create_job(
     data = await image.read()
     fname = image.filename or "photo"
     u_ = request.state.user
+    if batch in ("__all__", "__none__", "all"):  # what the pages send for "every batch" and "no batch"
+        return JSONResponse({"error": "This batch id is reserved. Start a new batch on Scan."}, 422)
     # v0.4.3 #8 (skeptic L2): no cards into another person's batch
     if batch and u_.get("role") != "admin" and not demo.enabled():
         # v0.4.4: checked BEFORE the label may reroute it, so both paths refuse the same way
@@ -2765,6 +2773,11 @@ def batch_label_for(batch, label):
     return _numbered_label(label, used)
 
 
+# 2026-12: at most two uploads are checked at once: each check is a child process that may use 1,200 MB (reader.py). A pool of
+# its own, because waiting on the shared request threads would leave none for other pages, and phone mode has its own event loop.
+_CHECKS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="upload-check")
+
+
 async def enqueue_upload(
     data,
     fname,
@@ -2788,6 +2801,7 @@ async def enqueue_upload(
     if not data:
         return JSONResponse({"error": "File is empty."}, 422)
     batch_label = batch_label_for(batch, clean_batch_label(batch_label))
+    fname = textclean.clean(fname)  # a NUL in it stopped the reader process from starting (500)
     from starlette.concurrency import run_in_threadpool
 
     if not _part:
@@ -2797,7 +2811,7 @@ async def enqueue_upload(
             # round 20 (skeptic H1): pages are COUNTED here (in the reader child, no rendering); one background job
             # then renders them one at a time and adds a card job per card as it goes (progress + Cancel work)
             try:
-                n = await run_in_threadpool(reader.run_count, data)
+                n = await asyncio.get_running_loop().run_in_executor(_CHECKS, reader.run_count, data)
             except reader.ReaderError as e:
                 return JSONResponse({"error": str(e)}, 422)
             return await run_in_threadpool(
@@ -2816,7 +2830,7 @@ async def enqueue_upload(
                 uid,
             )
         try:
-            parts = await run_in_threadpool(reader.run_photo, data, fname)
+            parts = await asyncio.get_running_loop().run_in_executor(_CHECKS, reader.run_photo, data, fname)
         except reader.ReaderError as e:
             return JSONResponse({"error": str(e)}, 422)
         if parts is not None and len(parts) > MAX_PARTS:
@@ -3450,8 +3464,11 @@ async def cancel_jobs(request: Request):
     try:
         body = await request.json()
     except Exception:
+        body = None
+    if not isinstance(body, dict):  # null, a list or a number was a 500
         body = {}
-    ids = [str(x) for x in (body.get("ids") or []) if isinstance(x, str)][:2000]
+    ids = body.get("ids")
+    ids = [x for x in ids if isinstance(x, str)][:2000] if isinstance(ids, list) else []
     user = request.state.user
     me = _who(request)
     n = 0
@@ -4435,7 +4452,7 @@ def validate_api(request: Request, body: dict = Body(...)):
         f["note"] = body["note"]
     try:  # round 21: values a reviewer confirmed as correct ('This is correct') stay confirmed while unchanged
         c_ = store.get(int(body.get("card_id"))) if str(body.get("card_id") or "").isdigit() else None
-        if c_:
+        if c_ and can_see(getattr(request.state, "user", None), c_["id"]):
             for k_ in ("confirmed_ok", "confirmed_meta"):
                 if isinstance(c_["fields"].get(k_), dict):
                     f[k_] = c_["fields"][k_]
@@ -5192,6 +5209,8 @@ def _update(cid, request, body, internal=False):
     body = {k: v for k, v in body.items() if k != "_via_ai"}
     if isinstance(body.get("note"), str):
         body["note"] = clean_note(body["note"])  # skeptic R9-3
+        if len(body["note"]) > NOTE_MAX and body["note"] != c.get("note"):
+            return JSONResponse({"error": f"Note is too long (at most {NOTE_MAX} characters).", "need": "fix"}, 422)
     for k_ in ("confirm_cross_batch", "confirm_redecide"):  # round 11 (skeptic R10-2)
         if k_ in body:
             body[k_] = body[k_] is True
@@ -5681,7 +5700,8 @@ def scrub_refusal(ref, user, c=None):
     return JSONResponse(b, ref.status_code)
 
 
-STALE_DUP = re.compile(r"\s*\|?\s*Duplicate of #\d+ \(details merged\)")
+# 2026-12: runs on every note; each blank can match in one way only, or a long gap would keep the server busy for minutes
+STALE_DUP = re.compile(r"(?<!\s)\s*(?:\|\s*)?Duplicate of #\d+ \(details merged\)")
 
 
 def _keep_apart_ids(body):

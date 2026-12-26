@@ -607,7 +607,8 @@ def _digit_reading(w):
     """Round 15 (manager r14 L-r14-1): 'R1O' is R + a number '10', not 'RIO'. A run of digits and digit-look-alike letters
     (O o I l S) that touches a word END and holds a real digit is read as a number; a single digit between letters
     ('C0LUMBUS') is read as a letter."""
-    m = re.search(r"[0-9OoIlS]*\d[0-9OoIlS]*$", w) or re.match(r"^[0-9OoIlS]*\d[0-9OoIlS]*", w)
+    # 2026-12: from the start of a run, up to its first digit: one way to match, so a very long run stays fast
+    m = re.search(r"(?<![0-9OoIlS])[OoIlS]*\d[0-9OoIlS]*$", w) or re.match(r"[OoIlS]*\d[0-9OoIlS]*", w)
     if m and len(m.group(0)) >= 2:
         run = m.group(0).translate(str.maketrans("OoIlS", "00115"))
         return w[: m.start()] + run + w[m.end() :]

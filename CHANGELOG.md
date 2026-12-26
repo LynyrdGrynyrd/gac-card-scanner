@@ -95,6 +95,19 @@
 ### For whoever builds the pilot zip
 - The pilot zip now holds only the files of the last commit, so card photos, contacts and settings in the project folder can't end up in it.
 
+### Odd characters and very long text no longer cause trouble
+- **One card can no longer make the review queue come up empty.** Half an emoji or an invisible control character, from a QR code or a paste, could make the queue fail for everyone, or make the Excel files of a batch fail. Such characters are now removed when text comes in and again when files are made. Cards saved by an older version are cleaned when they are opened.
+- **Very long gaps no longer slow the scanner down for everyone.** A long gap inside a phone number or a note, or a very long number in a company name, could keep the scanner busy for seconds each time the queue was opened, a card was approved or a file was exported.
+- A card holds at most 50 emails, phones or profiles, and a note at most 5,000 characters. A longer note saved earlier stays as it is.
+- A phone that is not paired is refused before its photo is stored.
+- Loading a large contacts file no longer makes other people wait, and a damaged one no longer keeps the scanner busy.
+
+### Safer by default
+- **Desktop app: the window can use only the three functions it needs** (save a file, pick a folder, open a link).
+- **Behind a proxy, visitors no longer count as sitting at the scanner's computer.** If you run the scanner behind a proxy or have set `GAC_ALLOWED_HOSTS`, create the first admin with `python -m app.admin create-admin <username>`; the open `/api/scan` address then needs a sign-in. Nothing changes for the desktop app, or if you use neither.
+- **Mac and Linux: other accounts on the computer can no longer read the cards or the key of the HTTPS certificate.** If you chose the rights of the data folder yourself, they stay. If you use Docker on Linux with your own certificate and make it again with `python -m app.make_cert`, run `sudo chown 10001 certs/key.pem` afterwards; the tool reminds you.
+- **Audit log: every column of the download is now safe to open in a spreadsheet**, and search and download use the full text of each change. Before, a changed email could be missing when two long values were changed in the same save. After a failed sign-in, text that can't be a username is no longer kept, because it may be a password typed into the wrong box. New usernames have at most 64 characters.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

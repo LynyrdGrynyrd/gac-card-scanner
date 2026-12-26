@@ -1,5 +1,5 @@
 import sqlite3, json, time, os, threading
-from . import paths
+from . import paths, textclean
 
 DB = os.environ.get("GAC_DB") or paths.data("cards.db")  # audit 2026-10: GAC_DB was honoured by backup.py only
 BUSY_MS = int(os.environ.get("GAC_DB_BUSY_MS", "30000"))  # wait this long for another writer instead of failing at once
@@ -181,7 +181,7 @@ def add(engine, raw, fields, image):
     with db() as c:
         return c.execute(
             "INSERT INTO cards(created,engine,raw_text,fields,image) VALUES(?,?,?,?,?)",
-            (time.time(), engine, raw, json.dumps(fields), image),
+            (time.time(), engine, textclean.clean(raw), json.dumps(textclean.clean(fields)), image),
         ).lastrowid
 
 
@@ -192,7 +192,8 @@ def get(i):
 
 def _row(r):
     d = dict(r)
-    d["fields"] = json.loads(d["fields"])
+    f = json.loads(d["fields"])
+    d["fields"] = textclean.clean(f) if textclean.needs_clean(d["fields"]) else f  # saved before 2026-12
     return d
 
 
@@ -204,7 +205,7 @@ def all_(status=None):
 def update(i, fields=None, status=None, reviewer=None, note=None):
     with db() as c:
         if fields is not None:
-            c.execute("UPDATE cards SET fields=? WHERE id=?", (json.dumps(fields), i))
+            c.execute("UPDATE cards SET fields=? WHERE id=?", (json.dumps(textclean.clean(fields)), i))
         if status:
             c.execute(
                 "UPDATE cards SET status=?,reviewer=?,note=?,decided=? WHERE id=?",

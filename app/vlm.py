@@ -3,6 +3,7 @@ Runs fully local. Enable with VLM_URL (default http://127.0.0.1:8090). Never sen
 
 import base64, io, json, os, re, urllib.request
 from PIL import Image, ImageOps
+from . import textclean
 
 URL = os.getenv("VLM_URL", "http://127.0.0.1:8090")
 PROMPT = """You are reading a business card photo. OCR text (may contain errors) is given as a hint:
@@ -199,4 +200,4 @@ def extract(
     LAST["img"] = img.size
     out = resp["choices"][0]["message"]["content"]
     m = re.search(r"\{.*\}", out, re.S)
-    return json.loads(m.group(0)) if m else {}
+    return textclean.clean(json.loads(m.group(0))) if m else {}

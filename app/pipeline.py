@@ -125,7 +125,7 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
                     f.setdefault("confidence", {})[field] = 0.99
             f["sources"]["qr"] = "vcard"
             break
-        elif not f["website"] and t.lower().startswith(("http", "www")):
+        elif not f["website"] and t.lower().startswith(("http", "www")) and len(t) <= qr.TEXT_MAX:
             f["website"] = t
             qr_fields.add("website")
     if not qr_email:
