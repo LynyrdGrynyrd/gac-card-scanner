@@ -29,6 +29,8 @@ def window(new_page):
 
         def answer(name, args):
             page.calls.append([name, *args])
+            if isinstance(answers[name], Exception):
+                raise answers[name]
             return answers[name]
 
         page.expose_function("fromPage", answer)
@@ -43,7 +45,7 @@ def window(new_page):
 
 def overview(**kw):
     ada = {"username": "ada", "display": "Ada <b>Admin</b>"}
-    return {"folder": "C:\\Cards Backups", "backups": BACKUPS, "error": "", "admins": [ada]} | kw
+    return {"folder": "C:\\Cards Backups", "backups": BACKUPS, "error": "", "admins": [ada], "admins_error": ""} | kw
 
 
 def test_a_backup_is_chosen_confirmed_and_the_scanner_closes(window):
@@ -88,6 +90,17 @@ def test_a_backup_that_can_not_be_used(window):
     dlg.get_by_role("button", name="Close").click()
     expect(dlg).to_be_hidden()
     assert [c[0] for c in page.calls] == ["overview", "choose_file", "restore"]
+
+
+def test_something_that_can_not_be_read_does_not_leave_the_window_empty(window):
+    page = window(overview=overview(admins=[], admins_error="The accounts can't be read (<i>x</i>)."))
+    expect(page.locator("#aErr")).to_have_text("The accounts can't be read (<i>x</i>).")
+    expect(page.locator("#bRows tr")).to_have_count(2)
+    page = window(overview=RuntimeError("no luck"), choose_file=BACKUPS[0])
+    expect(page.locator("#bErr")).to_contain_text("The backups can't be shown")
+    expect(page.locator("#bErr")).to_contain_text("no luck")
+    page.get_by_role("button", name="Choose another file…").click()  # still a way out
+    expect(page.get_by_role("dialog")).to_contain_text("312 cards")
 
 
 def test_an_admin_password_is_reset(window):

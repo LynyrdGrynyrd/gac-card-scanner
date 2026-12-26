@@ -105,6 +105,7 @@
       <section id="passwords" hidden>
         <h2>Reset an admin password</h2>
         <p>For when no admin can sign in. Everyone else asks an admin. It is written in the audit log.</p>
+        <p id="aErr" class="err" role="alert"></p>
         <table>
           <tbody id="aRows"></tbody>
         </table>
@@ -215,7 +216,13 @@
         return tr;
       }
       async function load() {
-        const o = await api().overview();
+        const failed = e => ({
+          folder: "",
+          backups: [],
+          admins: [],
+          error: `The backups can't be shown: ${e.message || e}`,
+        });
+        const o = await api().overview().catch(failed); // "Choose another file…" is still a way out
         $("folder").textContent = o.folder;
         $("bErr").textContent = o.error || (o.backups.length ? "" : "There are no backups in the backup folder.");
         $("bTable").hidden = !o.backups.length;
@@ -229,7 +236,8 @@
             ),
           ),
         );
-        $("passwords").hidden = !o.admins.length;
+        $("passwords").hidden = !o.admins.length && !o.admins_error;
+        $("aErr").textContent = o.admins_error || "";
         $("aRows").replaceChildren(
           ...o.admins.map(a =>
             row([a.display, a.username], "Reset password…", `Reset the password of ${a.display}`, () => askReset(a)),

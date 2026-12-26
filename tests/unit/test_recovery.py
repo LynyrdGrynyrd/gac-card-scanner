@@ -1,7 +1,7 @@
 """2026-12: a backup and a forgotten admin password from the desktop app itself, and the line that says a new version is out.
 The window is packaging/recovery.html + launcher.Recovery (in a browser: tests/e2e/test_recovery_window.py)."""
 
-import importlib.util, json, os, re, subprocess, sys, threading, time, types
+import importlib.util, json, os, re, sqlite3, subprocess, sys, threading, time, types
 import pytest
 from app import backup, recovery, restore, updates
 from conftest import Client
@@ -302,7 +302,38 @@ def test_the_window_when_the_scanner_did_not_start(box, web, monkeypatch):  # no
     assert web[0].gone == 1
 
 
+def test_the_backups_are_offered_when_the_accounts_can_not_be_read(box, web):  # noqa: F811
+    """A database that is damaged in one place: the scanner starts, but nobody can sign in. The window stayed empty."""
+    from app import store
+
+    p = box.make()
+    c = sqlite3.connect(box.db)
+    page, size = c.execute("SELECT rootpage FROM sqlite_master WHERE name='users'").fetchone()[0], 4096
+    assert c.execute("PRAGMA page_size").fetchone()[0] == size
+    c.close()
+    with open(box.db, "r+b") as fh:
+        fh.seek((page - 1) * size)
+        fh.write(b"\xff" * size)
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(store, "DB", box.db)
+        m.setattr(store, "_READY", {(box.db, "auth"), (box.db, "cards")})  # it had started before
+        o = launcher().Recovery(box.data).overview()
+    assert [b["path"] for b in o["backups"]] == [p] and o["error"] == "" and o["admins"] == []
+    assert "accounts can't be read" in o["admins_error"] and "malformed" in o["admins_error"]
+
+
+def test_a_backup_drive_that_is_not_connected_is_said(box, web, monkeypatch):  # noqa: F811
+    """It said "There are no backups": to someone who has just lost the cards that means all is gone."""
+    monkeypatch.setenv("GAC_BACKUP_DIR", box.bk + " on a USB drive")
+    r = launcher().Recovery(box.data, started=False).overview()
+    assert "drive is not connected" in r["error"] and r["backups"] == []
+    os.makedirs(box.bk)
+    monkeypatch.setenv("GAC_BACKUP_DIR", box.bk)
+    assert launcher().Recovery(box.data, started=False).overview()["error"] == ""  # there, and empty
+
+
 def test_a_backup_folder_that_can_not_be_opened_is_said(box, web, monkeypatch):  # noqa: F811
+    os.makedirs(box.bk)
     monkeypatch.setattr(recovery, "backups", lambda: os.listdir(box.db))
     r = launcher().Recovery(box.data, started=False).overview()
     assert "can't be opened" in r["error"] and r["backups"] == []
@@ -320,6 +351,7 @@ class Window:
         made.append(self)
     def expose(self, *f): pass
     def destroy(self):
+        print("CLOSED " + str(made.index(self)), flush=True)
         for f in self.events.closed: f()
 def start(menu=(), **kw):
     import urllib.request
@@ -366,12 +398,16 @@ def test_the_app_with_a_damaged_database_from_start_to_finish(tmp_path):
             os.remove(os.path.join(data, n))
     with open(db, "wb") as fh:
         fh.write(b"not a database at all. " * 500)
+    with open(os.path.join(data, recovery.REQUEST), "w") as fh:
+        json.dump({"archive": p + ".gone"}, fh)
     code, out, wins = _start(data)
     assert code == 3 and "The scanner could not start" in wins[0][1] and "Put back a backup" in wins[0][1], out
+    assert "There is no backup file" in wins[0][1]  # what became of the restore is said there too
     recovery.request_restore(p, data)
     code, out, wins = _start(data)
     assert code == 0 and wins[0][0].endswith("/ui") and "Restored 3 cards" in wins[1][1], out
     assert "The backup is back" in wins[1][1] and ids(db) == [1, 2, 3]
+    assert "CLOSED 1" in out  # a window left open would keep the app running
     code, out, wins = _start(data)
     assert code == 0 and len(wins) == 1, out  # said once
 

@@ -6,7 +6,7 @@ Data: %LOCALAPPDATA%\\GAC Card Scanner (Windows), ~/Library/Application Support/
   --headless   no window (CI smoke tests); stops on SIGTERM/Ctrl+C
   --port N     fixed port instead of a random free one"""
 
-import argparse, base64, contextlib, html, json, mimetypes, os, pathlib, secrets, socket, sys, threading, time, urllib.request, webbrowser
+import argparse, base64, contextlib, html, json, mimetypes, os, pathlib, secrets, socket, sqlite3, sys, threading, time, urllib.request, webbrowser
 
 APP = "GAC Card Scanner"
 if not getattr(sys, "frozen", False):
@@ -248,13 +248,21 @@ class Recovery:
     def overview(self):
         from app import backup, recovery
 
-        r = {"folder": backup.backup_dir(), "backups": [], "error": "", "admins": []}
+        r = {"folder": backup.backup_dir(), "backups": [], "error": "", "admins": [], "admins_error": ""}
+        if not os.path.isdir(r["folder"]):  # not "no backups": after a loss that reads as if all of them are gone
+            r["error"] = (
+                "There is no backup folder yet, or its drive is not connected. If the backups are on a USB or network "
+                "drive, connect it and open this window again."
+            )
         try:
             r["backups"] = recovery.backups()
-        except OSError as e:  # e.g. a network folder that is not there now
+        except OSError as e:
             r["error"] = f"The backup folder can't be opened: {e.strerror or e}."
         if self.started:  # else the database may be damaged, or in the middle of a restore: leave it alone
-            r["admins"] = recovery.admins()
+            try:
+                r["admins"] = recovery.admins()
+            except sqlite3.Error as e:  # damaged in one place: the scanner starts, and the way out is a backup
+                r["admins_error"] = f"The accounts can't be read ({e}). If this stays so, put back a backup."
         return r
 
     def choose_file(self):
