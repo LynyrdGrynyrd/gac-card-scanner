@@ -125,6 +125,6 @@ Reports: `audits/*.md` (SECURITY, ACCESSIBILITY, PRIVACY, CODE-QUALITY, ACCURACY
   - People take turns in the reading line and, page by page, in the PDF line (`ui._ReadLine`).
   - The background workers belong to the process that holds `data/.workers.lock`; a reopened app asks for the lock every 3 s until the closing one is gone.
   - AI checks that were waiting or running go back in line at the start and wait until the model has loaded (`ui._ai_ready`).
-- Privacy: admin "Delete permanently" (`POST /api/admin/cards/{id}/delete`, secure_delete + VACUUM); undo snapshots cleared after 2 days (only while `retention_enabled` is on, like the photos and export copies); orphan photos purged.
+- Privacy: admin "Delete permanently" (`POST /api/admin/cards/{id}/delete`, secure_delete + VACUUM); files that are in use then stay in the table `files_to_delete` until the hourly clean-up gets them. Undo snapshots are cleared after 2 days and unsaved typing after 30, whatever `retention_enabled` says; orphan photos and export files purged.
 - New modules and endpoints: `app/consistency.py`; `/api/validate`, `/api/cards/{id}/ai-decide`, `/api/cards/{id}/back`; settings `corrections_enabled`; env `VLM_TIMEOUT` (now 240 s), `CORRECTIONS_DIR`, `CONSISTENCY`.
 - Tests: `tests/unit/` (pytest; all data goes to a temporary folder, see conftest.py), `tests/api`, `tests/e2e`, and by hand `audits/scripts/*` (security probe, axe, load/crash, retention; the settings each one reads are in its first lines).

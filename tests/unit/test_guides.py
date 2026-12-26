@@ -57,9 +57,7 @@ def test_undo_time():
         assert not re.search(r"undo[^.]{0,60}24 ?h", flat(p), re.I), p
 
 
-def test_undo_copies_follow_the_switch_for_automatic_deletion(env):
-    """If the clean-up ever runs with the switch off too, take 'the undo copies' out of the sentence."""
-
+def test_undo_copies_go_whatever_the_switch_for_automatic_deletion_says(env):
     def copies_left(switch):
         with ui.db() as c:
             i = c.execute(
@@ -71,13 +69,11 @@ def test_undo_copies_follow_the_switch_for_automatic_deletion(env):
         return ui.db().execute("SELECT snapshot FROM actions WHERE id=?", (i,)).fetchone()[0]
 
     try:
-        assert copies_left("0") == "[1]" and copies_left("1") == "[]"
+        assert copies_left("0") == "[]" and copies_left("1") == "[]"
     finally:
         auth.set_setting("retention_enabled", auth.DEFAULTS["retention_enabled"])
     text = flat("app/static/ui/privacy.html")
-    assert (
-        "switch automatic deletion off; then the photos, the copies of exported files and the undo copies stay" in text
-    )
+    assert "switch automatic deletion off; then the photos and the copies of exported files stay" in text
 
 
 def test_sign_out_phone_and_ai_times():

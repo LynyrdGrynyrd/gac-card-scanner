@@ -1,6 +1,6 @@
 """Permanent delete on request, its tombstones, photo/export retention and the memory clean-up. Split out of app/ui.py (audit 2026-10 P2)."""
 
-import os, csv, json, time, sqlite3
+import os, re, csv, json, time, sqlite3, itertools
 from fastapi import Body, HTTPException, Request
 from fastapi.responses import JSONResponse
 from . import store, auth, textclean
@@ -60,108 +60,139 @@ def apply_tombstones():
     return gone
 
 
+# ---------------------------------------------------------------- files that have to go
+def _remove_listed():
+    """Delete the files that removal requests put on the list (files_to_delete). One that is in use stays on it for the next
+    time (at the start and every hour, see purge). -> what is still there"""
+    folders = {"uploads": U.UP, "thumbs": U.THUMBS, "exports": U.EXP, "db": os.path.dirname(store.DB)}
+    left = set()
+    for (path,) in U.db().execute("SELECT path FROM files_to_delete").fetchall():
+        folder, name = path.split("/", 1)
+        try:
+            if folder == "examples":
+                _drop_examples(int(name))
+            else:
+                os.remove(os.path.join(folders[folder], name))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print("a file of a deleted card can't be removed yet:", e, flush=True)
+            left.add(path)
+            continue
+        with U.db() as x:
+            x.execute("DELETE FROM files_to_delete WHERE path=?", (path,))
+    return left
+
+
+def _drop_examples(cid):
+    """The test examples made from card cid (save_correction): the photo and the typed details."""
+    own = f"card{cid}_"
+    with U.WRITE_LOCK:
+        try:
+            _keep_examples(lambda name: not name.startswith(own))
+        except ValueError:  # damaged: nobody can use it any more, and the person's details may be in it
+            _write_examples({})
+    for fn in os.listdir(U.CORR) if os.path.isdir(U.CORR) else ():
+        if fn.startswith(own):
+            os.remove(os.path.join(U.CORR, fn))
+
+
+def _keep_examples(keep):
+    with U.WRITE_LOCK:  # save_correction writes the same file
+        try:
+            with open(os.path.join(U.CORR, "gt.json")) as fh:
+                gt = json.load(fh)
+        except FileNotFoundError:
+            return
+        if not isinstance(gt, dict):
+            raise ValueError("not a list of test examples")
+        new = {k: v for k, v in gt.items() if keep(k)}
+        if new != gt:
+            _write_examples(new)
+
+
+def _write_examples(gt):
+    p = os.path.join(U.CORR, "gt.json")
+    with open(p + ".tmp", "w") as fh:
+        json.dump(gt, fh, indent=1)
+    os.replace(p + ".tmp", p)
+
+
+def _empty_log():
+    """Until SQLite has written its side file (cards.db-wal) back, deleted text can still be read in both files. Best effort:
+    while somebody reads the database it can't be done, and the hourly clean-up tries again."""
+    c = store.connect()
+    try:
+        c.execute("PRAGMA busy_timeout=2000")  # the delete holds the write lock: don't wait the usual 30 seconds
+        c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+    except sqlite3.Error as e:
+        print("the database's side file is emptied later:", e, flush=True)
+    finally:
+        c.close()
+
+
 def _hard_delete(cid, user):
     from . import exporting
 
     c = store.get(cid)
     if not c:
         raise HTTPException(404, "Card not found")
-    store.drop_safety_copy()  # it holds the card too; first, so that nothing is reported as deleted if this fails
     m = U.meta(cid)
-    photos = [c.get("image"), m.get("back_image")]
-    if os.path.isdir(U.CORR):
-        for fn in os.listdir(U.CORR):
-            if fn.startswith(f"card{cid}_"):
-                os.remove(os.path.join(U.CORR, fn))
-        gp = os.path.join(U.CORR, "gt.json")
-        if os.path.isfile(gp):
-            with open(gp) as fh:
-                gt = json.load(fh)
-            with open(gp, "w") as fh:
-                json.dump({k: v for k, v in gt.items() if not k.startswith(f"card{cid}_")}, fh, indent=1)
+    # what has to go from the disk; the copy an upgrade of the database made holds the card too
+    files = ["db/" + os.path.basename(store.DB) + store.COPY, f"examples/{cid}"]
     removed_exports = 0
     removed_merged = 0
-    export_files = []
     with store.tx() as x:  # tx(): the helpers used for the cards it was merged into write in this transaction too
         x.execute("PRAGMA secure_delete=ON")  # overwrite freed pages so the text can't be recovered from the file
         x.execute("DELETE FROM cards WHERE id=?", (cid,))
         x.execute("DELETE FROM card_meta WHERE card_id=?", (cid,))
+        own = x.execute("SELECT id, action, detail FROM card_history WHERE card_id=?", (cid,)).fetchall()
+        gave, photos, with_back = _traces(x, cid)
+        photos |= {_detail(h).get(k) for h in own if h["action"] == "back_added" for k in ("file", "replaced")}
+        earlier = exporting.keys_of(_as_exported(c, map(_detail, own)))
         # Audit rows are KEPT for accountability (who scanned/edited/approved/exported it and when); only the personal
         # data inside them is removed. Statuses, reviewer initials, time and card number stay (PRIVACY-NOTE.md).
-        for h in x.execute("SELECT id, action, detail FROM card_history WHERE card_id=?", (cid,)).fetchall():
+        for h in own:
             x.execute(
                 "UPDATE card_history SET detail=? WHERE id=?", (json.dumps(_redact(h["action"], h["detail"])), h["id"])
             )
-        targets = {}  # card that received this card's details -> (merge time, values copied)
-        before, left = {}, {}  # those cards as they were; what each merge still leaves in them
-        for h in x.execute(
-            "SELECT id, card_id, ts, action, detail FROM card_history WHERE action IN ('merged_from','back_added')"
-        ).fetchall():
-            try:
-                dd = json.loads(h["detail"] or "{}")
-            except Exception:
-                continue
-            if isinstance(dd, dict) and h["action"] == "merged_from" and dd.get("card") == cid and dd.get("added"):
-                # the contact details the merge copied over
-                tid = h["card_id"]
-                before.setdefault(tid, store.get(tid))
-                if tid not in left:
-                    left[tid] = _merge_left(x, tid, cid)
-                removed_merged += _unmerge(x, tid, left[tid][h["id"]], cid, dd.get("replaced") or {})
-                pv = targets.get(h["card_id"])
-                targets[h["card_id"]] = (
-                    min(h["ts"], pv[0]) if pv else h["ts"],
-                    (pv[1] if pv else []) + _vals(dd["added"]),
-                )
-            elif isinstance(dd, dict) and dd.get("from_card") == cid:
-                targets.setdefault(h["card_id"], (h["ts"], []))
-            if isinstance(dd, dict) and (dd.get("card") == cid or dd.get("from_card") == cid):  # details copied from it
-                x.execute(
-                    "UPDATE card_history SET detail=? WHERE id=?",
-                    (json.dumps({"card": cid, "added": {}, "removed_on_request": True}), h["id"]),
-                )
-        # chained merges (A -> B, then B -> C): C received A's values through B, so it is a target too
-        added_by = {tid: list(v[1]) for tid, v in targets.items()}
-        frontier = list(targets)
-        while frontier:
-            b_ = frontier.pop()
-            for h in x.execute(
-                "SELECT id, card_id, ts, detail FROM card_history WHERE action='merged_from' AND ts>=?",
-                (targets[b_][0],),
-            ).fetchall():
-                try:
-                    dd = json.loads(h["detail"] or "{}")
-                except Exception:
-                    continue
-                if (
-                    not (isinstance(dd, dict) and dd.get("card") == b_ and dd.get("added"))
-                    or h["card_id"] in targets
-                    or h["card_id"] == cid
-                ):
-                    continue
-                kept_ = _merge_left(x, h["card_id"], b_)[h["id"]]
-                carried = {k: v for k, v in kept_.items() if set(_vals({k: v})) & set(added_by[b_])}
-                if carried:
-                    before.setdefault(h["card_id"], store.get(h["card_id"]))
-                    removed_merged += _unmerge(x, h["card_id"], carried, b_)
-                targets[h["card_id"]] = (h["ts"], added_by[b_])
-                added_by[h["card_id"]] = added_by[b_]
-                frontier.append(h["card_id"])
+        # cards that received this card's details, also through another card (A into B, B into C) -> (since, values)
+        targets = {tid: (g[0]["ts"], [v for e in g for v in _vals(e["all"]) + _quoted(e)]) for tid, g in gave.items()}
+        before = {t: store.get(t) for t, g in gave.items() if t in with_back or any(e["added"] for e in g)}
+        before = {t: o for t, o in before.items() if o}  # not one that is deleted itself
+        for tid in before:
+            for e in gave[tid]:
+                removed_merged += _unmerge(x, tid, e["added"], cid, e["replaced"])
+            note = store.get(tid)["note"] or ""  # a later merge can have put this card's details in the note too
+            x.execute("UPDATE cards SET note=? WHERE id=?", (_clean_note(note, cid, _passed_on(gave[tid])), tid))
+        for tid in with_back:
+            photos.add(U.meta(tid).get("back_image"))
+            U.set_meta(tid, back_image=None)
+        for ph in {os.path.basename(n) for n in photos | {c.get("image"), m.get("back_image")} if n}:
+            files += [f"uploads/{ph}"] + [f"thumbs/{ph}.{w}.webp" for w in U.THUMB_SIZES]
+        files += [f"examples/{tid}" for tid in targets]  # its test example has the merged details in it
         for tid in targets:  # a stored AI suggestion of a target can quote merged values: drop it
             x.execute("UPDATE card_meta SET ai_detail=NULL WHERE card_id=? AND ai_detail IS NOT NULL", (tid,))
         # the merge target's LATER history rows (edits, back-to-pending problems) can quote the merged values: blank them
         for tid, (since, vals) in targets.items():
-            for h in x.execute(
-                "SELECT id, detail FROM card_history WHERE card_id=? AND ts>=? AND action IN ('edited','back_to_pending','decision')",
-                (tid, since),
-            ).fetchall():
-                det = h["detail"] or ""
-                new = det
-                for v in vals:
-                    if v and len(v) >= 3:
-                        new = new.replace(json.dumps(v)[1:-1], "[removed on request]")
-                if new != det:
-                    x.execute("UPDATE card_history SET detail=? WHERE id=?", (new, h["id"]))
+            quoted = [json.dumps(v)[1:-1] for v in sorted(set(vals), key=len, reverse=True) if len(v) >= 3]
+            texts = [
+                ("card_history", "detail", "id", h["id"], h["detail"])
+                for h in x.execute(
+                    "SELECT id, detail FROM card_history WHERE card_id=? AND ts>=? AND action IN "
+                    "('edited','back_to_pending','decision','ai_checked','hard_check_override','needs_admin')",
+                    (tid, since),
+                )
+            ] + [("card_meta", k, "card_id", tid, U.meta(tid).get(k)) for k in ("override", "needs_admin")]
+            for table, col, key, i, old in texts:
+                new = old or ""
+                for v in quoted:
+                    new = new.replace(v, "[removed on request]")
+                if new != (old or ""):
+                    x.execute(f"UPDATE {table} SET {col}=? WHERE {key}=?", (new, i))
+            for d in x.execute("SELECT user_id, vals FROM drafts WHERE card_id=?", (tid,)).fetchall():
+                if any(v in d["vals"] for v in quoted):  # typing nobody saved, on a card that has just changed
+                    x.execute("DELETE FROM drafts WHERE user_id=? AND card_id=?", (d["user_id"], tid))
         # undo snapshots: of this card, and of any card its details were merged into (they hold copies of those details)
         for a in x.execute("SELECT id, snapshot FROM actions").fetchall():
             if any(sn["card"]["id"] == cid or sn["card"]["id"] in targets for sn in json.loads(a["snapshot"] or "[]")):
@@ -175,26 +206,28 @@ def _hard_delete(cid, user):
                 ids_.append(cid)  # exports made before listed_ids
             # also exports of a merge target made after the merge
             if cid in ids_ or any(t in ids_ and e["ts"] >= targets[t][0] for t in targets):
-                ep = os.path.join(U.EXP, e["stored"])
-                export_files += [ep] + [ep + "." + n for n in U.COMPANION]
+                files += ["exports/" + n for n in (e["stored"], *(f"{e['stored']}.{k}" for k in U.COMPANION))]
                 x.execute("UPDATE exports SET stored=NULL WHERE id=?", (e["id"],))
                 removed_exports += 1
         # v0.4.12 (review F2): the person's match keys (email, name|company) in the MC Trade export records, and drafts of the card.
         # A key another card of the same export also has stays (it is that person's too).
-        mine = exporting.keys_of([c])
+        # 2026-12: also the keys from before a correction, and those of a card that had this one's details
+        mine, theirs = exporting.keys_of([c]), {tid: exporting.keys_of([o]) for tid, o in before.items()}
         for e in x.execute("SELECT id, card_ids, people FROM exports WHERE people IS NOT NULL").fetchall():
-            ppl = json.loads(e["people"] or "[]")
-            if not any(map(mine, ppl)):
+            ppl, ids_ = json.loads(e["people"] or "[]"), json.loads(e["card_ids"] or "[]")
+            has = [mine] + [earlier] * (cid in ids_) + [f for tid, f in theirs.items() if tid in ids_]
+            out = [k for k in ppl if any(f(k) for f in has)]
+            if not out:
                 continue
-            others = exporting.keys_of(
-                [o for o in (store.get(i) for i in json.loads(e["card_ids"] or "[]") if i != cid) if o]
-            )
+            others = exporting.keys_of([o for o in (store.get(i) for i in ids_ if i != cid) if o])
             x.execute(
                 "UPDATE exports SET people=? WHERE id=?",
-                (json.dumps([k for k in ppl if not mine(k) or others(k)]), e["id"]),
+                (json.dumps([k for k in ppl if k not in out or others(k)]), e["id"]),
             )
         x.execute("DELETE FROM drafts WHERE card_id=?", (cid,))
-        merged_into, moved = _tell_kept_cards(cid, before, user["initials"])
+        merged_into, moved = _tell_kept_cards(cid, before, with_back, user["initials"])
+        # with the delete itself: a file that is in use now, or a crash after this, is caught up on by the clean-up
+        x.executemany("INSERT OR IGNORE INTO files_to_delete(path, ts) VALUES(?,?)", [(f, time.time()) for f in files])
         # the audit rows are part of the same transaction: no delete without its record, no record without the delete
         x.execute(
             "INSERT INTO card_history(card_id,ts,reviewer,action,from_status,to_status,detail) VALUES(?,?,?,?,?,?,?)",
@@ -219,15 +252,17 @@ def _hard_delete(cid, user):
         )
     if m.get("job_id"):
         U.drop_upload(m["job_id"])
-    _add_tombstone(cid, c.get("created"))
+    try:
+        _add_tombstone(cid, c.get("created"))
+    except OSError as e:  # being read, e.g. by a backup: a restore finds the request in the history too
+        print("list of deleted cards not saved:", e, flush=True)
     exporting.forget_people()
-    for ph in photos:
-        U.remove_photo(ph)  # F08: front and back, with their thumbnails
-    for q in export_files:
-        try:
-            os.remove(q)
-        except FileNotFoundError:
-            pass
+    left = len(_remove_listed() & set(files))
+    if left:
+        auth.alog(
+            user["username"],
+            f"deleted card #{cid}: {left} file(s) could not be removed yet (in use); the scanner tries again every hour",
+        )
     x0 = U.db()
     try:
         x0.execute("VACUUM")  # compacts the file so freed pages are gone; best-effort (the delete is already committed)
@@ -235,6 +270,7 @@ def _hard_delete(cid, user):
         print("VACUUM after delete skipped:", e, flush=True)
     finally:
         x0.close()
+    _empty_log()
     U.drop_failed(m.get("sha256"), m.get("job_id"))
     for fn in os.listdir(U.DONE):  # job records (they hold the original file name)
         p_ = os.path.join(U.DONE, fn)
@@ -259,28 +295,149 @@ def _hard_delete(cid, user):
         "merged_details_removed": removed_merged,
         "merged_into": merged_into,
         "moved_to_pending": moved,
+        "files_left": left,
     }
 
 
-def _merge_left(x, tid, src):
-    """{history id of each merge of card src into card tid: the values it still leaves there}. After an Undo only those that
-    Undo kept because they were edited since. The rest is the card's own: the same number may have been typed in by hand."""
-    left, live = {}, []
-    for h in x.execute(
-        "SELECT id, action, detail FROM card_history WHERE card_id=? AND action IN ('merged_from','undo') ORDER BY id",
-        (tid,),
-    ).fetchall():
+def _detail(h):
+    try:
         d = json.loads(h["detail"] or "{}")
-        if h["action"] == "merged_from" and d.get("card") == src:
-            left[h["id"]] = d.get("added") or {}
-            live.append(h["id"])
-        elif live and d.get("undid") == f"Merge card #{src} into #{tid}":
-            i = live.pop()
-            left[i] = {k: v for k, v in left[i].items() if k in (d.get("kept_later_changes") or [])}
-    return left
+    except ValueError:
+        d = None
+    return d if isinstance(d, dict) else {}
 
 
-def _tell_kept_cards(cid, before, rv):
+def _traces(x, cid):
+    """Follows the merges in the order they happened: where did the details and the back photo of card cid go, also through
+    other cards (A into B, then B into C)? Their history rows are cleaned on the way.
+    -> gave: {card: [one entry per merge: {ts, src, all: the values that came, added: those still there, replaced,
+         via: all of cid's details that could be quoted in its note}]}. `added` after an Undo: only what Undo kept because it
+         was edited since. The rest is the card's own: the same number may have been typed in by hand.
+       photos: file names of cid's back photo
+       with_back: the cards that show it now"""
+    gave, photos, carried, touched = {}, set(), set(), set()
+    for h in x.execute(
+        "SELECT id, card_id, ts, action, detail FROM card_history "
+        "WHERE action IN ('merged_from','back_added','undo') AND card_id!=? ORDER BY id",
+        (cid,),
+    ).fetchall():
+        d, tid, new = textclean.clean(_detail(h)), h["card_id"], None
+        if h["action"] == "undo":
+            for e in reversed(gave.get(tid, [])):
+                if not e["undone"] and d.get("undid") == f"Merge card #{e['src']} into #{tid}":
+                    kept = d.get("kept_later_changes") or []
+                    e.update(undone=True, added={k: v for k, v in e["added"].items() if k in kept})
+                    break
+        elif h["action"] == "back_added":
+            src, name = d.get("from_card"), d.get("file")  # no name in rows from before 2026-12
+            if src and (src == cid or src in carried or name in photos):
+                photos |= {name} - {None}
+                carried.add(tid)
+                touched.add(tid)
+                e = {"ts": h["ts"], "src": src, "undone": True, "all": {}, "added": {}, "via": [], "replaced": {}}
+                gave.setdefault(tid, []).append(e)
+            else:
+                carried.discard(tid)  # it has a back photo of its own since
+            if src == cid:
+                new = _gone(cid)
+        elif d.get("card") == cid:
+            added = d.get("added") or {}
+            if added:
+                e = {"ts": h["ts"], "src": cid, "undone": False, "all": added, "added": added, "via": [added]}
+                gave.setdefault(tid, []).append(e | {"replaced": d.get("replaced") or {}})
+            new = _gone(cid)
+        elif gave:
+            src, added, repl = d.get("card"), d.get("added") or {}, d.get("replaced") or {}
+            came, here = gave.get(src, []), gave.get(tid, [])
+            mine, rest = _split(added, [e["added"] for e in came])
+            if added.get("note"):
+                rest["note"] = _clean_note(added["note"], cid, _passed_on(came + here))
+                if rest["note"] != added["note"]:
+                    mine["note"] = " | ".join(g["note"] for g in _passed_on(came) if g.get("note"))
+            _, repl_rest = _split(repl, [e["added"] for e in came + here])
+            if came and mine:
+                e = {"ts": h["ts"], "src": src, "undone": False, "all": mine, "added": mine, "via": _passed_on(came)}
+                # what this merge had replaced comes back only where nothing of the other card's own is left
+                back = {k: v for k, v in repl_rest.items() if k not in rest}
+                gave.setdefault(tid, []).append(e | {"replaced": back})
+            if (rest, repl_rest) != (added, repl):
+                new = {**d, "added": rest} | ({"replaced": repl_rest} if repl else {})
+        if new:
+            x.execute("UPDATE card_history SET detail=? WHERE id=?", (json.dumps(new), h["id"]))
+    shown = {t: U.meta(t).get("back_image") for t in touched}
+    return gave, photos, {t for t, name in shown.items() if name and (t in carried or name in photos)}
+
+
+def _gone(cid):
+    return {"card": cid, "added": {}, "removed_on_request": True}
+
+
+def _passed_on(entries):
+    return [g for e in entries for g in e["via"]]
+
+
+def _split(values, came):
+    """values = {field: value} of a merge; came = card cid's details that the merged card had received. -> (cid's part, the
+    rest). Only a value that came for that very field is cid's; the rest is the other card's own. Not the note."""
+    mine, rest = {}, {}
+    for k, v in values.items():
+        got = [g[k] for g in came if g.get(k)]
+        if k == "note" or not got:
+            rest[k] = v
+            continue
+        if k == "phones":
+            nums = {U._digits(p.get("number")) for g in got for p in g}
+            its = lambda p: U._digits(p.get("number")) in nums
+        else:
+            its = lambda e: any(e == g or isinstance(g, list) and e in g for g in got)
+        if isinstance(v, list):
+            mine[k], rest[k] = [e for e in v if its(e)], [e for e in v if not its(e)]
+        else:
+            (mine if its(v) else rest)[k] = v
+    return tuple({k: v for k, v in d.items() if v} for d in (mine, rest))
+
+
+def _also(g):
+    """How a merge quotes the text fields it did not keep in the note."""
+    return [f"{U._field_label(k)}: {v}" for k, v in g.items() if k != "note" and isinstance(v, str) and v]
+
+
+def _quoted(e):
+    return [t for g in e["via"] for t in [g.get("note")] + _also(g) if t]
+
+
+def _clean_note(note, cid, came):
+    """The note of a card without what merges wrote into it from card cid: 'From #12: ...' and 'Also: Title: ...'."""
+    old = note
+    for g in came:
+        if g.get("note"):
+            for lead in (" | ", ""):
+                note = note.replace(f"{lead}From #{cid}: {g['note']}", "")
+    # somebody has edited that part since: all of it goes, up to what the next merge wrote
+    note = re.sub(rf"(^| \| )From #{cid}: .*?(?= \| From #|$)", "", note, flags=re.S)
+    for t in (t for g in came for t in _also(g)):
+        note = re.sub(rf"(^| \| |(?<=: ))Also: {re.escape(t)}(?= \| |$)", "", note)
+    if note == old:
+        return note
+    note = re.sub(r"From #\d+:\s*(?=\||$)", "", note)  # that card had nothing else to pass on
+    return re.sub(r"\s*\|(\s*\|)+\s*", " | ", note).strip(" |")
+
+
+def _as_exported(c, details):
+    """The card as it may have been when it was exported, before later corrections: every mix of the names, companies and
+    emails its history mentions (`details`: of its history rows)."""
+    seen = {k: [c["fields"].get(k)] for k in ("first_name", "last_name", "company", "emails")}
+    for d in details:
+        for part in (d, d.get("changed"), d.get("added"), d.get("replaced")):  # edited, ai_checked, merged_from
+            for k, v in part.items() if isinstance(part, dict) else ():
+                if k in seen:
+                    seen[k] += [v.get("from"), v.get("to")] if isinstance(v, dict) else [v]
+    mails = [e for v in seen.pop("emails") if isinstance(v, list) for e in v]
+    mixes = itertools.product(*({v for v in vs if isinstance(v, str)} | {""} for vs in seen.values()))
+    return [{"fields": dict(zip(seen, mix), emails=mails)} for mix in mixes]
+
+
+def _tell_kept_cards(cid, before, with_back, rv):
     """The cards that lost details because card cid, once merged into them, is deleted: a history row (without the values),
     the approval check again, and the mark for the next import file. -> (cards that changed, those now back in pending)"""
     changed, moved = [], []
@@ -291,6 +448,8 @@ def _tell_kept_cards(cid, before, rv):
         ks = [k for k, v in now["fields"].items() if v != old["fields"].get(k)]
         if (now["note"] or "") != (old["note"] or ""):
             ks.append("note")
+        if tid in with_back:
+            ks.append("back_photo")
         if not ks:
             continue
         changed.append(tid)
@@ -299,7 +458,7 @@ def _tell_kept_cards(cid, before, rv):
         if now["status"] == "approved" and not U._reason_covers(tid, now["fields"]):
             if U._recheck_approved(tid, now["fields"], rv, why):
                 moved.append(tid)
-        if tid in U.sent_ids():
+        if ks != ["back_photo"] and tid in U.sent_ids():  # photos are not in an import file
             U.set_meta(tid, reexport=time.time())
             U.log(tid, rv, "reexport_needed", detail={"why": why})
     return changed, moved
@@ -338,9 +497,11 @@ def _redact(action, detail):
             out["export_id"] = d["export_id"]
         if action == "exported" and d.get("file"):
             out["file"] = d["file"]  # export file names hold no personal data
-        for k in ("why", "undid", "seconds", "after_days", "choice", "auto"):
-            if k in d and action != "back_to_pending":
+        for k in ("undid", "seconds", "after_days", "choice", "auto"):
+            if k in d:
                 out[k] = d[k]
+        if "why" in d and action in ("reexport_needed", "needs_admin_cleared"):
+            out["why"] = d["why"]  # one of our own sentences; elsewhere it can be a person's words, or quote the card
     elif action == "mc_trade_choice":
         out["choice"] = d
     return out
@@ -373,8 +534,7 @@ def _unmerge(x, tid, added, cid, replaced=None):
     n = 0
     for k, v in added.items():
         if k == "note":
-            nt = (r["note"] or "").replace(f" | From #{cid}: {v}", "").replace(f"From #{cid}: {v}", "").strip(" |")
-            x.execute("UPDATE cards SET note=? WHERE id=?", (nt, tid))
+            x.execute("UPDATE cards SET note=? WHERE id=?", (_clean_note(r["note"] or "", cid, [added]), tid))
             n += 1
         elif k == "phones":
             gone = {U._digits(p.get("number")) for p in v}
@@ -391,17 +551,51 @@ def _unmerge(x, tid, added, cid, replaced=None):
         elif f.get(k) == v:
             f[k] = replaced.get(k, "")
             n += 1  # round 8: a merge may have replaced a flagged value
+        for ok in ("confirmed_ok", "confirmed_meta", "confirmed_by"):  # 'confirmed as correct' quotes the value
+            if isinstance(f.get(ok), dict):
+                f[ok].pop(k, None)
     x.execute("UPDATE cards SET fields=? WHERE id=?", (json.dumps(f), tid))
     return n
 
 
 # ---------------------------------------------------------------- retention
+DRAFT_KEEP_S = 30 * 86400
+
+
 def purge(now=None, who="retention"):
     """Delete card photos older than image_retention_days and stored export files older than export_retention_days.
     Card text (the contact details) stays, so approved contacts and the audit trail survive."""
     now = now or time.time()
-    store.tidy_safety_copy(now - 30 * 86400)  # also with automatic deletion off: nobody knows this file is there
     res = {"images": 0, "exports": 0}
+
+    def gone(remove, *a):
+        """One file that is in use must not stop the rest: it stays as it is, and the next run tries again."""
+        try:
+            remove(*a)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print("not deleted now, the clean-up tries again:", e, flush=True)
+            res["failed"] = res.get("failed", 0) + 1
+            return False
+        return True
+
+    # First what nobody can reach, also with automatic deletion off: that switch is about photos and copies people use
+    _remove_listed()
+    _empty_log()
+    store.tidy_safety_copy(now - 30 * 86400)
+    with U.db() as c:
+        # undo snapshots hold full copies of card data but can only be used for 24 h: drop them after 2 days
+        res["undo_snapshots"] = c.execute(
+            "UPDATE actions SET snapshot='[]' WHERE ts<? AND snapshot!='[]'", (now - 2 * 86400,)
+        ).rowcount
+        c.execute("DELETE FROM drafts WHERE ts<? OR card_id NOT IN (SELECT id FROM cards)", (now - DRAFT_KEEP_S,))
+    named = {r[0] for r in U.db().execute("SELECT stored FROM exports WHERE stored IS NOT NULL")}
+    named |= {f"{n}.{k}" for n in named for k in U.COMPANION}
+    for fn in os.listdir(U.EXP):  # an hour: the files of an export are there before its row
+        fp = os.path.join(U.EXP, fn)
+        if fn not in named and os.path.isfile(fp) and 0 < U._mtime(fp) < now - 3600:
+            gone(os.remove, fp)
     if auth.get_setting("retention_enabled") != "1":
         return res
     di = int(auth.get_setting("image_retention_days"))
@@ -414,8 +608,9 @@ def purge(now=None, who="retention"):
         )
         .fetchall()
     ):
-        U.remove_photo(r["image"])
-        U.remove_photo(U.meta(r["id"]).get("back_image"))  # F08: both sides, with thumbnails
+        # F08: both sides, with thumbnails
+        if not all([gone(U.remove_photo, n) for n in (r["image"], U.meta(r["id"]).get("back_image"))]):
+            continue
         with U.db() as c:
             c.execute("UPDATE cards SET image='' WHERE id=?", (r["id"],))
         U.set_meta(r["id"], image_deleted=now)
@@ -427,19 +622,11 @@ def purge(now=None, who="retention"):
         .fetchall()
     ):
         p = os.path.join(U.EXP, r["stored"])
-        for q in [p] + [p + "." + n for n in U.COMPANION]:
-            try:
-                os.remove(q)
-            except FileNotFoundError:
-                pass
+        if not all([gone(os.remove, q) for q in [p] + [p + "." + n for n in U.COMPANION]]):
+            continue
         with U.db() as c:
             c.execute("UPDATE exports SET stored=NULL WHERE id=?", (r["id"],))
         res["exports"] += 1
-    # undo snapshots hold full copies of card data but can only be used for 24 h: drop them after 2 days
-    with U.db() as c:
-        res["undo_snapshots"] = c.execute(
-            "UPDATE actions SET snapshot='[]' WHERE ts<? AND snapshot!='[]'", (now - 2 * 86400,)
-        ).rowcount
     # orphan photos (e.g. an upload that crashed before its card was saved) follow the same retention clock
     known = {r[0] for r in U.db().execute("SELECT image FROM cards WHERE image!=''")} | {
         r[0] for r in U.db().execute("SELECT back_image FROM card_meta WHERE back_image IS NOT NULL")
@@ -449,22 +636,21 @@ def purge(now=None, who="retention"):
     if os.path.isdir(U.CORR):
         for fn in os.listdir(U.CORR):
             fp = os.path.join(U.CORR, fn)
-            if not fn.endswith(".json") and os.path.getmtime(fp) < cutoff:
-                os.remove(fp)
+            if not fn.endswith(".json") and U._mtime(fp) < cutoff and gone(os.remove, fp):
                 res["corrections"] = res.get("corrections", 0) + 1
+        try:  # and the typed details go with their photo
+            gone(_keep_examples, lambda name: os.path.isfile(os.path.join(U.CORR, name)))
+        except ValueError as e:
+            print("the list of test examples can't be read:", e, flush=True)
     for fn in os.listdir(U.UP):
         fp = os.path.join(U.UP, fn)
-        if fn not in known and os.path.isfile(fp) and os.path.getmtime(fp) < cutoff:
-            U.remove_photo(fn)
+        if fn not in known and os.path.isfile(fp) and U._mtime(fp) < cutoff and gone(U.remove_photo, fn):
             res["orphans"] = res.get("orphans", 0) + 1
     for fn in os.listdir(U.THUMBS):  # F08: thumbnails whose photo is gone (e.g. deleted by an older version)
         base = fn.rsplit(".", 2)[0] if fn.endswith(".webp") else None
         if base and base not in known and not os.path.isfile(os.path.join(U.UP, base)):
-            try:
-                os.remove(os.path.join(U.THUMBS, fn))
+            if gone(os.remove, os.path.join(U.THUMBS, fn)):
                 res["orphan_thumbs"] = res.get("orphan_thumbs", 0) + 1
-            except FileNotFoundError:
-                pass
     if res["images"] or res["exports"] or res.get("orphans"):
         auth.alog(who, f"retention purge: {res['images']} photo(s), {res['exports']} export file(s) deleted")
     return res
