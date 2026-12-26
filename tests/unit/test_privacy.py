@@ -241,6 +241,37 @@ def test_a_merge_undone_before_the_next_one_carries_nothing_on(p):
     assert r["merged_into"] == [] and [x["number"] for x in st.get(c)["fields"]["phones"]] == ["330-555-8123"]
 
 
+def test_confirmations_reasons_and_unsaved_typing_that_quote_a_merged_value_go_too(p):
+    ui, st = p["ui"], p["store"]
+    title = "Zinnobermeister Prägewerk"  # the accent: JSON stores it as a code
+    a = person(p, "prx", first_name="Zebulon", title=title)
+    b = person(p, "prx", first_name="Orla")
+    merge(p, a, b)
+    f = st.get(b)["fields"]
+    assert f["title"] == title
+    marks = ("confirmed_ok", "confirmed_meta", "confirmed_by")
+    st.update(b, fields=f | {k: {"title": title, "company": "Mill"} for k in marks})
+    ui.set_meta(b, **{k: json.dumps({"reason": f"{title} is right"}) for k in ("override", "needs_admin")})
+    ok(p["rev"].post(f"/api/cards/{b}/draft", json={"vals": {"title": title + " II"}}))
+    places = {t for t, *_ in found(p, "zinnobermeister")}
+    assert {"cards", "card_meta", "drafts"} <= places
+    delete(p, a)
+    assert found(p, "zinnobermeister") == []
+    assert all(st.get(b)["fields"][k] == {"company": "Mill"} for k in marks) and "is right" in ui.meta(b)["override"]
+
+
+def test_the_merged_part_of_a_note_goes_whole_when_it_was_edited(p):
+    """Nobody can tell which of the words are about the person who asked. A line below an untouched part stays."""
+    st = p["store"]
+    for edit, left in ((("gala", "gala 2026"), "vip"), (("", ""), "vip\nCall on Monday")):
+        a = person(p, "pry", "met at the gala", first_name="Zebulon")
+        b = person(p, "pry", "vip", first_name="Orla")
+        merge(p, a, b)
+        save(p, b, note=st.get(b)["note"].replace(*edit) + "\nCall on Monday")
+        r = delete(p, a)
+        assert st.get(b)["note"] == left and r["merged_into"] == [b]
+
+
 def test_the_keys_a_card_was_exported_under_go_too(p):
     """The name and the email were corrected after the export. The other person in the same file stays."""
     ui = p["ui"]

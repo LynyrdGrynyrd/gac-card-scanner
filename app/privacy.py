@@ -452,7 +452,8 @@ def _clean_note(note, cid, came):
         if g.get("note"):
             for lead in (" | ", ""):
                 note = note.replace(f"{lead}From #{cid}: {g['note']}", "")
-    # somebody has edited that part since: all of it goes, up to what the next merge wrote
+    # somebody has edited that part since: all of it goes, up to what the next merge wrote, with their own words and the lines
+    # below it. Nobody can tell which of them are about the person who asked
     note = re.sub(rf"(^| \| )From #{cid}: .*?(?= \| From #|$)", "", note, flags=re.S)
     for t in (t for g in came for t in _also(g)):
         note = re.sub(rf"(^| \| |(?<=: ))Also: {re.escape(t)}(?= \| |$)", "", note)
