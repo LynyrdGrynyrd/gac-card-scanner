@@ -11,7 +11,8 @@ keep working until someone sets them up):
 - macOS: secrets `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY` (+ `APPLE_API_KEY_BASE64`,
   `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` for notarization) → `packaging/macos/sign_notarize.sh --sign-only` signs the .app
   before the DMG is made, then a second call signs, notarizes and staples the DMG. Signing errors fail the build.
-- Every installer also gets a build-provenance attestation (`actions/attest-build-provenance`).
+- Every installer and `SHA256SUMS.txt` also get a build-provenance attestation (`actions/attest-build-provenance`); without it
+  the workflow stops before the release.
 
 SignPath Foundation and Azure Artifact Signing need their own GitHub actions; the snippets below are still proposals
 (pin any action you add to a commit SHA, like the others in the workflow).

@@ -30,13 +30,18 @@ if not exist ".venv\Scripts\python.exe" (
   %PY% -m venv .venv || (echo Could not create environment. & pause & exit /b 1)
 )
 ".venv\Scripts\python.exe" -m pip install -q --upgrade pip >nul 2>nul
-REM the tested, fully pinned versions (Python 3.12/3.13); on another Python version fall back to the ranges in requirements.txt
+REM The tested, fully pinned versions, made for Python 3.12 and 3.13. Only another Python may fall back to the ranges in
+REM requirements.txt: on 3.12 and 3.13 something else is wrong (often the internet), and untested versions would hide it.
+set FAILED=Installing components failed - check the internet connection, then double-click this file again.
+REM One step per line, not in one block: an "exit /b 1" inside a block in a block ended with code 0.
+set TESTED=1
 ".venv\Scripts\python.exe" -m pip install -q -r requirements.lock.txt
-if errorlevel 1 (
-  echo ^(Exact tested versions not available for this Python: installing compatible versions instead.^)
-  ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
-)
-if errorlevel 1 (echo Installing components failed - check the internet connection. & pause & exit /b 1)
+if errorlevel 1 set TESTED=
+if not defined TESTED ".venv\Scripts\python.exe" -c "import sys; sys.exit(sys.version_info[:2] in ((3, 12), (3, 13)))"
+if errorlevel 1 (echo %FAILED% & pause & exit /b 1)
+if not defined TESTED echo (The tested versions are for Python 3.12 and 3.13: installing compatible versions for this Python instead.)
+if not defined TESTED ".venv\Scripts\python.exe" -m pip install -q -r requirements.txt
+if errorlevel 1 (echo %FAILED% & pause & exit /b 1)
 set "TESS="
 where tesseract >nul 2>nul && set TESS=1
 if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" (set TESS=1& set "PATH=%PATH%;C:\Program Files\Tesseract-OCR")

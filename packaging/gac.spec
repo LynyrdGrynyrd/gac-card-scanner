@@ -1,6 +1,6 @@
 # PyInstaller spec (onedir). Build from the repo root:  pyinstaller packaging/gac.spec --noconfirm
 # Expects a prepared Tesseract folder in packaging/build/tesseract (see .github/workflows/release.yml).
-import os, sys
+import os, platform, sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs, collect_all
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 NAME = "GAC Card Scanner"
@@ -44,9 +44,12 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name=NAME, console=False, i
           target_arch=os.environ.get("GAC_TARGET_ARCH") or None, upx=False)
 coll = COLLECT(exe, a.binaries, a.datas, name=NAME, upx=False)
 if sys.platform == "darwin":
+    # The oldest macOS each kind of Mac needs, as README.md says. An older Mac then says so instead of failing to start, and
+    # packaging/macos/check_min_macos.py stops the release when a bundled library needs a newer one.
+    min_macos = "14.0" if (os.environ.get("GAC_TARGET_ARCH") or platform.machine()) == "arm64" else "15.0"
     app = BUNDLE(coll, name=NAME + ".app", icon=icon, bundle_identifier="org.gac.cardscanner",
                  version=os.environ.get("GAC_VERSION", "0.0.0"),
-                 info_plist={"LSUIElement": False, "NSHighResolutionCapable": True, "CFBundleShortVersionString": os.environ.get("GAC_VERSION", "0.0.0")})
+                 info_plist={"LSMinimumSystemVersion": min_macos, "LSUIElement": False, "NSHighResolutionCapable": True, "CFBundleShortVersionString": os.environ.get("GAC_VERSION", "0.0.0")})
     # v0.4.14: Tesseract goes in as is: the binary in Contents/Frameworks/tesseract (next to the app's other code, where the
     # launcher looks), its language data and licence texts in Contents/Resources/tesseract with links back (PyInstaller's layout)
     if os.path.isdir(tess):

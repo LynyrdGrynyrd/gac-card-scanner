@@ -90,7 +90,12 @@ def _workflow(name):
     return read(".github", "workflows", name), yaml.safe_load(read(".github", "workflows", name))
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
+def _run(wf, job):
+    """What a job runs, in one text."""
+    return "\n".join(str(st.get("run", "")) for st in wf["jobs"][job]["steps"])
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "release.yml", "weekly.yml"])
 def test_actions_pinned_by_sha_and_checkout_without_credentials(name):
     text, wf = _workflow(name)
     uses = re.findall(r"uses:\s*([^\s#]+)", text)
@@ -110,10 +115,56 @@ def test_release_permissions_version_check_and_pins():
     assert writers == {"release"}
     assert wf["jobs"]["provenance"]["permissions"] == {"contents": "read", "id-token": "write", "attestations": "write"}
     assert "VERSION" in str(wf["jobs"]["check"]) and "--notes-file" in text
-    for k in ("PYINSTALLER_VERSION", "PYWEBVIEW_VERSION"):
-        assert re.fullmatch(r"\d+(\.\d+)+", wf["env"][k])
     assert re.fullmatch(r"[0-9a-f]{64}", wf["env"]["WEBVIEW2_SHA256"]) and "Get-FileHash" in text
     assert "sign.ps1" in text and "sign_notarize.sh" in text
+
+
+def test_the_build_tools_have_checksums():
+    """2026-12: PyInstaller and pywebview had a version, but what they bring along was whatever PyPI had that day, and a
+    part of it ends up in the apps."""
+    lines = code(read("packaging", "requirements-desktop.txt")).replace("\\\n", " ").splitlines()
+    tools = {}
+    for line in lines:
+        m = re.fullmatch(r"([a-z0-9-]+)==(\S+)( ; [^-]+?)?((?: +--hash=sha256:[0-9a-f]{64})+) *", line)
+        assert m, line
+        tools[m.group(1)] = m.group(2)
+    wanted = dict(re.findall(r"^([a-z-]+)==(\S+)", read("packaging", "requirements-desktop.in"), re.M))
+    assert {"pyinstaller", "pyinstaller-hooks-contrib", "pywebview", "onnxruntime"} == set(wanted)
+    assert {n: tools[n] for n in wanted} == wanted and "setuptools" in tools
+    # A package on both lists would be installed twice, with two versions after the next update of one list. onnxruntime is
+    # the exception: Intel Macs need an older one (install_packages.py).
+    assert set(tools) & set(lock_pins()) == {"onnxruntime"}
+    wf = _workflow("release.yml")[1]
+    for job in ("windows", "macos"):
+        run = _run(wf, job)
+        assert "python packaging/install_packages.py" in run and "pip install" not in run, job
+        # into the Python that goes into the app, not the one of actions/setup-python
+        assert -1 < run.find("packaging/fetch_python.py") < run.index("packaging/install_packages.py"), job
+
+
+def test_a_release_uses_no_shared_cache_and_no_unchecked_language_data():
+    text, wf = _workflow("release.yml")
+    steps = [st for j in wf["jobs"].values() for st in j["steps"]]
+    assert not [st for st in steps if "cache" in str(st.get("uses")) or "cache" in str(st.get("with"))]
+    assert "fetch_tessdata.py" in _run(wf, "windows") and "traineddata" not in text
+    mac = code(read("packaging", "macos", "bundle_tesseract.sh"))
+    assert "fetch_tessdata.py" in mac and "brew install cmake\n" in mac and "--prefix tesseract" not in mac
+    # CI on Windows fetches the same file when the installer leaves it out
+    eng = re.search(r'"eng\.traineddata": "([0-9a-f]{64})"', read("packaging", "fetch_tessdata.py")).group(1)
+    assert eng in read(".github", "workflows", "ci.yml")
+
+
+def test_nothing_is_released_without_proof_of_origin():
+    """2026-12: the step was allowed to fail, so a release could go out without it and look fine. The list of checksums had
+    no proof at all."""
+    text, wf = _workflow("release.yml")
+    assert "continue-on-error" not in text
+    names = [str(st.get("uses", st.get("run"))).split("@")[0] for st in wf["jobs"]["provenance"]["steps"]]
+    assert "SHA256SUMS.txt" in names[1] and names[2:] == ["actions/attest-build-provenance", "actions/upload-artifact"]
+    assert wf["jobs"]["provenance"]["steps"][2]["with"]["subject-path"] == "out/*"
+    assert "provenance" in wf["jobs"]["release"]["needs"]
+    assert "sha256sum --check --strict SHA256SUMS.txt" in _run(wf, "release")
+    assert "SHA256SUMS.txt)" not in _run(wf, "release")  # not made again: only the list with the proof is published
 
 
 def test_release_waits_for_green_ci():
@@ -130,6 +181,44 @@ def test_release_waits_for_green_ci():
     )
     for name in ("windows", "macos"):
         assert wf["jobs"][name]["needs"] == "check"
+
+
+def test_the_mac_app_says_which_macos_it_needs():
+    """2026-12: the app promised nothing itself, and the release only printed the version its small starter needs. Now the
+    app carries the number from the README, and the release compares every bundled file with it."""
+    readme = read("README.md")
+    apple = re.search(r"Apple silicon[^|]*macOS (\d+) or newer", readme).group(1)
+    intel = re.search(r"Intel processor, macOS (\d+) or newer", readme).group(1)
+    assert f"macOS {apple} or newer; Intel Macs need macOS {intel}" in read("QUICKSTART.md")
+    spec = code(read("packaging", "gac.spec"))
+    assert re.search(rf'min_macos = "{apple}\.0" if .* == "arm64" else "{intel}\.0"', spec)
+    assert '"LSMinimumSystemVersion": min_macos' in spec
+    assert f'MIN_MACOS="${{GAC_MIN_MACOS:-{apple}.0}}"' in read("packaging", "macos", "bundle_tesseract.sh")
+    run = _run(_workflow("release.yml")[1], "macos")
+    assert run.index("gac.spec") < run.index("check_min_macos.py") < run.index("make_dmg.sh")
+
+
+def test_known_security_holes_are_looked_for_in_ci_the_release_and_every_week():
+    """2026-12: only a push looked for them, and a release trusted a CI run that could be weeks old."""
+    for name, job in (("ci.yml", "pip-audit"), ("release.yml", "check"), ("weekly.yml", "audit")):
+        run = _run(_workflow(name)[1], job)
+        assert "scripts/audit_packages.sh" in run and "pip install pip-audit==2.10.1" in run, name
+        assert "requirements.lock.txt" in run and "packaging/requirements-desktop.txt" in run, name
+    text, wf = _workflow("weekly.yml")
+    on = wf[True]  # YAML reads the word "on" as true
+    assert set(on) == {"schedule", "workflow_dispatch"}  # never part of a pull request
+    # only the job that writes the issue may do so, and it runs nobody else's code
+    assert wf["permissions"] == {"contents": "read"} and "permissions" not in wf["jobs"]["audit"]
+    assert wf["jobs"]["report"]["permissions"] == {"issues": "write"}
+    assert not [st for st in wf["jobs"]["report"]["steps"] if "uses" in st or "pip " in st["run"]]
+
+
+def test_ci_tries_safaris_engine_and_a_card_in_the_container():
+    wf = _workflow("ci.yml")[1]
+    webkit = next(st for st in wf["jobs"]["e2e"]["steps"] if (st.get("env") or {}).get("GAC_E2E_BROWSER") == "webkit")
+    assert "tests/e2e/test_flows.py" in webkit["run"] and "chromium webkit" in _run(wf, "e2e")
+    assert "GAC_E2E_BROWSER" in read("tests", "e2e", "conftest.py")
+    assert "tests/docker_restore.sh" in _run(wf, "docker") and "/api/scan" in read("tests", "docker_restore.sh")
 
 
 def test_docker_image_uses_the_lock_and_ships_what_the_app_reads():
@@ -190,6 +279,9 @@ def test_dependabot_splits_python_updates_and_leaves_the_held_ones_alone():
     for n in ("pydantic", "pydantic-core", "schemathesis", "jsonschema-rs", "graphql-core", "pyee"):
         assert n in ignored and ignored[n] is None, n
     assert pip["versioning-strategy"] == "increase-if-necessary"  # the ranges in requirements.txt stay as written
+    # Its folder is read too unless it is left out. Dependabot would make that list again for Linux only, without the parts
+    # for Windows and Mac, and every pull request with it would fail.
+    assert pip["exclude-paths"] == ["packaging/**"]
 
 
 def test_the_certificate_for_phones_is_accepted(tmp_path, capsys):
@@ -214,3 +306,16 @@ def test_the_certificate_for_phones_is_accepted(tmp_path, capsys):
                 except ssl.SSLWantReadError:
                     pass
         assert not ends, host
+
+
+def test_the_readme_says_how_to_remove_the_app_and_its_data_from_a_mac():
+    """2026-12: dragging the app to the Trash leaves every card, photo and backup on the Mac."""
+    t = " ".join(read("README.md").split())
+    steps = t[t.index("Removing it from a Mac") : t.index("**File → Backups and passwords** puts")]
+    name = re.search(r'^APP = "(.+)"', read("packaging", "launcher.py"), re.M).group(1)
+    assert 'os.path.expanduser("~/Library/Application Support")' in read("packaging", "launcher.py")
+    assert "`~/Library/Application Support`" in steps
+    assert f"`{name}`" in steps and f"`{name} Backups`" in steps
+    bundle = re.search(r'bundle_identifier="([^"]+)"', read("packaging", "gac.spec")).group(1)
+    ours = re.findall(r"org\.gac\.\w+", steps)
+    assert len(ours) == 5 and set(ours) == {bundle}

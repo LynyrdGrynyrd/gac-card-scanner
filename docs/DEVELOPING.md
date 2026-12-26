@@ -163,7 +163,8 @@ Retired addresses: `/`, `/queue`, `/card/{id}` and `/export.*` redirect to `/ui`
 ```
 Which file tests what: [tests/unit/README.md](../tests/unit/README.md). CI (`.github/workflows/ci.yml`) runs the unit tests on
 Ubuntu, Windows and macOS, plus lint, a scan of the dependencies for known security holes, both accuracy checks, the API
-fuzzing and the browser tests.
+fuzzing, the browser tests and the Docker image. Once a week `.github/workflows/weekly.yml` looks for new security holes in the
+packages of main and of the latest release, and keeps one GitHub issue about them.
 
 All test and demo cards are generated (`tests/gen_cards.py`, `tests/gen_hard.py`, `tests/gen_synth2.py`) with fictional people and
 555 numbers. To make the first set again: `python tests/gen_cards.py && python tests/gen_hard.py && python tests/eval.py`.
@@ -210,8 +211,16 @@ pushed. Entry point: `packaging/launcher.py` (pywebview window; `--headless` for
 
 To release: update `VERSION`, add a `## vX.Y.Z` section to `CHANGELOG.md` (it becomes the release notes) and correct the sentence
 about the current version under the results in `README.md` (a unit test wants the version named there). Commit, wait for CI to pass,
-then tag `vX.Y.Z`. The workflow stops if the tag and `VERSION` differ or if CI has not passed on that commit.
+then tag `vX.Y.Z`. The workflow stops if the tag and `VERSION` differ, if a security hole is known in a pinned package, if CI has
+not passed on that commit, or if a file in the Mac app needs a newer macOS than the app promises.
 
-Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer gets a
-build-provenance attestation (`gh attestation verify <file> --repo LynyrdGrynyrd/gac-card-scanner`) and is listed in
-`SHA256SUMS.txt`.
+What goes into the apps is fixed: Python (`packaging/fetch_python.py`), the packages (`requirements.lock.txt`), the build
+tools with checksums (`packaging/requirements-desktop.txt`; its first lines say how to change them), Tesseract and its
+language data (`packaging/fetch_tessdata.py`). Dependabot updates only the packages: look for a newer Python 3.12 before a
+release. The build uses no download cache, because other
+runs in this repository could write to it.
+
+Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer is
+listed in `SHA256SUMS.txt`, and all of them, with that list, get a build-provenance attestation
+(`gh attestation verify <file> --repo LynyrdGrynyrd/gac-card-scanner`). When that step fails, nothing is released; if only
+GitHub's service was down, **Re-run failed jobs** goes on from there.

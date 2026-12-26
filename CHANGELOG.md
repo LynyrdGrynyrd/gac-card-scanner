@@ -271,6 +271,14 @@
 - Docker: when the scanner cannot read the https key or certificate, it stops and shows the command that fixes it. Before, it stopped with a Python error, or served plain http without a word when the whole `certs` folder was closed. The https steps are in HANDOFF.md.
 - The guide and the files for publishing a demo on the internet are removed: there is no hosted version. Demo mode stays, for trying the scanner on your own computer (docs/DEVELOPING.md, "Demo mode").
 
+### Installers and start files
+- The Mac app now says which macOS it needs (macOS 14 on Apple silicon, macOS 15 on Intel), and a release is stopped if any part of it needs a newer one. Before, an app could be released that did not start on a macOS version we promise.
+- The Windows and Mac apps are built with a current Python 3.12 (3.12.16). Before, they had 3.12.10 from April 2025, which gets no more security fixes.
+- Every week the project looks for security holes that became known in the parts of the latest release, and keeps one public issue about them.
+- `start.command` and `start.bat` stop with a message when the installation fails, for example because the connection was lost. Before, they went on and installed versions nobody had tested. With a Python other than 3.12 or 3.13, and on Macs with an Intel processor, they still try the newest matching versions, because the tested ones do not fit there.
+- Everything that goes into the installers is a fixed version. The build tools, Python and Tesseract's language data are also compared with a checksum. A release without proof of where it was built is no longer published, and the list of checksums (`SHA256SUMS.txt`) has that proof too.
+- README says how to remove the app and all its data from a Mac. Dragging it to the Trash keeps the cards, photos and backups.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

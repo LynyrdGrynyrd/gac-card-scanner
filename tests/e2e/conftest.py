@@ -1,6 +1,8 @@
-"""End-to-end browser tests (Playwright, Chromium): the real app (uvicorn app.main:app, like start.command) on a free
+"""End-to-end browser tests (Playwright): the real app (uvicorn app.main:app, like start.command) on a free
 localhost port in a subprocess, with ALL data in a temp folder. Run: python -m pytest -q tests/e2e
-Needs: pip install -r requirements-dev.txt; python -m playwright install chromium (CI: --with-deps); Tesseract."""
+Needs: pip install -r requirements-dev.txt; python -m playwright install chromium (CI: --with-deps); Tesseract.
+In Safari's engine, which also shows the Mac app's window: python -m playwright install webkit, then
+GAC_E2E_BROWSER=webkit python -m pytest -q tests/e2e/test_flows.py"""
 
 import contextlib, glob, os, re, socket, subprocess, sys, tempfile, time, urllib.request
 import pytest
@@ -92,14 +94,16 @@ def _chromium_fallback():
 
 @pytest.fixture(scope="session")
 def browser():
+    name = os.environ.get("GAC_E2E_BROWSER") or "chromium"
     with pw.sync_playwright() as p:
         try:
-            b = p.chromium.launch()
+            b = getattr(p, name).launch()
         except pw.Error as e:
-            exe = _chromium_fallback()
+            exe = _chromium_fallback() if name == "chromium" else None
             if not exe or "Executable doesn't exist" not in str(e):
                 raise
             b = p.chromium.launch(executable_path=exe)
+        assert b.browser_type.name == name  # otherwise CI's run in Safari's engine could pass in Chromium
         yield b
         b.close()
 

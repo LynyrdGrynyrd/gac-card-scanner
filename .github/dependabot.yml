@@ -9,6 +9,9 @@ updates:
     open-pull-requests-limit: 5
     # leave the ranges in requirements.txt alone when they already allow the new version; the pins move
     versioning-strategy: increase-if-necessary
+    # The build tools of the desktop apps. Their list is made for all systems at once with uv (its first lines say how);
+    # Dependabot would make it again for Linux only, without the parts for Windows and Mac.
+    exclude-paths: ["packaging/**"]
     # One pull request per area, so an update that does not fit holds up only its own area. A package goes to the first group
     # that matches. New major versions are in no group: each gets its own pull request.
     groups:
