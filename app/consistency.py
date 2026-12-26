@@ -265,6 +265,64 @@ def _adj(conf, k, delta, cap=0.97, floor=None):
         conf[k] = round(max(lowest, min(v, v + delta)), 2)
 
 
+def _own_login(la, fn, ln):
+    """The login can be this person's (letters only, see _alpha). mike.miller@ is not John Miller's: a shared last name
+    counts only with nothing else, the same initial or a short form of the first name next to it."""
+    if fn and ln and la in (fn + ln[0], ln + fn[0]) or len(fn) >= 3 and fn in la:
+        return True
+    if len(ln) >= 3 and ln in la:
+        rest = la.replace(ln, "", 1)
+        return not rest or not fn or rest[0] == fn[0] or rest in fn
+    return max(_sim(la, fn + ln), _sim(la, fn[:1] + ln), _sim(la, ln)) >= 0.8  # misread
+
+
+_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]+\s?@\s?[A-Za-z0-9-]+(?:\s?\.\s?[A-Za-z0-9-]+)+")  # a reader may add spaces
+_ZIP = re.compile(rf"\b(?:{'|'.join([*STATES, *STATES.values()])})[.,]?\s*(\d{{5}})(?!\d)")
+
+
+def several_cards(f, text):
+    """Does this ONE card hold the text of several? Cards that could not be cut apart (white cards on a white scanner bed)
+    are read as one, with the details of several people mixed. Returns None, or (what the photo shows, the fields that
+    settle it once a person has checked one of them).
+    Judged on the text read, not on the fields: a QR code fills those with its own person and hides the others."""
+    text = (text or "").split("--- back of card ---")[0]
+    mails = [re.sub(r"\s+", "", m).lower().strip(".+-_") for m in _MAIL.findall(text)] if text.count("@") > 1 else []
+    # 1. personal emails of more than one person
+    fn, ln, company = _alpha(f.get("first_name")), _alpha(f.get("last_name")), _alpha(f.get("company"))
+    people = {}
+    for e in mails:
+        login, dom = e.split("@", 1)
+        la = _alpha(login)
+        # info@ (or a misread "infoe@"), and akronbakery@gmail.com at the Akron Bakery, are nobody's own address
+        if len(la) < 2 or any(_sim(la, g) >= 0.85 for g in GENERIC) or (len(la) > 4 and la in company):
+            continue
+        # one address read twice, or one person's two addresses. The logins decide: two colleagues share the rest
+        if not any(
+            _sim(la, o) >= 0.75 or ((la in o or o in la) and _sim(dom, x.split("@")[1]) >= 0.75)
+            for o, x in people.items()
+        ):
+            people[la] = e
+    if len(people) > 1 and not all(_own_login(la, fn, ln) for la in people):
+        shown = ", ".join([*people.values()][:4]) + (" …" if len(people) > 4 else "")
+        return f"{len(people)} people's emails ({shown})", ("emails",)
+    # 2. cards without an email: two unrelated websites AND two ZIP codes. Neither is enough alone: many a card names two
+    # offices, and 4 in 100 single cards seem to show two websites (one is a misread email)
+    if len(set(_ZIP.findall(text))) < 2:
+        return None
+    from .parser import EMAIL, SOCIAL, URL, URL_ANY
+
+    sites = []
+    plain = SOCIAL.sub("", EMAIL.sub("", re.sub(r"\bwww\s*\.\s*", "www.", text, flags=re.I)))
+    for d in [m.group(0) for x in (URL, URL_ANY) for m in x.finditer(plain)] + [e.split("@", 1)[1] for e in mails]:
+        d = reg(_dom(d))
+        c = _core(d)
+        if d not in FREE and not any(c in o or o in c or _sim(c, o) >= 0.75 for o in map(_core, sites)):
+            sites.append(d)
+    if len(sites) < 2:
+        return None
+    return f"{len(sites)} websites ({', '.join(sites[:4])}) and more than one address", ("website", "address")
+
+
 def check(f):
     """Returns (confidence_adjustments_applied: dict, flags: list[{code, fields, text}]). Mutates f['confidence']."""
     conf = f.setdefault("confidence", {})

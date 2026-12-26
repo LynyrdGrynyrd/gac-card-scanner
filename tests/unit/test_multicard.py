@@ -1,13 +1,15 @@
 """Several cards on one photo or page: nobody is dropped without a word, and people read as ONE card are flagged and kept
 out of bulk approve. Invented people only (tests/r18/gen_r18.py)."""
 
-import io, os, sys
+import io, os, sys, time
+import openpyxl
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "r18"))
 import gen_r18 as G
 from app import formats as F
+from app.consistency import several_cards
 
 WHITE = (252, 252, 250)
 
@@ -79,3 +81,149 @@ def test_one_card_with_picture_blocks_stays_one_card():
     d.text((40, 450), "330-555-0101   avery@example.com", fill=(20, 20, 20), font=G._font(34))
     assert len(F.find_cards(im)[0]) == 2
     assert F.expand(_jpg(im), "c.jpg") is None
+
+
+# ---------------------------------------------------------------- several people read as one card
+ONE = [
+    "ann.lee@acme.example\ninfo@acme.example",  # a shared mailbox is nobody
+    "ann.lee@acme.example\ninfoe@acme.example",  # ... also misread
+    "alee@acme.example\nann.lee77@mail.example",  # one person, two addresses
+    "ann.lee@acme.example\nann.1ee@acme.example",  # one address read twice
+    "ann.lee@acme.example\nlee@acme.example",  # ... once without its start
+    "ann.lee@acme.example\nleebakery@mail.example",  # the firm's own mailbox (Lee Bakery)
+    "ann.lee@acme.example\n\n--- back of card ---\nbob@brick.example",  # the back is another photo
+    "Akron, OH 44308\nStow, OH 44224\nwww.acme.com\nann@acme.com",  # two offices
+    "Akron, OH 44308\nwww.acme.com\nwww.brick.org\nlinkedin.com/in/annlee",  # two websites
+    "",
+]
+
+
+@pytest.mark.parametrize("text", ONE)
+def test_one_person_is_not_flagged(text):
+    assert several_cards({"first_name": "Ann", "last_name": "Lee", "company": "Lee Bakery"}, text) is None
+
+
+def test_odd_values_are_not_flagged():
+    assert several_cards({}, None) is None
+    assert several_cards({"first_name": None, "company": None}, "a@b.example") is None
+
+
+@pytest.mark.parametrize(
+    "text,shown",
+    [
+        ("ann.lee@acme.example\nbob.stone@brick.example", "2 people's emails (ann.lee@acme.example, bob.stone@"),
+        ("ann@acme.example\nbob@acme.example", "2 people's emails"),  # colleagues
+        ("ann.lee@lee.example\nbob.lee@lee.example", "2 people's emails"),  # a family firm
+        ("ann.lee@acme.example\nbob@brick.example\nCarla.Diaz @ foo .example", "3 people's emails"),
+        ("www.acme.com\nAkron, OH 44308\nwww . brick.org\nStow, Ohio 44224", "2 websites (acme.com, brick.org)"),
+    ],
+)
+def test_several_people_are_flagged(text, shown):
+    found = several_cards({"first_name": "Ann", "last_name": "Lee"}, text)
+    assert found and found[0].startswith(shown)
+
+
+def _wait(rc, jid):
+    for _ in range(600):
+        st = rc.get("/api/jobs?ids=" + jid).json()["jobs"][0]
+        if st["state"] in ("done", "error", "split", "cancelled"):
+            return st
+        time.sleep(0.2)
+    return st
+
+
+def _several(d):
+    return [a["text"] for a in d["attention"] if a["code"] == "several"]
+
+
+def _bulk(rc, *cards, **more):
+    body = {
+        "ids": [c["id"] for c in cards],
+        "status": "approved",
+        "versions": {str(c["id"]): c["version"] for c in cards},
+    }
+    return rc.post("/api/cards-bulk", json=body | more).json()
+
+
+def test_a_mixed_page_does_not_reach_the_export_through_bulk_approve(env):
+    """Two white cards on a white page, through the real reader: one card with both people's details."""
+    rc, ui = env["rev"], env["ui"]
+    pages = {"mixed.jpg": _page([_white(1), _white(3)]), "single.jpg": G.card(7)}
+    got = {}
+    for name, im in pages.items():
+        r = rc.post(
+            "/api/jobs",
+            data={"batch": "mc-export", "batch_label": "MC Export"},
+            files={"image": (name, _jpg(im), "image/jpeg")},
+        ).json()
+        assert "jobs" not in r, r
+        got[name] = _wait(rc, r["job"])["card"]["id"]
+    rows = {c["id"]: c for c in rc.get("/api/cards?batch=mc-export").json()}
+    mixed, single = rows[got["mixed.jpg"]], rows[got["single.jpg"]]
+    assert "jordan.sample@example.org" in _several(mixed)[0] and "cmockford@example.net" in _several(mixed)[0]
+    assert mixed["needs_attention"] and mixed["conf"] < 0.6 and not _several(single)
+
+    dry = _bulk(rc, mixed, single, dry_run=True)
+    assert dry["would_approve"] == [single["id"]] and "more than one card" in dry["skipped"][0]["why"]
+    r = _bulk(rc, mixed, single)
+    assert r["updated"] == [single["id"]] and r["skipped"][0]["need"] == "several"
+    r = rc.get("/api/export/xlsx?batch=mc-export")
+    assert r.status_code == 200, r.text
+    wb = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True)
+    cells = [str(v).lower() for ws in wb for row in ws.iter_rows(values_only=True) for v in row if v]
+    wb.close()
+    assert any("drew@example.net" in v for v in cells)
+    assert not [v for v in cells if "jordan.sample@" in v or "cmockford@" in v]
+    assert ui.store.get(mixed["id"])["status"] == "pending"
+
+
+def _mixed(env, batch, text, src="{}", **fields):
+    ui, rc = env["ui"], env["rev"]
+    f = dict(first_name="Ann", last_name="Lee", company="Acme Tooling", emails=["ann.lee@acme.example"], confidence={})
+    f |= {"phones": [{"type": "work", "number": "330-555-0192"}], "website": "www.acme.example"} | fields
+    cid = ui.store.add("t", text, f, "x.jpg")
+    ui.set_meta(cid, batch=batch, batch_label=batch, field_sources=src)
+    ui.claim_batch(batch, {"id": rc.get("/api/me").json()["id"]})
+    return cid
+
+
+TWO = "Ann Lee\nann.lee@acme.example\nBob Stone\nbob.stone@brick.example"
+
+
+def test_the_message_stays_until_a_person_settled_the_email(env):
+    """A QR code (or the AI) fills the fields with ONE person: they look clean, and the others are only in the text."""
+    rc, ui = env["rev"], env["ui"]
+    cid = _mixed(env, "mc-qr", TWO, '{"emails": "qr"}')
+    for src, there in (("qr", True), ("ai", True), ("edited:RR", False), ("confirmed:RR", False), ("ocr", True)):
+        ui.set_meta(cid, field_sources='{"emails": "%s"}' % src)
+        row = rc.get("/api/cards?batch=mc-qr").json()[0]  # the list keeps answers between requests
+        assert bool(_several(row)) == bool(_several(rc.get(f"/api/cards/{cid}").json())) == there, src
+        assert bool(_bulk(rc, row, dry_run=True)["skipped"]) == there, src
+    # the person looks at the photo, corrects the email and approves: allowed
+    r = rc.post(f"/api/cards/{cid}", json={"fields": {"emails": ["ann@acme.example"]}, "status": "approved"})
+    assert r.status_code == 200, r.text
+    assert not _several(rc.get(f"/api/cards/{cid}").json())
+
+
+def test_one_card_that_names_two_people_can_still_be_approved_on_its_own(env):
+    rc = env["rev"]
+    cid = _mixed(
+        env,
+        "mc-two",
+        TWO.replace("Ann", "Una").replace("ann", "una"),
+        first_name="Una",
+        phones=[{"type": "work", "number": "330-555-0193"}],
+    )
+    r = rc.post(f"/api/cards/{cid}", json={"status": "approved"})
+    assert r.status_code == 200, r.text
+
+
+def test_cards_without_an_email_are_settled_by_the_website_or_the_address(env):
+    rc, ui = env["rev"], env["ui"]
+    text = "Ida Roe\nwww.acme.com\nAkron, OH 44308\nMax Poe\nwww.brick.org\nStow, OH 44224"
+    cid = _mixed(env, "mc-web", text, first_name="Ida", last_name="Roe", emails=[], website="www.acme.com")
+    assert (
+        "2 websites (acme.com, brick.org) and more than one address" in _several(rc.get(f"/api/cards/{cid}").json())[0]
+    )
+    ui.set_meta(cid, field_sources='{"website": "edited:RR"}')
+    assert not _several(rc.get(f"/api/cards/{cid}").json())
