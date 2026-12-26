@@ -177,3 +177,33 @@ def test_an_app_update_during_an_upload_keeps_the_waiting_photos(new_page):
     page.goto("/ui#upload")
     # three photos and two copies of them: every one was sent and answered
     expect(page.locator("#batchSummary")).to_contain_text("5 of 5 finished", timeout=180000)
+
+
+# ---------------------------------------------------------------- the export
+def test_an_export_whose_answer_is_lost_points_to_the_file(new_page, server, browser):
+    signed_in_admin(new_page)
+    with _offline_ok(browser, server) as page:
+        (a,) = _cards(page, server, "E2E lost export", _person("Lars", "Colby", 60))
+        _set(server, a, status="approved")
+
+        def lost(route):
+            route.fetch()
+            route.abort()
+
+        def export():
+            page.goto("/ui#export")
+            page.locator("#v-export details > summary", has_text="Format").click()
+            page.get_by_label("Spreadsheet (CSV)").check()
+            expect(page.locator("#exGo")).to_be_enabled()
+            page.locator("#exGo").click()
+            page.locator("#dlg[open]").get_by_role("button", name="Save", exact=True).click()
+
+        page.route("**/api/export/csv?*", lost)
+        export()
+        done = page.locator("#exDone")
+        expect(done).to_have_text("The file was made but did not arrive. Download it below.")
+        first = page.locator("#exHist tr").first
+        expect(first).to_contain_text("CSV")
+        with page.expect_download() as dl:
+            first.get_by_role("link", name="Download").click()
+        assert "Colby" in open(dl.value.path(), encoding="utf-8-sig").read()
