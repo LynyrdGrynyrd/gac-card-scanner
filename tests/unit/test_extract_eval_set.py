@@ -1,6 +1,6 @@
 """bench/extract_eval_set.py: approved cards -> eval_bench ground truth + a per-field correction report, read-only."""
 
-import itertools, json, os, sys, time, uuid
+import itertools, json, os, shutil, subprocess, sys, time, uuid
 import pytest
 from test_app import mk
 
@@ -127,14 +127,23 @@ def test_database_is_opened_read_only(env, tmp_path):
     con.close()
 
 
-def test_refuses_tracked_folder_in_repo(env, tmp_path):
+def test_refuses_tracked_folder_in_repo(env, tmp_path, monkeypatch):
     from app import store, ui
 
+    # a checkout of its own with this repository's .gitignore: a downloaded copy of the source has no .git folder
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    shutil.copy(os.path.join(ROOT, ".gitignore"), repo)
+    if shutil.which("git"):
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=60)
+    else:  # a checkout on a computer without the git program
+        (repo / ".git").mkdir()
+    monkeypatch.setattr(X, "ROOT", str(repo))
     with pytest.raises(SystemExit):
-        X.main(["--db", store.DB, "--uploads", ui.UP, "--out", os.path.join(ROOT, "docs", "pilot-cards")])
-    assert not X.inside_repo_unignored(os.path.join(ROOT, "bench", "corrections"))
+        X.main(["--db", store.DB, "--uploads", ui.UP, "--out", str(repo / "docs" / "pilot-cards")])
+    assert not X.inside_repo_unignored(str(repo / "bench" / "corrections"))
     assert not X.inside_repo_unignored(str(tmp_path))
-    assert X.inside_repo_unignored(os.path.join(ROOT, "docs"))
+    assert X.inside_repo_unignored(str(repo / "docs"))
 
 
 def test_default_out_is_the_apps_corrections_folder(tmp_path, monkeypatch):
