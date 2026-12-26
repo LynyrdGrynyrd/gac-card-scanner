@@ -249,7 +249,8 @@ def report(recs, skipped, out=None):
     return out_
 
 
-def main(argv=None):
+def main(argv=None, keep=()):
+    """keep: names (without ending) of copies that stay although a card with the same number is written: another scanner's"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
         "--data-dir",
@@ -306,9 +307,10 @@ def main(argv=None):
     except (FileNotFoundError, ValueError):
         gt = {}
     for r in recs:  # one entry per card: replaces an earlier extraction or app capture of the same card
-        gt = {k: v for k, v in gt.items() if not k.startswith(f"card{r['gt']['card_id']}_")}
+        old = lambda fn, c=f"card{r['gt']['card_id']}_": fn.startswith(c) and os.path.splitext(fn)[0] not in keep
+        gt = {k: v for k, v in gt.items() if not old(k)}
         for fn in os.listdir(out):
-            if fn.startswith(f"card{r['gt']['card_id']}_") and fn != r["name"] and not fn.endswith(".json"):
+            if old(fn) and fn != r["name"] and not fn.endswith(".json"):
                 os.remove(os.path.join(out, fn))
         # copy2: keeps the file date (retention)
         shutil.copy2(os.path.join(up, os.path.basename(r["image"])), os.path.join(out, r["name"]))

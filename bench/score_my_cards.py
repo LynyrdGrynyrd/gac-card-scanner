@@ -28,24 +28,19 @@ def installed_data():
     return m.data_dir()
 
 
-def batches(folder):
-    """The batch names in a data folder, or None when there is no scanner database"""
+def cards(folder):
+    """[(name of the copy, batch name)] of every card in a data folder, or None when there is no scanner database"""
     db = os.path.join(folder, "cards.db")
     if not os.path.isfile(db):
         return None
-    try:
-        with contextlib.closing(X.connect(db)) as con:
-            return {r[0] for r in con.execute("SELECT DISTINCT batch_label FROM card_meta")}
-    except sqlite3.DatabaseError:
-        return None
+    with contextlib.closing(X.connect(db)) as con:
+        q = "SELECT c.id, m.sha256, m.batch_label FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id"
+        return [(X.copy_name(i, sha), label) for i, sha, label in con.execute(q)]
 
 
-def drop_deleted(folder):
-    """Remove the copies of cards the app no longer has: somebody asked to be deleted. A copy that can't be matched goes too.
-    Returns how many photos went."""
-    with contextlib.closing(X.connect(os.path.join(folder, "cards.db"))) as con:
-        q = "SELECT c.id, m.sha256 FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id"
-        known = {X.copy_name(*r) for r in con.execute(q)}
+def drop_deleted(known):
+    """Remove the copies of cards no scanner on this computer has any more: somebody asked to be deleted. A copy that can't
+    be matched goes too. Returns how many photos went."""
     gone = lambda fn: re.match(r"card\d+_", fn) and os.path.splitext(fn)[0] not in known
     photos = [fn for fn in os.listdir(OUT) if gone(fn)]
     for fn in photos:
@@ -68,29 +63,39 @@ def main(argv=None):
     )
     ap.add_argument("--ai", action="store_true", help="read with the local AI too (it must be running)")
     a = ap.parse_args(argv)
-    dirs = [a.data_dir] if a.data_dir else [installed_data(), os.path.join(ROOT, "data")]
-    found = {d: b for d in dirs if (b := batches(d)) is not None}
-    if not found:
+    # All of them are looked at, whichever holds the batch: a copy may only go when the card is in none of them. Once the app
+    # has deleted its photos, the copy is the only one left. For the same reason a database that can't be read stops the run.
+    dirs = [a.data_dir] if a.data_dir else []
+    try:
+        found = {d: c for d in [*dirs, installed_data(), os.path.join(ROOT, "data")] if (c := cards(d)) is not None}
+    except sqlite3.DatabaseError as e:
+        ap.error(f"the scanner's data can't be read ({e}); nothing was changed. Close the app and try again")
+    if not found or not found.keys() >= set(dirs):
         ap.error("no scanner data found; give its data folder with --data-dir (in the app: File > Open data folder)")
-    same = lambda x: (x or "").strip().casefold() == a.batch.strip().casefold()
-    folder, label = next(((d, x) for d, b in found.items() for x in b if same(x)), (next(iter(found)), a.batch))
+    same = lambda x: bool(x) and x.strip().casefold() == a.batch.strip().casefold()
+    folder = next((d for d in dirs or found if any(same(x) for _, x in found[d])), None)
     details = os.path.join(OUT, "details.txt")
     os.makedirs(OUT, exist_ok=True)
     with contextlib.suppress(FileNotFoundError):
         os.remove(details)  # the last run's list may name a card that is deleted now
-    if gone := drop_deleted(folder):
+    known = {name for c in found.values() for name, _ in c}
+    if gone := drop_deleted(known):
         print(f"Removed {gone} copies of cards that are no longer in the app.")
+    if folder is None:
+        ap.error(f'no batch named "{a.batch}" in the scanner\'s data (--batch chooses another one)')
+    batch = {name: label for name, label in found[folder] if same(label)}
     said = io.StringIO()  # the extraction's own report names folders; only its counts are shown
     db = os.path.join(folder, "cards.db")
     with contextlib.redirect_stdout(said):
-        X.main(["--data-dir", folder, "--db", db, "--out", OUT, "--batch", label, "--reviewed-only"])
+        for label in sorted(set(batch.values())):  # "Test cards" and "test cards" can both exist
+            X.main(["--data-dir", folder, "--db", db, "--out", OUT, "--batch", label, "--reviewed-only"], keep=known)
     print("\n".join(x for x in said.getvalue().splitlines() if x.startswith(("Approved cards usable", "  skipped"))))
     try:
         with open(os.path.join(OUT, "gt.json"), encoding="utf-8") as fh:
-            n = len(json.load(fh))
+            only = [fn for fn in json.load(fh) if os.path.splitext(fn)[0] in batch]  # not the copies of other batches
     except FileNotFoundError:
-        n = 0
-    if not n:
+        only = []
+    if not only:
         ap.error(f'no cards to score. Scan them into a batch named "{a.batch}" and approve each one on its own page')
     if os.name == "nt":  # start.bat adds this folder for the app only
         os.environ["PATH"] += os.pathsep + r"C:\Program Files\Tesseract-OCR"
@@ -110,10 +115,10 @@ def main(argv=None):
             if not vlm.available():
                 ap.error("the local AI is not running; start it, or leave out --ai")
         print(
-            f"Reading {n} photos again{' with the AI (minutes per card)' if a.ai else ' (a few seconds each)'} ...",
+            f"Reading {len(only)} photos again{' with the AI (minutes per card)' if a.ai else ' (a few seconds each)'} ...",
             flush=True,
         )
-        opts = ["--totals", "--details", details] + (["--vlm-live"] if a.ai else [])
+        opts = ["--totals", "--details", details] + (["--vlm-live"] if a.ai else []) + [f"--only={fn}" for fn in only]
         rc = eval_bench.main([os.path.join(OUT, "gt.json"), OUT, *opts])
     print(
         "\nThese totals are safe to share. Photos and names stay in bench/real on this computer (details.txt: what was wrong)."

@@ -26,11 +26,12 @@ matters most: nothing tells the reviewer to look at those. A field that is empty
 
 It finds the data of the installed app (or of this copy), changes nothing there, reads the photos again and prints totals only, so
 they are safe to share. `--ai` includes the local AI, which must be running. `--batch` and `--data-dir` choose another batch or
-data folder.
+data folder; only the cards of that batch are scored.
 
 The photos and names it copies stay in `bench/real`, also after the app has deleted its photos. A card deleted from the app
-disappears there at the next run, and so does a copy that belongs to another data folder. The app itself does not clean the
-folder: delete `bench/real` when you no longer need it.
+disappears there at the next run. The script knows the cards of the installed app, of this copy and of `--data-dir`; a copy of
+a card none of them has is removed, so give `--data-dir` every time if your data is somewhere else. The app itself does not
+clean the folder: delete `bench/real` when you no longer need it.
 
 ## How `tests/unseen` was made
 `python tests/gen_synth2.py --seed 2033 --words tests/unseen_words.json --output-dir <new folder>` (needs `faker`, see

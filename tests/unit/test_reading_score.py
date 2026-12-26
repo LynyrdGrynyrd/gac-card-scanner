@@ -1,7 +1,7 @@
 """2026-12: the reading score counts only what is printed on the card, fails on wrong values nothing marks, prints totals
 that hold no card details, and scores the Chamber's own cards with one command."""
 
-import json, os, shutil, sqlite3, sys, uuid
+import contextlib, json, os, shutil, sqlite3, sys, uuid
 
 import pytest
 from test_extract_eval_set import _card
@@ -9,6 +9,7 @@ from test_extract_eval_set import _card
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "bench"))
 import eval_bench as E  # noqa: E402
+import extract_eval_set as X  # noqa: E402
 
 ANN = {
     "first_name": "Ann",
@@ -142,62 +143,130 @@ def test_the_unseen_set_is_whole_and_unseen():
 # ---------------------------------------------------------------- bench/score_my_cards.py: the Chamber's own cards
 @pytest.fixture
 def mine(env, tmp_path, monkeypatch, capsys):
-    """score() copies the app's data to a folder of its own, scores the batch in it and returns (exit code, printed text)"""
+    """copy() copies the app's data to a data folder, score() runs the command: (exit code, printed text). The computer has two
+    data folders: "installed" (the installed app's) and "data" (this copy's)."""
     import score_my_cards as S
     from app import pipeline, store, ui
 
-    data, out = tmp_path / "data", tmp_path / "real"
-    (data / "uploads").mkdir(parents=True)
+    out = tmp_path / "real"
     monkeypatch.setattr(S, "OUT", str(out))
+    monkeypatch.setattr(S, "ROOT", str(tmp_path))
+    monkeypatch.setattr(S, "installed_data", lambda: str(tmp_path / "installed"))
     monkeypatch.setenv("GAC_DATA_DIR", os.environ["GAC_DATA_DIR"])  # put back afterwards
     monkeypatch.delenv("GAC_DB", raising=False)
 
     def scan(photo, **k):
-        assert os.environ["GAC_DATA_DIR"] != str(data), "the app's code must not open the real database"
+        assert not os.path.exists(os.path.join(os.environ["GAC_DATA_DIR"], "cards.db")), "must not open a real database"
         return {"fields": _sure(ANN)}
 
     monkeypatch.setattr(pipeline, "scan", scan)
 
-    def score(batch):
-        src, dst = sqlite3.connect(store.DB), sqlite3.connect(data / "cards.db")
+    def copy(*batches, to="data"):
+        (tmp_path / to / "uploads").mkdir(parents=True, exist_ok=True)
+        src, dst = sqlite3.connect(store.DB), sqlite3.connect(tmp_path / to / "cards.db")
         src.backup(dst)
-        rows = dst.execute(
-            "SELECT c.image FROM cards c JOIN card_meta m ON m.card_id=c.id WHERE m.batch_label=?", (batch,)
-        )
-        for (img,) in rows.fetchall():
-            shutil.copy2(os.path.join(ui.UP, img), data / "uploads" / img)
+        marks = ",".join("?" * len(batches))
+        q = f"FROM card_meta WHERE batch_label IN ({marks})"
+        dst.execute(f"DELETE FROM cards WHERE id NOT IN (SELECT card_id {q})", batches)
+        dst.execute(f"DELETE FROM card_meta WHERE card_id NOT IN (SELECT card_id {q})", batches)
+        dst.commit()
+        for (img,) in dst.execute("SELECT image FROM cards").fetchall():
+            shutil.copy2(os.path.join(ui.UP, img), tmp_path / to / "uploads" / img)
         src.close(), dst.close()
-        before = (data / "cards.db").read_bytes()
-        rc = S.main(["--data-dir", str(data), "--batch", batch.upper()])
-        assert (data / "cards.db").read_bytes() == before
-        return rc, capsys.readouterr().out
 
-    return score, out
+    def score(batch, *opts):
+        dbs = {p: p.read_bytes() for p in tmp_path.glob("*/cards.db")}
+        try:
+            rc = S.main(["--batch", batch.upper(), *opts])
+        except SystemExit as e:
+            rc = e.code
+        assert {p: p.read_bytes() for p in dbs} == dbs
+        said = capsys.readouterr()
+        return rc, said.out + said.err
+
+    return copy, score, out
+
+
+def _approve(env, n, batch):
+    """n approved cards in a batch: their numbers and last names"""
+    ids = [_card(env["ui"], env["store"], batch) for _ in range(n)]
+    for cid in ids:
+        r = env["rev"].post(f"/api/cards/{cid}", json={"status": "approved", "crm_action": "create_new"})
+        assert r.status_code == 200
+    return ids, [env["store"].get(cid)["fields"]["last_name"] for cid in ids]
+
+
+def _photos(out):
+    return {fn for fn in os.listdir(out) if fn.startswith("card")}
 
 
 def test_one_command_scores_the_approved_cards_and_forgets_deleted_ones(env, mine):
-    ui, store, rev, adm = env["ui"], env["store"], env["rev"], env["adm"]
-    score, out = mine
+    ui, store, adm = env["ui"], env["store"], env["adm"]
+    copy, score, out = mine
     b = "test cards " + uuid.uuid4().hex[:6]
-    keep, leave, waiting = (_card(ui, store, b) for _ in range(3))
-    for cid in (keep, leave):
-        assert rev.post(f"/api/cards/{cid}", json={"status": "approved", "crm_action": "create_new"}).status_code == 200
-    names = [store.get(cid)["fields"]["last_name"] for cid in (keep, leave)]
+    (keep, leave), names = _approve(env, 2, b)
+    _card(ui, store, b)  # still waiting for its review
+    bulk = _card(ui, store, b)
+    assert env["rev"].post("/api/cards-bulk", json={"ids": [bulk], "status": "approved"}).status_code == 200
+    copy(b)
     rc, said = score(b)
     assert rc == 0 and "Whole cards right: 0 of 2" in said and "delete bench/real" in said
+    assert "skipped 1: bulk-approved" in said, "nobody compared that card with the paper card"
     assert not any(n in said for n in names) and "card" + str(keep) not in said and str(out) not in said
     assert names[1] in (out / "details.txt").read_text(encoding="utf-8")
     assert adm.post(f"/api/admin/cards/{leave}/delete", json={"confirm": leave}).status_code == 200
+    copy(b)
     rc, said = score(b)
     assert rc == 0 and "Whole cards right: 0 of 1" in said and "Removed 1 copies" in said
-    assert [fn for fn in os.listdir(out) if fn.startswith("card")] == list(json.loads((out / "gt.json").read_text()))
+    assert _photos(out) == set(json.loads((out / "gt.json").read_text()))
     left = b"".join((out / fn).read_bytes() for fn in os.listdir(out))
     assert names[0].encode() in left and names[1].encode() not in left
+    for cid in (keep, bulk):
+        assert adm.post(f"/api/admin/cards/{cid}/delete", json={"confirm": cid}).status_code == 200
+    copy(b)
+    assert score(b)[0] == 2  # nothing left to score, and the last name is gone all the same
+    assert not _photos(out) and names[0].encode() not in b"".join((out / fn).read_bytes() for fn in os.listdir(out))
+
+
+def test_only_the_chosen_batch_is_scored(env, mine):
+    copy, score, out = mine
+    old, new = ("set " + uuid.uuid4().hex[:6] for _ in range(2))
+    _approve(env, 3, old)
+    _approve(env, 1, new)
+    copy(old, new)
+    assert "Whole cards right: 0 of 3" in score(old)[1] and len(_photos(out)) == 3
+    assert "Whole cards right: 0 of 1" in score(new)[1]
+    assert len(_photos(out)) == 4, "the other batch's copies stay for its next run"
+    assert "Whole cards right: 0 of 3" in score(old)[1]
+
+
+def test_copies_stay_while_any_scanner_on_the_computer_has_the_card(env, mine, tmp_path):
+    copy, score, out = mine
+    old, new = ("set " + uuid.uuid4().hex[:6] for _ in range(2))
+    _approve(env, 2, old)
+    ids, _ = _approve(env, 1, new)
+    copy(new, to="installed")
+    copy(old)
+    with contextlib.closing(X.connect(tmp_path / "data" / "cards.db")) as c, pytest.raises(sqlite3.OperationalError):
+        c.execute("DELETE FROM cards")  # opened for reading only
+    assert "Whole cards right: 0 of 2" in score(old)[1]
+    photos = _photos(out)
+    # a card of the other scanner with the number of one of these cards
+    with sqlite3.connect(tmp_path / "installed" / "cards.db") as c:
+        c.execute("UPDATE cards SET id=? WHERE id=?", (ids[0] - 1, ids[0]))
+        c.execute("UPDATE card_meta SET card_id=? WHERE card_id=?", (ids[0] - 1, ids[0]))
+    c.close()
+    for wrong in (old[:-1], new[:-1]):  # mistyped
+        rc, said = score(wrong)
+        assert rc == 2 and "no batch named" in said and "Removed" not in said and _photos(out) == photos
+    assert score(old, "--data-dir", str(tmp_path / "installed"))[0] == 2 and _photos(out) == photos
+    assert "Whole cards right: 0 of 1" in score(new)[1] and _photos(out) > photos
+    (tmp_path / "data" / "cards.db").write_bytes(b"not a database " * 99)
+    rc, said = score(new)
+    assert rc == 2 and "can't be read" in said and _photos(out) > photos
 
 
 def test_own_cards_are_never_written_where_git_would_track_them(monkeypatch, tmp_path):
-    import extract_eval_set as X
-
     assert not X.inside_repo_unignored(os.path.join(ROOT, "bench", "real"))
 
     def no_git(*a, **k):
