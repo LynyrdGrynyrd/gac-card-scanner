@@ -11,7 +11,7 @@ from . import ui as U
 def hard_delete(cid: U.CardId, request: Request, body: dict = Body(default={})):
     """Removal request: delete the card, its photo, metadata, history and any undo snapshots holding its data.
     Exported files already downloaded are outside the app; stored export copies containing it are deleted too."""
-    if body.get("confirm") != cid:
+    if body.get("confirm") is True or body.get("confirm") != cid:  # True == 1
         return JSONResponse({"error": 'Confirm by sending {"confirm": <card id>}.'}, 422)
     # audit 2026-10 P0-5: under WRITE_LOCK (a save that already passed its version check can't write merged values back),
     # database first and in ONE transaction together with its audit rows, files after the commit, VACUUM last and optional

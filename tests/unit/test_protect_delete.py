@@ -45,6 +45,8 @@ def test_a_delete_names_the_card_it_means(p):
     assert st.get(a) and st.get(b)
     delete(p, a)
     assert not st.get(a) and st.get(b)
+    # Python takes true for 1, so card number 1 has to refuse it by itself
+    assert adm.post("/api/admin/cards/1/delete", json={"confirm": True}).status_code == 422
 
 
 def test_only_what_was_made_since_the_merge_goes_too(p):
@@ -70,11 +72,11 @@ def test_only_what_was_made_since_the_merge_goes_too(p):
 def test_what_somebody_else_shares_stays(p):
     """An office address on two cards: the export still knows that the other person was in it."""
     ui = p["ui"]
-    both = {"company": "Quillfern Works", "emails": ["office@pdc.example.com"]}
+    both = {"company": "Larkspur Office", "emails": ["office@pdc.example.com"]}
     a = person(p, "pdc", first_name="Zebulon", last_name="Marblefinch", **both)
-    b = person(p, "pdc", first_name="Olga", last_name="Pine", **both)
+    b = person(p, "pdc", first_name="Maren", last_name="Pine", **both)
     ui.set_meta(b, sha256="another photo")
-    people = ["e:office@pdc.example.com", "n:olgapine|quillfernworks", "n:zebulonmarblefinch|quillfernworks"]
+    people = ["e:office@pdc.example.com", "n:marenpine|larkspuroffice", "n:zebulonmarblefinch|larkspuroffice"]
     with ui.db() as c:
         eid = c.execute(
             "INSERT INTO exports(ts, kind, card_ids, people) VALUES(?, 'xlsx', ?, ?)",

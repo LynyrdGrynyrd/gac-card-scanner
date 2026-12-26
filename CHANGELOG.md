@@ -321,6 +321,10 @@
 - Five wrong tries in the "Current password" box now lock it for 5 minutes, as on the sign-in page, and are listed in the audit log.
 - **Opening a link can no longer start an export.** Only the Export page can make the files and mark the cards as sent; a link shows a preview at most. If the Export page was open while the scanner was updated, it says "reload the page, then export again", and nothing is marked. If you have a script of your own that exports by link, it stops working.
 
+### More tests
+- (Section for developers; nothing changes for users.) More of the scanner's safety rules now have a test that fails when the rule is missing: signing in and out, deleting a person on request, merging, Undo and what goes into an export. Of 186 deliberately planted mistakes the tests now notice 169, against 126 before.
+- Deleting a person on request takes only the card's own number as the confirmation. Before, a script that sent `true` could delete card number 1. The page always sent the number.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
