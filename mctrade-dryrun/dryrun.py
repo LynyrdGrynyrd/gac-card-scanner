@@ -560,7 +560,7 @@ def main(argv=None):
     ap.add_argument("--out", default=os.path.join(HERE, "out"))
     ap.add_argument("--run", default=datetime.datetime.now().strftime("%Y-%m-%d_%H%M"))
     a = ap.parse_args(argv)
-    cmap = json.load(open(a.map))
+    cmap = json.load(open(a.map, encoding="utf-8"))
     exports = list(a.export)
     # the scanner writes 'update existing' rows to a separate <name>-UPDATES.xlsx: read it too (mctrade-r3 R3-7a)
     for f in a.export:
@@ -709,7 +709,7 @@ def main(argv=None):
         "Every AffCode value must already exist in MC Trade (Admin > Manage Codes) or the file is not valid. Blank cells never erase data on update.",
         "In the duplicate checker, choose Overwrite only for file C; for file B keep Create new unless the match is clearly the same person.",
     ] + lines_warn
-    with open(os.path.join(run_dir, "READ-ME_not-for-upload.md"), "w") as fh:
+    with open(os.path.join(run_dir, "READ-ME_not-for-upload.md"), "w", encoding="utf-8") as fh:
         fh.write(
             "# "
             + lines[0]
@@ -794,7 +794,7 @@ def main(argv=None):
         d.column_dimensions[col].width = w
     d.freeze_panes = "C2"
     mr.save(os.path.join(run_dir, "match_report.xlsx"))
-    with open(os.path.join(run_dir, "match_report.md"), "w") as fh:
+    with open(os.path.join(run_dir, "match_report.md"), "w", encoding="utf-8") as fh:
         fh.write(f"# MC Trade dry-run match report ({a.run})\n\n> {sample_banner}\n\n")
         fh.write(
             f"Input: {', '.join(a.export)}  \nMC Trade export: {a.crm} ({len(people)} individuals, {len(orgs)} organizations)  \n"
@@ -831,7 +831,7 @@ def main(argv=None):
         for r in by_dec
     )
     cnt = " · ".join(f"<b>{k}</b> {sum(r['dec'] == k for r in res)}" for k in order)
-    with open(os.path.join(run_dir, "match_report.html"), "w") as fh:
+    with open(os.path.join(run_dir, "match_report.html"), "w", encoding="utf-8") as fh:
         fh.write(f"""<!doctype html><meta charset=utf-8><title>MC Trade dry run {a.run}</title>
 <style>body{{font-family:Lato,Arial,sans-serif;margin:24px;color:#222}}h1{{color:#388a9c;margin:0 0 4px}}.ban{{background:#ef6728;color:#fff;padding:6px 10px;display:inline-block;border-radius:4px;font-weight:bold}}
 table{{border-collapse:collapse;width:100%;font-size:14px;margin-top:12px}}td,th{{border:1px solid #ccc;padding:6px;vertical-align:top;text-align:left}}th{{background:#388a9c;color:#fff}}</style>
