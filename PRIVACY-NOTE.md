@@ -29,6 +29,7 @@ Each person should use their own login and their own browser (or browser profile
 | Typed contact details | Kept, because they become part of the Chamber's contact records. Old batches can be archived (hidden), or a card can be **deleted permanently** |
 | Audit log and sign-in records | Kept for accountability. After a removal request the card's audit rows stay (who, what action, when, card number) but the personal details in them are removed |
 | Test examples (`bench/corrections`) | **Off by default.** If an admin turns on "Keep corrected cards as test examples", a copy of the photo and approved details of each card a person corrected is saved there to measure accuracy. Those photos follow the card-photo period (30 days), and are deleted with the card on a removal request. |
+| Private test set (`bench/real`) | Exists only if someone runs `bench/score_my_cards.py` to measure accuracy on your own cards. It holds copies of those photos and approved details on that computer, also after the 30 days. The scanner does **not** clean it: a deleted card leaves it at the next run of that script. On a removal request, run the script again or delete the folder. |
 
 ## Exports
 Exported spreadsheets go to the staff member's **Downloads** folder. Treat them like any member list: don't email them outside the Chamber, and **delete them once they are imported into MC Trade**. Rows that were "approved anyway" are marked so they can be checked first.

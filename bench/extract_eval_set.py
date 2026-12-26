@@ -25,7 +25,7 @@ correction examples (<data folder>/corrections), so the app's photo retention an
 script refuses to write inside the git repository unless the folder is git-ignored (bench/corrections/ and bench/real/ are).
 """
 
-import argparse, json, os, shutil, sqlite3, subprocess, sys, time
+import argparse, json, os, pathlib, shutil, sqlite3, subprocess, sys, time
 from collections import Counter, defaultdict
 from statistics import median
 
@@ -55,10 +55,29 @@ def inside_repo_unignored(path):
         return False  # Windows: another drive than the checkout
     probe = os.path.join(os.path.relpath(p, ROOT), "probe.jpg")
     try:
-        r = subprocess.run(["git", "-C", ROOT, "check-ignore", "-q", probe], capture_output=True, timeout=10)
+        rc = subprocess.run(
+            ["git", "-C", ROOT, "check-ignore", "-q", probe], capture_output=True, timeout=10
+        ).returncode
     except (OSError, subprocess.SubprocessError):
-        return True  # can't ask git: assume tracked
-    return r.returncode != 0  # 0 = ignored
+        rc = 128
+    if rc != 128:
+        return rc != 0  # 0 = ignored
+    # git can't say. A downloaded copy without .git has nothing to commit to; a checkout on a computer without the git program
+    # (GitHub Desktop keeps its own) may use only the two folders .gitignore names.
+    known = [os.path.join("bench", "real"), os.path.join("bench", "corrections")]
+    return os.path.exists(os.path.join(ROOT, ".git")) and os.path.relpath(p, ROOT) not in known
+
+
+def connect(db):
+    """The app's database, read-only"""
+    con = sqlite3.connect(pathlib.Path(db).absolute().as_uri() + "?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def copy_name(cid, sha):
+    """The copy's file name without its ending: the card and which photo it was"""
+    return f"card{cid}_{(sha or 'nohash')[:8]}"
 
 
 def gt_entry(f):
@@ -257,8 +276,7 @@ def main(argv=None):
             f"{out} is inside the git repository and not git-ignored: real cards must never be committed. Use bench/corrections/ or a folder outside the repo."
         )
     since = time.mktime(time.strptime(a.since, "%Y-%m-%d")) if a.since else None
-    con = sqlite3.connect(f"file:{os.path.abspath(db)}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
+    con = connect(db)
     try:
         cards, meta, hist = load(con, since, a.batch)
     finally:
@@ -275,9 +293,7 @@ def main(argv=None):
             skipped[why] += 1
             continue
         rec["image"] = c["image"]
-        sha = (m.get("sha256") or "nohash")[:8]
-        ext = os.path.splitext(c["image"])[1] or ".jpg"
-        rec["name"] = f"card{c['id']}_{sha}{ext}"
+        rec["name"] = copy_name(c["id"], m.get("sha256")) + (os.path.splitext(c["image"])[1] or ".jpg")
         recs.append(rec)
     stats = report(recs, skipped)
     if a.dry_run or not recs:

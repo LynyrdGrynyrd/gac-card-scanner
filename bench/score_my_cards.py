@@ -1,0 +1,126 @@
+"""One command: how well does the scanner read your own cards?
+
+1. In the app, scan 50 to 100 cards (fronts only) into a batch named "Test cards". Compare each card with the PAPER card,
+   correct it and approve it on its own page: what you approve is the right answer. Then archive the batch, so it is never
+   exported.
+2. With the Python the start script made:   .venv/bin/python bench/score_my_cards.py   (Windows: .venv\\Scripts\\python.exe
+   bench\\score_my_cards.py). Add --ai to include the local AI, which must be running.
+
+It reads the app's database without changing it, copies the photos and the approved values to bench/real (git ignores that
+folder), reads every photo again with the code of this copy and prints totals only, so they are safe to send to someone.
+The copies stay for the next run, also after the app has deleted its photos. A card deleted from the app is removed here at the
+next run; the app itself does not clean bench/real, so delete that folder when you no longer need it."""
+
+import argparse, contextlib, importlib.util, io, json, os, re, shutil, sqlite3, sys, tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(ROOT, "bench"))
+import eval_bench, extract_eval_set as X
+
+OUT = os.path.join(ROOT, "bench", "real")
+
+
+def installed_data():
+    """The installed app's data folder, as its launcher has it (by path: there is a library named "packaging" too)"""
+    spec = importlib.util.spec_from_file_location("gac_launcher", os.path.join(ROOT, "packaging", "launcher.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.data_dir()
+
+
+def batches(folder):
+    """The batch names in a data folder, or None when there is no scanner database"""
+    db = os.path.join(folder, "cards.db")
+    if not os.path.isfile(db):
+        return None
+    try:
+        with contextlib.closing(X.connect(db)) as con:
+            return {r[0] for r in con.execute("SELECT DISTINCT batch_label FROM card_meta")}
+    except sqlite3.DatabaseError:
+        return None
+
+
+def drop_deleted(folder):
+    """Remove the copies of cards the app no longer has: somebody asked to be deleted. A copy that can't be matched goes too.
+    Returns how many photos went."""
+    with contextlib.closing(X.connect(os.path.join(folder, "cards.db"))) as con:
+        q = "SELECT c.id, m.sha256 FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id"
+        known = {X.copy_name(*r) for r in con.execute(q)}
+    gone = lambda fn: re.match(r"card\d+_", fn) and os.path.splitext(fn)[0] not in known
+    photos = [fn for fn in os.listdir(OUT) if gone(fn)]
+    for fn in photos:
+        os.remove(os.path.join(OUT, fn))
+    gp = os.path.join(OUT, "gt.json")
+    if os.path.isfile(gp):
+        with open(gp, encoding="utf-8") as fh:
+            gt = json.load(fh)
+        with open(gp + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump({k: v for k, v in gt.items() if not gone(k)}, fh, indent=1)
+        os.replace(gp + ".tmp", gp)
+    return len(photos)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--batch", default="Test cards", help='the batch with the test cards (default: "Test cards")')
+    ap.add_argument(
+        "--data-dir", help="the scanner's data folder (default: the installed app's, else the one of this copy)"
+    )
+    ap.add_argument("--ai", action="store_true", help="read with the local AI too (it must be running)")
+    a = ap.parse_args(argv)
+    dirs = [a.data_dir] if a.data_dir else [installed_data(), os.path.join(ROOT, "data")]
+    found = {d: b for d in dirs if (b := batches(d)) is not None}
+    if not found:
+        ap.error("no scanner data found; give its data folder with --data-dir (in the app: File > Open data folder)")
+    same = lambda x: (x or "").strip().casefold() == a.batch.strip().casefold()
+    folder, label = next(((d, x) for d, b in found.items() for x in b if same(x)), (next(iter(found)), a.batch))
+    details = os.path.join(OUT, "details.txt")
+    os.makedirs(OUT, exist_ok=True)
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(details)  # the last run's list may name a card that is deleted now
+    if gone := drop_deleted(folder):
+        print(f"Removed {gone} copies of cards that are no longer in the app.")
+    said = io.StringIO()  # the extraction's own report names folders; only its counts are shown
+    db = os.path.join(folder, "cards.db")
+    with contextlib.redirect_stdout(said):
+        X.main(["--data-dir", folder, "--db", db, "--out", OUT, "--batch", label, "--reviewed-only"])
+    print("\n".join(x for x in said.getvalue().splitlines() if x.startswith(("Approved cards usable", "  skipped"))))
+    try:
+        with open(os.path.join(OUT, "gt.json"), encoding="utf-8") as fh:
+            n = len(json.load(fh))
+    except FileNotFoundError:
+        n = 0
+    if not n:
+        ap.error(f'no cards to score. Scan them into a batch named "{a.batch}" and approve each one on its own page')
+    if os.name == "nt":  # start.bat adds this folder for the app only
+        os.environ["PATH"] += os.pathsep + r"C:\Program Files\Tesseract-OCR"
+    if not shutil.which("tesseract"):
+        ap.error("the card-reading engine (Tesseract) is not installed; the start script says how")
+    if a.ai:  # the helper's key is in the real data folder, which the code below must not use
+        with contextlib.suppress(OSError), open(os.path.join(folder, "ai-helper", "api-key"), encoding="utf-8") as fh:
+            os.environ.setdefault("VLM_API_KEY", fh.read().strip())
+    # The app's code opens (and updates) the database of its data folder when it loads: give it an empty one
+    with tempfile.TemporaryDirectory(prefix="gac-score-", ignore_cleanup_errors=True) as tmp:
+        os.environ["GAC_DATA_DIR"] = tmp
+        os.environ.pop("GAC_DB", None)
+        if a.ai:
+            sys.path.insert(0, ROOT)
+            from app import vlm
+
+            if not vlm.available():
+                ap.error("the local AI is not running; start it, or leave out --ai")
+        print(
+            f"Reading {n} photos again{' with the AI (minutes per card)' if a.ai else ' (a few seconds each)'} ...",
+            flush=True,
+        )
+        opts = ["--totals", "--details", details] + (["--vlm-live"] if a.ai else [])
+        rc = eval_bench.main([os.path.join(OUT, "gt.json"), OUT, *opts])
+    print(
+        "\nThese totals are safe to share. Photos and names stay in bench/real on this computer (details.txt: what was wrong)."
+    )
+    print("The app does not clean that folder: delete bench/real when you no longer need it.")
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
