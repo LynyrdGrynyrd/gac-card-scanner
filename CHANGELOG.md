@@ -243,6 +243,10 @@
 - Undo leaves a card alone that has been deleted meanwhile, and pressing Undo twice no longer says that it worked twice.
 - The privacy note is corrected: reviewers see only the cards in their own batches, the photo of a pending card is kept until the card is decided, and it lists what else the scanner stores and how long backups are kept.
 
+### Turned and blurry photos
+- **A card photographed sideways or upside down is now turned upright by itself**, before it is read and before the photo is saved, front and back. Before, only photos that carry the phone's own direction mark were turned; on others the name, the title or the street often ended up in the wrong field, and you had to tilt your head to compare. Cards that are already saved stay as they are.
+- **The scanner now says when a photo is the problem**: "This photo looks blurred. Take it again if you still have the card." There are similar messages when the text is very small or when hardly any text could be read. You see it in the queue, on the card and on the phone, a few seconds after you send the card. It is advice only and blocks nothing; it goes away once the card is approved or rejected. A card with only a logo on its front doesn't get the message once its QR code or its back has given the contact details.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
