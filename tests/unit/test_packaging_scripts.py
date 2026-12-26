@@ -187,3 +187,52 @@ def test_the_weekly_check_does_not_close_the_issue_when_it_could_not_look(tmp_pa
     weekly(tmp_path, "good==2.0\n", "holey==1.0\n")
     worked, out = weekly(tmp_path, "good==2.0\n", "holey==1.0\n", OFFLINE="1")
     assert not worked and "Not checked" in out and (tmp_path / "state" / "open").exists()
+
+
+# ---- start.command and start.bat ----
+
+
+def start(tmp_path, version, lock_ok=False):
+    """The start script of this system with a Python that says it is `version` and a pip that can't install the lock."""
+    name = "start.bat" if WINDOWS else "start.command"
+    shutil.copy2(os.path.join(ROOT, name), tmp_path / name)
+    venv.create(tmp_path / ".venv", with_pip=False)
+    lib = (
+        tmp_path
+        / ".venv"
+        / ("Lib/site-packages" if WINDOWS else "lib/python%d.%d/site-packages" % sys.version_info[:2])
+    )
+    log = "import os, sys\nopen(os.environ['CALLS'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+    write(lib / "pip" / "__main__.py", log + f"sys.exit(0 if {lock_ok} or '-r' not in sys.argv else 1)\n")
+    write(lib / "uvicorn" / "__main__.py", log)
+    write(
+        lib / "version.pth", f"import sys; sys.version_info = {version!r}\n"
+    )  # Python runs such a line when it starts
+    for tool, does in (("curl", "exit 1"), ("open", ":"), ("sleep", ":")):  # no scanner running, no browser, no waiting
+        write(tmp_path / "bin" / tool, f"#!/bin/sh\n{does}\n", 0o755)
+    calls = tmp_path / "calls"
+    env = dict(os.environ, CALLS=str(calls), PATH=f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    env.pop("GAC_HOST", None)
+    cmd = ["cmd", "/c", str(tmp_path / name)] if WINDOWS else ["bash", name]
+    r = subprocess.run(cmd, cwd=tmp_path, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
+    installs = [c.split("-r ")[1] for c in calls.read_text().splitlines() if "-r " in c]
+    return r.returncode, installs, r.stdout.decode(errors="replace"), calls.read_text()
+
+
+@pytest.mark.parametrize("version", [(3, 12, 4), (3, 13, 0)])
+def test_start_scripts_stop_when_the_tested_versions_do_not_install(tmp_path, version):
+    """They used to install the newest versions of everything instead, after a lost connection too."""
+    code, installs, out, calls = start(tmp_path, version)
+    assert installs == ["requirements.lock.txt"] and code == 1
+    assert "internet connection" in out and "app.main" not in calls
+
+
+def test_start_scripts_fall_back_only_on_another_python(tmp_path):
+    code, installs, out, calls = start(tmp_path, (3, 14, 0))
+    assert installs == ["requirements.lock.txt", "requirements.txt"] and code == 1 and "app.main" not in calls
+
+
+@pytest.mark.skipif(WINDOWS, reason="start.bat opens a real browser when it gets this far")
+def test_start_command_starts_with_the_tested_versions(tmp_path):
+    _code, installs, _out, calls = start(tmp_path, (3, 12, 4), lock_ok=True)
+    assert installs == ["requirements.lock.txt"] and "app.main:app" in calls
