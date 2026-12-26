@@ -38,13 +38,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - name: Tesseract (Windows, Chocolatey)
         if: runner.os == 'Windows'
+        timeout-minutes: 10
         shell: pwsh
         run: |
           choco install tesseract --version "$env:CHOCO_TESSERACT_VERSION" -y --no-progress
           if (!(Test-Path "C:\Program Files\Tesseract-OCR\tesseract.exe")) { throw "tesseract not installed" }
-          $eng = "C:\Program Files\Tesseract-OCR\tessdata\eng.traineddata"  # once missing after a "successful" install
-          if (!(Test-Path $eng)) { choco install tesseract --version "$env:CHOCO_TESSERACT_VERSION" -y --no-progress --force }
-          if (!(Test-Path $eng)) { throw "tesseract has no English language file" }
+          # The installer sometimes reports success without its language files (2026-12). Installing again hangs: it waits for
+          # a click in its own uninstaller. So only the missing files are fetched; they are the ones Ubuntu's package has.
+          $dir = "C:\Program Files\Tesseract-OCR\tessdata"
+          $want = @{
+            eng = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+            osd = "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+          }
+          foreach ($lang in $want.Keys) {
+            $file = "$dir\$lang.traineddata"
+            if (Test-Path $file) { continue }
+            Write-Host "$lang.traineddata is missing: fetching it"
+            Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/$lang.traineddata" -OutFile $file
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $want[$lang]) { throw "wrong checksum: $lang.traineddata" }
+          }
           "C:\Program Files\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Tesseract (macOS, Homebrew)
         if: runner.os == 'macOS'
