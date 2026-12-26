@@ -294,22 +294,3 @@ class Index:
 
     def match(self, fields, near_names=False):
         return match(fields, self.candidates(fields), near_names=near_names)
-
-
-def to_mctrade_profile(f):
-    """Maps to MC Trade import-template style columns ('Ind' prefix for individual profiles)."""
-    ph = {p["type"]: p["number"] for p in f.get("phones", [])}
-    return {
-        "OrgInd": "Ind",
-        "IndFirstName": f["first_name"],
-        "IndLastName": f["last_name"],
-        "IndTitle": f["title"],
-        "OrgName": f["company"],
-        "IndEmail": (f["emails"] or [""])[0],
-        "IndPhone": ph.get("work", ""),
-        "IndCellPhone": ph.get("mobile", ""),
-        "IndFax": ph.get("fax", ""),
-        "WebAddress": f["website"],
-        "Address": f["address"],
-        "AffCode1": "CardScan-Pilot",
-    }

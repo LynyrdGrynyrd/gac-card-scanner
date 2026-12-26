@@ -1,6 +1,12 @@
 // The status toast (one live region) with its optional Undo button.
 import {$} from "../core/dom.js";
-import {doUndo, refreshUndo} from "../header.js";
+
+// The Undo of the last card action belongs to the header, which registers it here: this file imports no page and not the header.
+let doUndo, refreshUndo;
+const onCardUndo = (run, refresh) => {
+  doUndo = run;
+  refreshUndo = refresh;
+};
 
 // audit 2026-10 (WCAG 2.2.1): the toast waits while the pointer or keyboard focus is in it, and a faded toast leaves no
 // focusable Undo button behind
@@ -42,4 +48,4 @@ const toast = (m, ms = 4500, undo = false) => {
   t.addEventListener("focusin", () => clearTimeout(t._h));
   t.addEventListener("focusout", () => toastLater(t, 2500));
 } // audit 2026-10: keyboard focus pauses it too
-export {hideToast, toast};
+export {hideToast, onCardUndo, toast};

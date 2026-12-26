@@ -5,7 +5,7 @@ import {call, post} from "../core/api.js";
 import {draftKey, dropDraft, keepDraft, onDraftVals, saveDraft} from "../core/store.js";
 import {hideToast, toast} from "../ui/toast.js";
 import {ask, busy} from "../ui/dialog.js";
-import {doUndo, refreshCounts, refreshUndo, who} from "../header.js";
+import {doUndo, refreshCounts, refreshUndo} from "../header.js";
 import {STATUS, confBar} from "./queue.js";
 import {setBoxes, wireZoom, zoomReset} from "./zoom.js";
 
@@ -1095,7 +1095,6 @@ async function flagNeedsAdmin(id) {
       const s_ = await post("/api/cards/" + id, {
         fields: collect(),
         note: $("#note").value,
-        reviewer: who(),
         card_id: id,
         version: S.cur.version,
       });
@@ -1573,7 +1572,6 @@ async function act(btn, extra, okMsg, sid = S.cur && S.cur.id) {
         const sent_ = formSnap();
         const r = await post("/api/cards/" + sid, {
           fields: collect(),
-          reviewer: who(),
           note: $("#note").value,
           card_id: sid,
           version: S.cur.version,
@@ -1737,7 +1735,6 @@ async function decide_(status, btn) {
   const body = {
     fields: collect(),
     status,
-    reviewer: who(),
     note: $("#note").value,
     card_id: sid,
     version: S.cur.version,
@@ -1950,7 +1947,6 @@ async function decide_(status, btn) {
                 const s2 = await post("/api/cards/" + sid, {
                   fields: collect(),
                   note: $("#note").value,
-                  reviewer: who(),
                   card_id: sid,
                   version: ver_,
                 });

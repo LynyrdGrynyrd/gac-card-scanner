@@ -32,7 +32,9 @@ In Claude Code cloud sessions `.claude/hooks/session-start.sh` installs Tesserac
   `app/store.py`): one transaction, rolled back if anything raises. Card saves compare the card version under the lock
   (optimistic locking). `ui.set_meta` updates only the columns passed; never write back a whole row you read earlier
   (`INSERT OR REPLACE` of a stale row undoes other writers). Schema set-up goes through `store.once`, connections through
-  `store.connect()` / `db()` (WAL, busy timeout).
+  `store.connect()` / `db()` (WAL, busy timeout). To change a table or existing rows, add a function at the end of
+  `store.STEPS` (never edit a released one): each runs once per database, in order, in one transaction after a safety copy,
+  and their number is the database version, so an older app refuses the changed database.
 - **Background threads** (AI worker, phone reaper, retention) catch and log per iteration; one failure must not kill the loop.
 - **Module layout:** `app/ui.py` re-exports names from `pages`, `privacy`, `exporting`, `audit_log`, `admin_files`. Those
   modules do `from . import ui as U` and call `U.<name>` at call time, so tests that monkeypatch `ui.<name>` still take

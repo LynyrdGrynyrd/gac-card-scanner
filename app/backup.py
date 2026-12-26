@@ -36,7 +36,7 @@ def _skip(name):
     return (
         name.startswith(("mctrade_contacts.", ".workers", *OWN, *RESTORE))
         or name in SKIP_FILES
-        or name.endswith((".db-wal", ".db-shm", ".db-journal", ".part", ".tmp", ".log"))
+        or name.endswith((".db-wal", ".db-shm", ".db-journal", ".part", ".tmp", ".log", ".before-upgrade"))
     )
 
 

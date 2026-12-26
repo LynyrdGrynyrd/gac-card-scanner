@@ -729,7 +729,6 @@ async function bulk_(status, btn, ids) {
         res = await post("/api/cards-bulk", {
           ids: ids_,
           status,
-          reviewer: who(),
           confirm_redecide: r.value !== "pendingonly",
           confirm_cross_batch: xbOk,
           versions,
@@ -819,7 +818,7 @@ $("#archiveBatch").onclick = async e => {
   });
   if (!r.value) return;
   await busy(btn, "Archiving…", async () => {
-    const x = await post("/api/batches/archive", {batch: Q.batch, reviewer: who()});
+    const x = await post("/api/batches/archive", {batch: Q.batch});
     Q.batch = "";
     pushQueueState();
     toast(`${plural(x.archived, "card")} archived.`, 4500, x.archived > 0);
@@ -845,7 +844,7 @@ $("#archiveAll").onclick = async e => {
     return;
   }
   await busy(btn, "Clearing…", async () => {
-    const x = await post("/api/batches/archive", {batch: "__all__", confirm: "CLEAR", reviewer: who()});
+    const x = await post("/api/batches/archive", {batch: "__all__", confirm: "CLEAR"});
     toast(`${plural(x.archived, "card")} archived. The review queue is now empty.`, 4500, x.archived > 0);
     await loadQueue();
   });

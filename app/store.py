@@ -42,15 +42,125 @@ def once(key, init):
 
 
 def _init_cards(c):
+    v = version(c)  # first: nothing is written to a database this app doesn't know
     if c.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
         try:
             c.execute("PRAGMA journal_mode=WAL")  # readers no longer block the writer (and vice versa)
         except sqlite3.OperationalError:
             pass  # e.g. a file system without shared memory: stay on the default
-    row = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='cards'").fetchone()
-    if row and "AUTOINCREMENT" not in row[0].upper():
+    if v < len(STEPS):
+        _upgrade(c)
+
+
+class NewerDatabase(RuntimeError):
+    """The text is for the person who started the scanner."""
+
+
+def version(c):
+    """The version number kept in the database file (PRAGMA user_version; 0 = made before 2026-12, or new). Refuses a
+    database from a newer app (an older installer, a backup from another computer): this one would ignore, and on a save
+    drop, what it doesn't know."""
+    v = c.execute("PRAGMA user_version").fetchone()[0]
+    if v > len(STEPS):
+        from . import updates
+
+        raise NewerDatabase(
+            "The cards on this computer were last used with a newer version of the GAC Card Scanner. This older version "
+            f"does not open them (database version {v}; this version knows up to {len(STEPS)}). Nothing was changed. "
+            f"Install the newest version and start it again: https://github.com/{updates.REPO}/releases/latest"
+        )
+    return v
+
+
+def _step_1(c):
+    """v0.2 to v0.4.15 had no version number and tried these repairs at every start."""
+    from . import auth, ui
+
+    if "AUTOINCREMENT" not in c.execute("SELECT sql FROM sqlite_master WHERE name='cards'").fetchone()[0].upper():
         _autoincrement_cards(c)
-    c.execute(CARDS_SQL)
+    ui._repair_pending_exported(c)
+    ui._migrate_batch_owners(c)  # before the next one: a batch that two people with the same initials may have scanned
+    auth._dedupe_initials(c)
+
+
+# STEPS[n-1] brings a database from version n-1 to version n. Only ever add at the end: a released step has already run on
+# people's databases. A step works on the connection it gets, not on db().
+STEPS = [_step_1]
+COPY = ".before-upgrade"
+
+
+def _upgrade(c):
+    """Everything in one transaction: after a crash, a power cut or an error the database is as it was, and the next start
+    tries again. Before that, a copy of the database, for when an upgrade turns out to be wrong later."""
+    from . import auth, ui
+
+    t = _TxConn(c)  # a commit in a step does nothing
+    c.execute("BEGIN IMMEDIATE")  # a second copy of the app waits here, then finds nothing left to do
+    try:
+        v = version(c)
+        if v == len(STEPS):
+            return
+        old = c.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0]
+        if old:
+            _safety_copy()
+        # the number goes in first: if SQLite takes everything back by itself (a full disk) and a step hides that error, the
+        # number is gone too
+        c.execute(f"PRAGMA user_version={len(STEPS)}")
+        state = lambda: (c.total_changes, c.execute("PRAGMA schema_version").fetchone()[0])
+        before = state()
+        c.execute(CARDS_SQL)
+        auth._init_auth(t)
+        ui._init_ui(t)
+        for step in STEPS[v:]:
+            step(t)
+        changed = state() != before
+        if version(c) != len(STEPS):
+            raise RuntimeError("it stopped half-way")
+        c.commit()
+    except NewerDatabase:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"The card database could not be upgraded, so it was left as it was: {e}") from e
+    finally:
+        c.rollback()  # does nothing after the commit
+    if old and changed:
+        print(f"Card database upgraded to version {len(STEPS)}. The one from before: {DB + COPY}", flush=True)
+    elif old:
+        tidy_safety_copy()  # only the number is new
+
+
+def _safety_copy():
+    part = DB + COPY + ".part"
+    os.close(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600))  # every contact in plain text
+    # over a connection of its own: SQLite refuses to copy from the one that has the write lock
+    src, dst = connect(), connect(part)
+    try:
+        src.backup(dst)
+    finally:
+        src.close()
+        dst.close()
+    for k in range(5):  # Windows: a virus scanner may have a new file open for a moment
+        try:
+            return os.replace(part, DB + COPY)
+        except PermissionError:
+            if k == 4:
+                raise
+            time.sleep(0.2 * (k + 1))
+
+
+def drop_safety_copy(before=None):
+    """Delete the copy an upgrade made (before: only if it is older than that time)."""
+    with contextlib.suppress(FileNotFoundError):
+        if before is None or os.path.getmtime(DB + COPY) < before:
+            os.remove(DB + COPY)
+
+
+def tidy_safety_copy(before=None):
+    """The same as housekeeping: a file that is in use must not stop the start or the photo clean-up."""
+    try:
+        drop_safety_copy(before)
+    except OSError as e:
+        print("The copy of the card database could not be deleted now; the clean-up tries again:", e, flush=True)
 
 
 def _autoincrement_cards(c):
@@ -60,21 +170,15 @@ def _autoincrement_cards(c):
     for t in ("card_meta", "card_history"):
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone():
             seen.append(c.execute(f"SELECT COALESCE(MAX(card_id),0) FROM {t}").fetchone()[0] or 0)
-    c.execute("BEGIN IMMEDIATE")
-    try:
-        c.execute(CARDS_SQL.replace("IF NOT EXISTS cards(", "cards_new("))
-        c.execute(
-            "INSERT INTO cards_new(id,created,status,engine,raw_text,fields,image,reviewer,note,decided) "
-            "SELECT id,created,status,engine,raw_text,fields,image,reviewer,note,decided FROM cards"
-        )
-        c.execute("DROP TABLE cards")
-        c.execute("ALTER TABLE cards_new RENAME TO cards")
-        c.execute("DELETE FROM sqlite_sequence WHERE name='cards'")
-        c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('cards',?)", (max(seen),))
-        c.execute("COMMIT")
-    except Exception:
-        c.execute("ROLLBACK")
-        raise
+    c.execute(CARDS_SQL.replace("IF NOT EXISTS cards(", "cards_new("))
+    c.execute(
+        "INSERT INTO cards_new(id,created,status,engine,raw_text,fields,image,reviewer,note,decided) "
+        "SELECT id,created,status,engine,raw_text,fields,image,reviewer,note,decided FROM cards"
+    )
+    c.execute("DROP TABLE cards")
+    c.execute("ALTER TABLE cards_new RENAME TO cards")
+    c.execute("DELETE FROM sqlite_sequence WHERE name='cards'")
+    c.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('cards',?)", (max(seen),))
 
 
 class _TxConn:

@@ -33,9 +33,9 @@ def _init_auth(c):
     c.execute("CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions(user_id)")
     try:
         c.execute("ALTER TABLE sessions ADD COLUMN last_active REAL")  # v0.4.3 #2: server-side idle sign-out
-    except Exception:
-        pass
-    _dedupe_initials(c)
+    except Exception as e:
+        if "duplicate column" not in str(e):
+            raise
 
 
 def db():
@@ -97,6 +97,17 @@ def pw_problem(pw):
     return None
 
 
+# how the program signs its own history lines (ui.log). 2026-12: a person with these initials was mixed up with it: the
+# audit log put the AI's work under their name, and cards from /api/scan counted as scanned by them
+OWN_INITIALS = {"AI", "API", "SYS", "SYSTEM"}
+
+
+def same_text(a, b):
+    """hmac.compare_digest for a code that came from outside. It takes text only when it is plain English: any other letter
+    in the code gave an error page instead of a refusal."""
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
 def _unique_initials(ini, taken):
     k = 2
     while f"{ini[: 6 - len(str(k))]}{k}" in taken:
@@ -108,14 +119,15 @@ def _dedupe_initials(c):
     """Audit 2026-10 F11: older versions allowed two people with the same initials (Alex Brown and Amy Baker = AB), which
     mixed up whose batches and uploads were whose. The later account gets a number (AB2). Earlier history rows keep the
     shared initials (they can't be told apart afterwards)."""
-    seen = set()
+    seen = set(OWN_INITIALS)
     for uid, un, ini in c.execute("SELECT id, username, UPPER(initials) FROM users ORDER BY id").fetchall():
         if ini in seen:
             new = _unique_initials(ini, seen | {r[0].upper() for r in c.execute("SELECT initials FROM users")})
             c.execute("UPDATE users SET initials=? WHERE id=?", (new, uid))
+            by = "the scanner itself uses" if ini in OWN_INITIALS else "another person already used"
             c.execute(
                 "INSERT INTO auth_log(ts,username,event,ip) VALUES(?,?,?,?)",
-                (time.time(), un, f"initials changed from {ini} to {new}: another person already used {ini}", None),
+                (time.time(), un, f"initials changed from {ini} to {new}: {by} {ini}", None),
             )
             ini = new
         seen.add(ini)
@@ -150,8 +162,10 @@ def create_user(username, display, password, role="reviewer", initials=None, mus
             raise ValueError("That username already exists.")
         # audit 2026-10 P1 (F11): initials are how cards, batches and uploads are attributed ("mine", Cancel, history), so
         # two people must never share them: chosen initials that are taken are refused, derived ones get a number
-        taken = {(r[0] or "").upper() for r in c.execute("SELECT initials FROM users")}
+        taken = OWN_INITIALS | {(r[0] or "").upper() for r in c.execute("SELECT initials FROM users")}
         if ini in taken:
+            if initials and ini in OWN_INITIALS:
+                raise ValueError(f"The scanner itself uses the initials {ini}. Choose different initials.")
             if initials:
                 raise ValueError(f"The initials {ini} are already used by another person. Choose different initials.")
             ini = _unique_initials(ini, taken)
@@ -347,11 +361,7 @@ async def middleware(request: Request, call_next):
             return JSONResponse({"error": "Cross-site request refused."}, 403, headers=SEC_HEADERS)
         if _no_origin(request) and not (p == "/api/scan" and _loopback_trusted(request)):
             return JSONResponse({"error": "Request refused. Reload the page and try again."}, 403, headers=SEC_HEADERS)
-        if (
-            tok
-            and p not in CSRF_EXEMPT
-            and not hmac.compare_digest(request.headers.get(CSRF_HEADER, ""), csrf_for(tok))
-        ):
+        if tok and p not in CSRF_EXEMPT and not same_text(request.headers.get(CSRF_HEADER, ""), csrf_for(tok)):
             return JSONResponse(
                 {"error": "This page is out of date. Reload it and try again.", "need": "reload"},
                 403,
@@ -405,12 +415,21 @@ async def _route(request: Request, call_next):
 
 
 _fails = {}  # (username, client address) -> times of recent wrong passwords
+_FAIL_PW = {}  # username -> the stored password (hash) those were tried against
 _DUMMY_PW = f"pbkdf2_sha256${ITER}${'00' * 16}${'00' * 32}"  # never matches; costs the same PBKDF2 work as a real check
 
 
 def _clear_fails(un):
     for k in [k for k in list(_fails) if k[0] == un]:
         _fails.pop(k, None)
+
+
+def _clear_fails_after_reset(un):
+    """2026-12: a reset on the command line (app/admin.py) is another process and can't reach _fails; the new password then
+    stayed locked out for 5 minutes. Wrong passwords count only against the password they were tried on."""
+    r = db().execute("SELECT pw FROM users WHERE username=?", (un,)).fetchone()
+    if r and _FAIL_PW.get(un, r[0]) != r[0]:
+        _clear_fails(un)
 
 
 def prune_fails(now=None):
@@ -581,6 +600,7 @@ def login(request: Request, body: dict = Body(...)):
     # audit 2026-10 P1: wrong passwords are counted per (username, address) and per address. Someone else on the network
     # can no longer lock a colleague (or the admin) out by guessing at their username from another computer.
     now = time.time()
+    _clear_fails_after_reset(un)
     f = [t for t in _fails.get((un, ip), []) if t > now - 300]
     per_ip = sum(1 for (u_, ip_), ts in list(_fails.items()) if ip_ == ip for t in ts if t > now - 300)
     if len(f) >= 5 or per_ip >= 20:
@@ -590,6 +610,8 @@ def login(request: Request, body: dict = Body(...)):
     if not r or not r["active"] or not ok:
         f.append(now)
         _fails[(un, ip)] = f
+        if r:
+            _FAIL_PW[un] = r["pw"]
         alog(un, "login_failed", ip)
         return JSONResponse({"error": "Wrong username or password."}, 401)
     _clear_fails(un)

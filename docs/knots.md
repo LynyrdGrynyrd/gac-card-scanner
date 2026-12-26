@@ -71,8 +71,10 @@ None.
 - Knot 5 against a real database: no older export records were at hand, so the tests build them by hand.
 
 ## Noticed, not changed
-- `ui._s` (the plural helper) has no test: a deliberately broken plural passed all unit tests.
+- `ui._s` (the plural helper) has no test: a deliberately broken plural passed all unit tests. Changed since (2026-12): it
+  has one, `test_identity.py::test_one_card_two_cards`.
 - `ui/toast.js` imports `header.js`, another upward import in the browser code; it causes no failure today.
+  Changed since (2026-12): the header registers its Undo with the message (`onCardUndo`), as the pages do with core.
 - `mctrade-dryrun/dryrun.py:36` keeps its own name rule (`nname`). The dry run is a stand-alone tool that does not import
   the app, so it was left as it is. Changed since (2026-12): it uses the app's name and nickname rule, because its own one
   dropped every letter outside a-z and answered differently from the review page.
