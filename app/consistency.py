@@ -174,6 +174,45 @@ def _sim(a, b):
     return SequenceMatcher(None, a, b).ratio() if a and b else 0.0
 
 
+def _misspelt(seen, name):
+    """Two spellings of one word: much alike, but not the same. A login cut short ("smit" for Smith) is not a misread."""
+    return seen != name and min(len(seen), len(name)) >= 4 and not name.startswith(seen) and _sim(seen, name) >= 0.6
+
+
+def _login_fit(first, last, login):
+    """How a name fits the part of an email before the @:
+    "match": a usual pattern of exactly these letters (jane.doe, jdoe, doej, jane, doe, jqdoe);
+    "clash": one half fits and the other is the same word spelled differently ("Michelle Cunstrong", michelle.armstrong@):
+             one of the two was misread;
+    "": anything else (a nickname, a maiden name, a shared mailbox) says nothing about the reading."""
+    from .parser import _first_name
+
+    fn, ln, la = _alpha(first), _alpha(last), _alpha(login)
+    if not (fn and ln and la):
+        return ""
+    i = fn[0]
+    parts = [p for p in re.split(r"[^a-z]+", login.lower()) if p]
+    if la in {fn + ln, ln + fn, i + ln, ln + i, fn + ln[0], fn, ln}:
+        return "match"
+    if len(parts) != 2 and la.endswith(ln) and la[: -len(ln)][:-1] in (i, fn):
+        return "match"  # a middle initial: jqdoe@, jane.q.doe@
+    if not (first + last).isascii():
+        return ""  # "Müller" is mueller@ or muller@: spelled differently on purpose
+    surnames = {_alpha(w) for w in re.split(r"[\s-]+", last)} | {ln}  # "de la Cruz", "Smith-Jones": cruz@, jones@
+    known = _first_name(first)  # a first name nobody has ("Oraig") is probably the misread half itself
+    if len(parts) > 1:
+        pairs = [(parts[0], parts[-1]), (parts[-1], parts[0])]
+    else:
+        pairs = [(la[0], la[1:])] + ([(fn, la[len(fn) :])] if la.startswith(fn) else [])
+    for a, b in pairs:
+        if b in surnames:
+            if not known and (len(a) == 1 and a != i or _misspelt(a, fn)):
+                return "clash"
+        elif (a in (fn, i) or len(a) == 1 and not known) and _misspelt(b, ln):
+            return "clash"
+    return ""
+
+
 def _one_swap(a, b):
     """Same length and one letter replaced or two neighbours swapped (an inserted middle initial is not a misread)."""
     if len(a) != len(b) or a == b:
@@ -292,6 +331,7 @@ def check(f):
         hits = 0
         personal = 0
         near = None
+        fits = {}
         # v0.4.13 (real cards): one letter off a full name pattern ("jsmlth@" for John Smith) is the classic OCR misread of
         # the email, so it lowers the email instead of counting as a match (the 0.8 similarity below passed it at 0.97). Same
         # test as plausibility's email_name hint; skipped when the name has digits (then the name is the misread part).
@@ -309,6 +349,7 @@ def check(f):
             if la not in full | {fn, ln, fn + ln[:1]} and any(len(p) >= 5 and _one_swap(la, p) for p in full):
                 near = near or e
                 continue
+            fits[_login_fit(f.get("first_name") or "", f.get("last_name") or "", lp)] = e
             if (
                 (len(ln) >= 3 and ln in la)
                 or (len(fn) >= 3 and fn in la)
@@ -327,8 +368,21 @@ def check(f):
                 }
             )
             notes["email_name"] = "near"
+        elif "clash" in fits and "match" not in fits:
+            # "Michelle Cunstrong" next to michelle.armstrong@ used to RAISE the name to 0.97, because half of it fits
+            if conf.get("name") is not None:
+                conf["name"] = min(conf["name"], 0.5)
+            flags.append(
+                {
+                    "code": "name_email_spelling",
+                    "fields": ["name"],
+                    "text": f"The name “{f.get('first_name', '')} {f.get('last_name', '')}” and the email “{fits['clash']}” are spelled differently: one may be misread",
+                }
+            )
+            notes["email_name"] = "clash"
         elif hits:
-            _adj(conf, "name", +0.1)
+            if "match" in fits:  # half a name ("rown" in cbrown@) is no proof of the whole
+                _adj(conf, "name", +0.1)
             _adj(conf, "emails", +0.05)
             notes["email_name"] = "match"
         elif personal and re.search(r"[a-z]{2,}[._-][a-z]{2,}", emails[0].split("@")[0].lower()):

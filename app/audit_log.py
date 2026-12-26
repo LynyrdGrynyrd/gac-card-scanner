@@ -158,7 +158,10 @@ def _audit_text(action, frm, to, d):
                 f"{U.LABEL.get(k, k)} “{_fmtv(v.get('from'))}” → “{_fmtv(v.get('to'))}”" for k, v in ch.items()
             )
         else:
-            what = "no changes needed"
+            what = "the AI gave no usable answer" if d.get("not_applied") == "bad_answer" else "no changes needed"
+        if d.get("differs"):
+            other = "it read " + ", ".join(U.LABEL.get(k, k) for k in d["differs"]) + " differently"
+            what = what + "; " + other if ch else "no changes, but " + other
         return "double-check: " + what + f" ({d.get('seconds')} s)"
     if action == "reexport_needed":
         return U.EDITED_AFTER  # v0.4.9 #6: one wording everywhere

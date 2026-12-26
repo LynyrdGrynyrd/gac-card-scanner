@@ -29,6 +29,17 @@
 - `scripts/serve.sh` now uses https when `certs/cert.pem` and `certs/key.pem` are there, like the other ways to start the scanner. **If you start the scanner this way and have a certificate, its address changes from http:// to https://**: update bookmarks and any proxy that points at it. Without a certificate nothing changes, except a warning when the scanner is open to the network.
 - `python -m app.admin list` lists every user (it stopped after the first). A role that doesn't exist is refused, and the log no longer says it was set.
 
+### Fewer wrong details marked as sure
+- **A detail the scanner read in two different ways now shows "Check".** The scanner reads every line with two text readers, and a phone photo a second time after cutting out the card. When these readings don't agree on a name, job title, company, department, phone, website or address, the field shows **Check**. In a test on 156 made-up cards, 78 of 92 wrong details were marked, against 44 before. More cards show a Check than before (58 of 100 instead of 45 on our standard test cards), and almost all of the extra ones have something to correct. To turn this off, start the scanner with `READ_CHECK=0`.
+- **A name the email spells differently shows "Check".** "Michelle Cunstrong" next to michelle.armstrong@... used to count as confirmed by the email. Now the note shows both spellings. Nicknames, maiden names and shortened logins are still fine.
+- **An address without its street shows "Check"**, and so does one with "Bivd" for "Blvd". Addresses with directions, a phone number or a second address in them now really show the mark; before, it was missing on addresses that otherwise looked complete.
+- An email or other detail found only on the cut-out card is now marked when the reading was a guess. Before, it always looked sure.
+- Nothing is changed or removed: the same details are filled in, only the marks are different.
+
+### The AI tells you when it reads something else
+- When the AI reads another email, phone number or website than the scanner, or another house number or ZIP, the field shows **Check** and you see what the AI read. Before, most of these differences were dropped without a word. The scanned value stays until you change it.
+- **"Check again with AI" no longer clears a Check it should keep.** The mark goes away only where the AI read exactly what is on the card. If it read something else, or nothing, the mark stays. History says so too, instead of "no changes needed".
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

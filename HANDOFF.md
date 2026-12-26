@@ -57,6 +57,7 @@ docker compose up -d --build     # http://localhost:8765, data in volume gac-dat
 docker compose exec scanner python -m app.admin create-admin admin "Admin Name"
 ```
 Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hybrid default), `USE_VLM=1` (optional local VLM), `GAC_ALLOW_REMOTE_SETUP=1` (Docker first-run only), `CARD_CROP`, plus:
+- `SURE_CHECK=0`, `READ_CHECK=0`: switch off the rules that mark a doubtful field "Check" (`app/surecheck.py`: the card does not back the value up; `app/readcheck.py`: the text readers disagree). Values are the same either way.
 - `GAC_ALLOWED_HOSTS`: comma-separated extra host names to trust. First-admin setup and the open `/api/scan` API trust loopback clients only when the request's Host is an IP address, `localhost` or this computer's name (DNS-rebinding guard, audit P0-11); add the name here when you reach the scanner through a reverse proxy or a fixed office name.
 - `GAC_DB_BUSY_MS` (default 30000): how long SQLite waits for another writer before failing ("database is locked").
 - `GAC_DATA_DIR` (default `data/`; the desktop app sets it to `%LOCALAPPDATA%\GAC Card Scanner` / `~/Library/Application Support/GAC Card Scanner`).

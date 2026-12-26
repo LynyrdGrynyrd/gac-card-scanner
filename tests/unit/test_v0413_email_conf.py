@@ -51,9 +51,14 @@ def test_swapped_neighbours_count_as_a_misread():
     assert f["confidence"]["emails"] <= 0.45
 
 
+def merged(f, v, text):
+    """What pipeline.scan does with the AI's answer: merge it, then mark what it read differently."""
+    return M.mark_disputed(M.merge(f, v, text), v)
+
+
 def test_merge_ai_reads_the_email_differently():
     f = _f("arecmond@harwick-college.example.edu")
-    out = M.merge(
+    out = merged(
         f,
         {"first_name": "Ada", "last_name": "Redmond", "emails": ["aredmond@harwick-college.example.edu"]},
         "Ada Redmond",
@@ -65,16 +70,17 @@ def test_merge_ai_reads_the_email_differently():
 
 
 def test_merge_ai_agrees_or_reads_another_address():
-    for ve in (
-        ["arecmond@harwick-college.example.edu"],
-        ["admissions@harwick-college.example.edu"],
-        ["arecmond@other.example.com"],
-    ):
-        out = M.merge(_f("arecmond@harwick-college.example.edu", first="Bo", last="Lind"), {"emails": ve}, "")
-        assert out["confidence"]["emails"] == 0.97, ve
+    f = _f("arecmond@harwick-college.example.edu", first="Bo", last="Lind")
+    for ve in (["arecmond@harwick-college.example.edu"], ["AREcmond@Harwick-College.example.edu "], []):
+        assert merged(f, {"emails": ve}, "")["confidence"]["emails"] == 0.97, ve
+    # another address on the card, or another domain: both used to stay "sure" at 0.97 and nobody was told
+    for ve in (["admissions@harwick-college.example.edu"], ["arecmond@other.example.com"]):
+        out = merged(f, {"emails": ve}, "")
+        assert out["emails"] == f["emails"]
+        assert out["confidence"]["emails"] == 0.5 and "emails" in out["needs_review"], ve
     f = _f("asmith@harwick-college.example.edu", first="Bo", last="Lind")
     f["emails"].append("bsmith@harwick-college.example.edu")
-    out = M.merge(f, {"emails": ["asmith@harwick-college.example.edu", "bsmith@harwick-college.example.edu"]}, "")
+    out = merged(f, {"emails": ["asmith@harwick-college.example.edu", "bsmith@harwick-college.example.edu"]}, "")
     assert out["confidence"]["emails"] == 0.97, "two similar addresses on one card, both read the same by the AI"
 
 

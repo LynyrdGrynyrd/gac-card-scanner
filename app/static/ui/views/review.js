@@ -739,7 +739,14 @@ function renderAI(d) {
       `<div class="progress mini" aria-hidden="true"><div style="width:${s === "queued" ? 5 : Math.min(95, Math.round((100 * secs) / (p.typical_seconds || 60)))}%"></div></div>`;
   }
   const ruleHints = (d.attention || []).filter(a => ["hint", "consistency"].includes(a.code));
-  if (s === "checked" && !(x.changed && x.changed.length) && !Object.keys(x.decided || {}).length && ruleHints.length)
+  if (s === "checked" && x.not_applied === "bad_answer")
+    h = "<b>AI check:</b> the AI gave no usable answer. Check the fields against the photo.";
+  else if (
+    s === "checked" &&
+    !(x.changed && x.changed.length) &&
+    !Object.keys(x.decided || {}).length &&
+    ruleHints.length
+  )
     // reviewer r8 (Rnbber/Mian)
     h = `<b>AI-checked:</b> no AI changes, but ${plural(ruleHints.length, "thing")} still to check: <ul>${ruleHints.map(a => `<li>${esc(a.text)}</li>`).join("")}</ul>Check those fields against the photo.`;
   else if (s === "checked" && x.applied)
@@ -751,7 +758,10 @@ function renderAI(d) {
     if (x.changed && x.changed.length)
       h = `<b>AI-checked:</b> corrected ${esc(x.changed.map(k => LABEL[k] || k).join(", "))} . Check the photo.`;
     else if (Object.keys(x.decided || {}).length) h = "<b>AI-checked:</b> all suggestions decided.";
-    else h = "<b>AI-checked:</b> no changes needed.";
+    else
+      h =
+        "<b>AI-checked:</b> no changes needed." +
+        ((d.low || []).length ? " Fields marked “Check” still need a look." : ""); // the AI read those differently, or not at all
   } else if (s === "suggested") h = "<b>AI suggestions</b> (nothing changes until you choose):";
   else if (s === "skipped")
     h = /skipped at scan/i.test(x.note || "")
@@ -915,7 +925,7 @@ function renderAI(d) {
         $("#bApprove").focus();
         return;
       }
-      const rh = (n.attention || []).some(a => ["hint", "consistency"].includes(a.code));
+      const rh = (n.attention || []).some(a => ["hint", "consistency"].includes(a.code)) || (n.low || []).length;
       const ad_ = n.ai_detail || {},
         filled_ = ad_.applied && n.ai_status === "checked" ? (ad_.changed || []).map(k => LABEL[k] || k) : null; // AIFILL
       let msg;

@@ -1148,12 +1148,18 @@ def calibrated_conf(f):
     return c
 
 
-def low_fields(f, src=None):
-    """Fields the reviewer should double-check: low confidence, listed in the parser's needs_review, or set by the AI (source 'ai', until a person edits it).
-    A field a person already edited or explicitly confirmed (e.g. 'Keep current' on an AI suggestion) is not listed."""
+def _done_fields(src):
+    """The fields a person already edited or explicitly confirmed (e.g. 'Keep current' on an AI suggestion)."""
     done = {k for k, v in (src or {}).items() if str(v).startswith(("edited", "confirmed"))}
     if "first_name" in done or "last_name" in done:
         done.add("name")
+    return done
+
+
+def low_fields(f, src=None):
+    """Fields the reviewer should double-check: low confidence, listed in the parser's needs_review, or set by the AI (source 'ai', until a person edits it).
+    A field in _done_fields is not listed."""
+    done = _done_fields(src)
     # a very poor read (< 45 %) is still listed
     ok_addr = ((f.get("confidence") or {}).get("address") or 1) >= 0.45 and address_validates(f.get("address"))
     out = [
@@ -1176,14 +1182,59 @@ def low_fields(f, src=None):
     return out
 
 
-def _low_after_ai(f, src, m):
-    """Yellow 'Please check' flags. When the AI double-check read the card and found nothing to change, the flags on the
-    fields it reads are dropped (newcomer F5: yellow next to 'no changes needed' was a mixed signal)."""
-    low = low_fields(f, src)
+def _ai_detail(m):
     try:
-        det = json.loads(m.get("ai_detail") or "{}")
+        det = json.loads((m or {}).get("ai_detail") or "{}")
     except Exception:
         det = {}
+    return det if isinstance(det, dict) else {}
+
+
+def _ai_read(v):
+    """The AI's own answer in the fields merge.other_readings compares, to keep with the card: the merge stores one value per
+    field, so a reading it did not take was lost and nobody could see that the AI and the scan disagree."""
+    if not isinstance(v, dict) or v.get("_error"):
+        return {}
+    text = ("first_name", "last_name", "title", "company", "website", "address")
+    out = {k: v[k][:200] for k in text if isinstance(v.get(k), str)}
+    out["emails"] = [e[:200] for e in v.get("emails") or [] if isinstance(e, str)][:10]
+    out["phones"] = [{"number": str(p.get("number"))[:40]} for p in v.get("phones") or [] if isinstance(p, dict)][:10]
+    return out
+
+
+def _other_readings(f, src, read):
+    """merge.other_readings without another reading of a value that came from the card's QR code: that value is exact."""
+    from . import merge
+
+    exact = {"name" if k in ("first_name", "last_name") else k for k, v in (src or {}).items() if v == "qr"}
+    return {k: x for k, x in merge.other_readings(f, read).items() if not (x and k in exact)}
+
+
+def _ai_other(f, src, m):
+    """{field: what the last finished AI check read there and the card does not hold} ("" = it read the same), compared with
+    the card as it is now. Without the fields a person already decided and those the AI made a suggestion for."""
+    det = _ai_detail(m)
+    if m.get("ai_status") not in ("checked", "suggested") or not det.get("read"):
+        return {}
+    offered = {} if det.get("applied") else dict.fromkeys(det.get("diff") or {}, "edited")
+    skip = _done_fields((src or {}) | offered)
+    return {k: x for k, x in _other_readings(f, src, det["read"]).items() if k not in skip}
+
+
+def _ai_differs(f, src, read):
+    """For the history row: the names (never the values) of the fields where the scan was kept over another AI reading."""
+    from . import merge
+
+    k_ = merge.disputed(f, _other_readings(f, src, read))
+    return {"differs": k_} if k_ else {}
+
+
+def _low_after_ai(f, src, m):
+    """Yellow 'Please check' flags. When a second AI check read the card and suggested nothing, the flags of the fields it
+    read exactly as the card has them are dropped (newcomer F5: yellow next to 'no changes needed' was a mixed signal)."""
+    low = low_fields(f, src)
+    det = _ai_detail(m)
+    other = _ai_other(f, src, m)
     # AIFILL: an applied reading keeps its Check flags (rules and model may still disagree)
     if m.get("ai_status") == "checked" and not det.get("diff") and det.get("finished") and not det.get("applied"):
         try:  # reviewer r8: a rule-based hint (Rnbber, Mian ...) keeps its field flagged whatever the AI said
@@ -1197,15 +1248,16 @@ def _low_after_ai(f, src, m):
         ai_ = {
             "name" if k in ("first_name", "last_name") else k for k, v in (src or {}).items() if str(v).startswith("ai")
         }  # a field the AI set stays Check whatever a later reading said
-        low = [
-            k
-            for k in low
-            if k in hinted
-            or k in ai_
-            or k
-            not in ("name", "first_name", "last_name", "title", "company", "emails", "phones", "website", "address")
-        ]
-    return low
+        same = {k for k, x in other.items() if not x}
+        if "read" not in det:  # checked before the reading was kept: what the AI read there is not known any more
+            same = {"name", "title", "company", "emails", "phones", "website", "address"}
+        if "name" in same:
+            same |= {"first_name", "last_name"}
+        low = [k for k in low if k in hinted or k in ai_ or k not in same]
+    # the AI only suggests on a card somebody worked on, so its doubt is not in the stored confidences
+    from . import merge
+
+    return low + [k for k in merge.disputed(f, other) if k not in low]
 
 
 def _as_row(c):
@@ -1705,6 +1757,16 @@ def attention(c, d, cards=None, names=None):
             )
     except Exception:
         pass
+    # the AI's reading differs in a way that matters, or on a field marked Check: say what it read, so the reviewer can compare
+    from . import merge
+
+    other = _ai_other(f, _src, d.get("meta") or {})
+    for k, x in other.items():
+        if x and (k in lows_ or k in merge.disputed(f, other)):
+            x = ", ".join(x) if isinstance(x, list) else x
+            r.append(
+                {"code": "hint", "field": k, "text": f"Suggestion: the AI read “{x}” for {LABEL[k]}. Check the photo."}
+            )
     # round 7 (coordinator r1 #4): 'Looks good' needs company, email and website
     miss = [
         LABEL[k]
@@ -3322,7 +3384,10 @@ _RAW = re.compile(r"URLError|Errno|refused|Traceback|Exception|Error:|urlopen|HT
 
 
 def calm_ai_detail(d):
-    """Round 20 (a): older cards may still hold a raw error ('URLError Errno 111 ...'); show the calm line instead."""
+    """Round 20 (a): older cards may still hold a raw error ('URLError Errno 111 ...'); show the calm line instead.
+    The AI's own answer stays on the server: attention() tells the page what differs."""
+    if isinstance(d, dict):
+        d = {k: x for k, x in d.items() if k != "read"}
     if isinstance(d, dict) and isinstance(d.get("error"), str) and _RAW.search(d["error"]):
         d = dict(d, error=AI_OFF, offline=True)
     return d
@@ -3439,7 +3504,7 @@ _AI_META = (
 )  # what pipeline.scan computes ABOUT the values
 
 
-def _ai_apply(cid, c, r, why, secs):
+def _ai_apply(cid, c, r, why, secs, read=None):
     """AIFILL: the card's fields become what pipeline.scan(photo, vlm_result=answer) gave (merge confidences and needs_review
     included, so fields where rules and model disagree show 'Check'). Each changed field's source is 'ai': low_fields counts
     only edited*/confirmed*, and lists every 'ai' field as Check, so a person still has to look. Caller holds WRITE_LOCK + tx and has checked _ai_blocker."""
@@ -3487,10 +3552,16 @@ def _ai_apply(cid, c, r, why, secs):
                 "applied": True,
                 "seconds": secs,
                 "finished": time.time(),
+                "read": read or {},
             }
         ),
     )
-    log(cid, "AI", "ai_checked", detail={"changed": changed | lost, "applied": True, "seconds": secs})
+    log(
+        cid,
+        "AI",
+        "ai_checked",
+        detail={"changed": changed | lost, "applied": True, "seconds": secs} | _ai_differs(g, src, read),
+    )
     return True
 
 
@@ -3512,9 +3583,10 @@ def _ai_run(cid, why):
         with open(p, "rb") as fh:
             data = fh.read()
         v = vlm.extract(data, c["raw_text"] or "")
+        read = _ai_read(v)
         r = None
         why_not = ""  # why_not: a short code (never a card value) for a reading that was NOT applied: kept in ai_detail, the history row and the console
-        if not isinstance(v, dict) or v.get("_error"):
+        if not v or not isinstance(v, dict) or v.get("_error"):  # {}: the answer had no JSON in it
             why_not = "bad_answer"
         elif blk := _ai_blocker(cid, store.get(cid), v0):
             why_not = "touched:" + blk  # cheap pre-check: no re-OCR for a card that will only get suggestions
@@ -3539,7 +3611,7 @@ def _ai_run(cid, why):
                 blocker = _ai_blocker(cid, c, v0)
                 if blocker:
                     why_not = "touched_during:" + blocker
-                elif _ai_apply(cid, c, r, why, secs):
+                elif _ai_apply(cid, c, r, why, secs, read):
                     AI_RETRIES.pop(cid, None)
                     return
                 else:
@@ -3584,6 +3656,7 @@ def _ai_run(cid, why):
                         "applied": False,
                         "seconds": secs,
                         "finished": time.time(),
+                        "read": read,
                     }
                     | ({"not_applied": why_not} if why_not else {})
                 ),
@@ -3593,7 +3666,8 @@ def _ai_run(cid, why):
                 "AI",
                 "ai_checked",
                 detail={"changed": {}, "suggested": list(changed), "seconds": secs}
-                | ({"not_applied": why_not} if why_not else {}),
+                | ({"not_applied": why_not} if why_not else {})
+                | _ai_differs(f, src, read),
             )
     except Exception as e:
         slow = isinstance(e, TimeoutError) or "timed out" in str(e).lower()

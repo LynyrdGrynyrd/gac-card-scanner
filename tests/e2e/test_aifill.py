@@ -116,6 +116,7 @@ def test_clean_open_card_fills_when_the_ai_finishes(admin, server):
     page = admin
     cid = scan_held(page, server, "card3_dark.jpg")
     t0 = arm(server, cid, " Strategy")
+    CUR["ans"]["phones"] = [{"type": "work", "number": "(330) 555-0199"}]  # not what the scan read
     page.goto(f"/ui#review/{cid}")
     expect(page.locator("#title")).to_have_value(t0)
     expect(page.locator("#rAI")).to_contain_text("AI check")  # queued / running: the reviewer got here first
@@ -129,6 +130,9 @@ def test_clean_open_card_fills_when_the_ai_finishes(admin, server):
     expect(page.locator("#title").locator("xpath=ancestor::div[contains(@class,'f')][1]")).to_have_class(
         re.compile(r"\blow\b")
     )  # and every field the AI set is Check
+    expect(lowf(page, "phones")).to_have_class(re.compile(r"\blow\b"))  # the AI read another number: Check ...
+    expect(lowf(page, "phones")).to_contain_text("the AI read “(330) 555-0199”")  # ... and the reviewer sees which
+    expect(page.locator("#phones")).not_to_have_value(re.compile("0199"))
     expect(page.locator("#rDirty")).to_be_hidden()  # nothing unsaved: the AI's values are the saved card
     expect(page.locator("#rAI [data-aik]")).to_have_count(0)  # no Keep/Undo buttons: to change a filled value, edit it
     expect(page.locator("#rAI table.aidiff")).to_contain_text("Earlier value")
@@ -157,6 +161,10 @@ def test_clean_open_card_fills_when_the_ai_finishes(admin, server):
     page.reload()
     expect(page.locator("#title")).to_have_value("Edited Title")
     expect(lowf(page, "title")).not_to_have_class(re.compile(r"\blow\b"))  # a person's edit clears it
+    CUR["ans"] = {}  # an answer without the card's details is not "no changes needed", and it clears no Check
+    page.locator("#aiAsk").click()
+    expect(page.locator("#rAI")).to_contain_text("the AI gave no usable answer", timeout=30000)
+    expect(lowf(page, "phones")).to_have_class(re.compile(r"\blow\b"))
 
 
 def test_unsaved_typing_survives_and_the_ai_arrives_as_suggestions(admin, server):
