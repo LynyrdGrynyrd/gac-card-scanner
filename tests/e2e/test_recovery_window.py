@@ -95,6 +95,7 @@ def test_a_backup_that_can_not_be_used(window):
 def test_something_that_can_not_be_read_does_not_leave_the_window_empty(window):
     page = window(overview=overview(admins=[], admins_error="The accounts can't be read (<i>x</i>)."))
     expect(page.locator("#aErr")).to_have_text("The accounts can't be read (<i>x</i>).")
+    expect(page.locator("#aErr")).to_be_visible()  # to_have_text also matches a hidden one
     expect(page.locator("#bRows tr")).to_have_count(2)
     page = window(overview=RuntimeError("no luck"), choose_file=BACKUPS[0])
     expect(page.locator("#bErr")).to_contain_text("The backups can't be shown")
