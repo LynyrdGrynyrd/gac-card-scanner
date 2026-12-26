@@ -3,7 +3,7 @@
 import io, os, re, csv, json, time, uuid, hashlib, datetime, threading
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, JSONResponse
-from . import store, export, mctrade_sync, auth, crm_source
+from . import store, export, mctrade_sync, auth, crm_source, textclean
 from . import ui as U
 
 # ---------------------------------------------------------------- exports (reviewer, duplicate guard, history)
@@ -102,7 +102,8 @@ def _batch_refused(batch, user):
 PLAINNUM = re.compile(r"[+-]\d+(?:\.\d+)?")
 HANDLE = re.compile(r"@[A-Za-z0-9_.]{1,40}(?:\s+@[A-Za-z0-9_.]{1,40})*")
 
-NUMBERISH = re.compile(r"[+-][\d\s().-]*\d[\d\s().-]*(?:\s*(?:x|ext\.?|extension|#)\s*\d+)?", re.I)
+# 2026-12: the look-ahead finds the first digit, so no part can match the same characters in several ways (slow on long text)
+NUMBERISH = re.compile(r"[+-](?=[\s().-]*\d)[\d\s().-]+(?:(?:x|ext\.?|extension|#)\s*\d+)?", re.I)
 
 
 def safe_cell(v):
@@ -736,7 +737,11 @@ def build_export(
             a = aud(c)
             w.writerow([safe_cell(x) for x in [r[k] for k in export.COLS] + more(c) + a[1:]])
         # BOM: Excel opens UTF-8 correctly
-        return (("\ufeff" + b.getvalue()).encode(), "text/csv", _fname("contacts", status, "csv", batch_label))
+        return (
+            ("\ufeff" + textclean.mend(b.getvalue())).encode(),
+            "text/csv",
+            _fname("contacts", status, "csv", batch_label),
+        )
     if kind == "vcf":
         return export.to_vcard(sel).encode(), "text/vcard", _fname("contacts", status, "vcf", batch_label)
     # MC Trade import file: template columns only, one sheet, one row per person (see mctrade_export.py)
@@ -814,7 +819,7 @@ def build_export(
             ws = wb.active
             ws.title = title
             for rw in table:
-                ws.append(rw)
+                ws.append(textclean.clean(rw))  # one control character makes openpyxl refuse the whole file
             for rw in ws.iter_rows():
                 for cell in rw:
                     if isinstance(cell.value, str):
@@ -1151,7 +1156,8 @@ def build_export(
         _seen = set()
         # round 24: each warning once
         readme = "\n".join(x for x in readme.split("\n") if not x.strip() or not (x in _seen or _seen.add(x)))
-        comp = {"extra.csv": ("\ufeff" + e.getvalue()).encode(), "readme.txt": readme.encode()}
+        extra, readme = textclean.mend(e.getvalue()), textclean.mend(readme)
+        comp = {"extra.csv": ("\ufeff" + extra).encode(), "readme.txt": readme.encode()}
         if upd:
             comp["updates.xlsx"] = _book(upd)
         # v0.4.4 #8 (data-manager): the summary sheet is back, as its own workbook (the import file stays one template sheet)

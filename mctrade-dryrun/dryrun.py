@@ -323,7 +323,10 @@ def read_crm(path):
         wb = load_workbook(path, read_only=True, data_only=True)
         ws = wb.worksheets[-1]
         try:
-            it = ws.iter_rows(values_only=True)
+            # openpyxl makes up an empty row for every number that is left out: a damaged file with a row "999999999999" kept
+            # it busy for good. No Excel sheet has more rows than this.
+            last = min(ws.max_row or 1_048_576, 1_048_576)
+            it = ws.iter_rows(values_only=True, max_row=last)
             hdr = [str(h or "") for h in next(it)]
             raw = [{h: ("" if x is None else str(x)) for h, x in zip(hdr, v)} for v in it if any(v)]
         finally:

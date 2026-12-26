@@ -3,6 +3,7 @@ from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import JSONResponse, FileResponse, Response
 from . import store
 from fastapi.staticfiles import StaticFiles
+from .jsonio import SafeJSON as _SafeJSON
 from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, reader as _reader
 from . import restore as _restore
 
@@ -23,6 +24,7 @@ async def _lifespan(_app):
     _ui.na_sweep()  # v0.4.8 #6: old 'Needs admin' flags with nothing left to confirm come off
     if not _ui.start_workers():
         _ui.workers_when_free()
+    paths.keep_private()
     _updates.check_in_background()
     if not any(t.name == "mem-watch" for t in threading.enumerate()):  # once per process, also if serving restarts
         threading.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()
@@ -35,7 +37,14 @@ async def _lifespan(_app):
 
 
 # no public API explorer
-app = FastAPI(title="GAC Card Scanner (pilot)", lifespan=_lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    title="GAC Card Scanner (pilot)",
+    lifespan=_lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+    default_response_class=_SafeJSON,
+)
 _HELP_PDFS = {
     "Reviewer": "GAC-Card-Scanner-Reviewer-Guide.pdf",
     "Admin": "GAC-Card-Scanner-Admin-Guide.pdf",

@@ -3,6 +3,11 @@
 import base64, io, quopri, re
 from PIL import Image, ImageOps
 from .parser import surname
+from .textclean import clean
+
+# A code holds up to ~4,000 characters; nothing on a card comes near these. TEXT_MAX and LIST_MAX are the limits a save has
+# too (ui.FIELD_MAX, ui.LIST_MAX).
+TEXT_MAX, PHONE_MAX, LIST_MAX = 1000, 60, 50
 
 
 def decode(data: bytes):
@@ -20,8 +25,9 @@ def decode(data: bytes):
     fmts = zxingcpp.barcode_formats_from_str("QRCode,MicroQRCode,RMQRCode")
     for im in (img, g, big, big.point(lambda v: 255 if v > 140 else 0), big.point(lambda v: 255 if v > 100 else 0)):
         for r in zxingcpp.read_barcodes(im, formats=fmts):
-            if r.text and r.text not in out:
-                out.append(r.text)
+            t = clean(r.text)
+            if t and t not in out:
+                out.append(t)
         if out:
             break
     return out
@@ -66,7 +72,7 @@ def _decode(v, params):
         return v
     try:
         return raw.decode(cs)
-    except (LookupError, UnicodeDecodeError):
+    except (LookupError, UnicodeError):  # not only its Decode kind: CHARSET=undefined failed the whole scan
         return raw.decode("utf-8", "replace")
 
 
@@ -91,7 +97,25 @@ def _tel_type(K):
     return "work"
 
 
+def _fit(v, n=TEXT_MAX):
+    """One value from the code as card text: no control or broken characters (quoted-printable and CHARSET can hide them
+    from decode()'s own clean), blanks collapsed, length capped."""
+    return re.sub(r"[^\S\n]{2,}", " ", clean(v)).strip()[:n].strip()
+
+
 def parse_vcard(t: str):
+    f = _parse_vcard(t)
+    if f is None:
+        return None
+    for k, v in f.items():
+        if k == "phones":
+            f[k] = [p | {"number": _fit(p["number"], PHONE_MAX)} for p in v[:LIST_MAX]]
+        else:
+            f[k] = [_fit(x) for x in v[:LIST_MAX]] if isinstance(v, list) else _fit(v)
+    return f
+
+
+def _parse_vcard(t: str):
     if "BEGIN:VCARD" not in t.upper() and not t.upper().startswith("MECARD:"):
         return None
     f = {

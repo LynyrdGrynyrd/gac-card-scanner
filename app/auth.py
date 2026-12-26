@@ -5,9 +5,9 @@ import os, re, time, hmac, hashlib, secrets, threading
 from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, HTMLResponse
-from . import store, demo
+from . import store, demo, jsonio
 
-router = APIRouter()
+router = APIRouter(route_class=jsonio.MendedText)
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 COOKIE = "gac_session"
 SESSION_HOURS = 12
@@ -125,13 +125,20 @@ def _initials(display):
     return "".join(p[0] for p in display.split()[:3]).upper() or "?"
 
 
+USERNAME_MAX = 64
+
+
+def _username_ok(un):
+    return len(un) <= USERNAME_MAX and un.replace(".", "").replace("-", "").replace("_", "").isalnum()
+
+
 def create_user(username, display, password, role="reviewer", initials=None, must_change=False):
     # fuzz 2026-10: username: null was a 500
     if not all(isinstance(x, (str, type(None))) for x in (username, display, initials)):
         raise ValueError("Username, name and initials must be text.")
     username = (username or "").strip().lower()
-    if not username or not username.replace(".", "").replace("-", "").replace("_", "").isalnum():
-        raise ValueError("Username: letters, numbers, . - _ only.")
+    if not _username_ok(username):
+        raise ValueError(f"Username: letters, numbers, . - _ only, at most {USERNAME_MAX} characters.")
     p = pw_problem(password)
     if p:
         raise ValueError(p)
@@ -253,13 +260,27 @@ def trusted_host(request):
     return h in {"localhost", me, me + ".local"} | extra or h.endswith(".localhost")
 
 
+FORWARDED = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip", "forwarded", "via")
+
+
+def _from_this_computer(request):
+    """2026-12: with a reverse proxy on this computer every visitor arrives from 127.0.0.1, so a loopback address alone says
+    nothing. A forwarding header shows such a proxy; one that adds none can't be seen, so GAC_ALLOWED_HOSTS (what the
+    README tells an admin with a proxy to set) counts as one too. The Host name can't tell: the visitor chooses it."""
+    return (
+        _client(request) in LOOPBACK
+        and not os.getenv("GAC_ALLOWED_HOSTS", "").strip()
+        and not any(h in request.headers for h in FORWARDED)
+    )
+
+
 def _loopback_trusted(request):
-    return _client(request) in LOOPBACK and trusted_host(request)
+    return _from_this_computer(request) and trusted_host(request)
 
 
 def _setup_from_here(request):
     """First-admin setup is done on the computer that runs the scanner, unless GAC_ALLOW_REMOTE_SETUP=1."""
-    return _client(request) in LOOPBACK or os.getenv("GAC_ALLOW_REMOTE_SETUP") == "1"
+    return _from_this_computer(request) or os.getenv("GAC_ALLOW_REMOTE_SETUP") == "1"
 
 
 SEC_HEADERS = {
@@ -275,6 +296,9 @@ if os.environ.get("GAC_DESKTOP") == "1":
     # script-src 'self' blocks as eval ("Refused to evaluate a string as JavaScript"). Without it, desktop.js sees no
     # pywebview.api.save_file and exports fall back to a webview download, which pywebview cancels by default. Inline
     # scripts stay blocked; the server only listens on 127.0.0.1 in the desktop build.
+    # Checked again 2026-12 (pywebview 6.2.1): there is no setting to avoid it. Window.evaluate_js, which brings every answer
+    # back to the page, also runs its script through the page's own eval(). What the page can reach through the bridge is
+    # limited instead: packaging/launcher.py exposes three functions, not an object.
     SEC_HEADERS["Content-Security-Policy"] = SEC_HEADERS["Content-Security-Policy"].replace(
         "script-src 'self'", "script-src 'self' 'unsafe-eval'", 1
     )
@@ -524,7 +548,13 @@ def setup(request: Request, body: dict = Body(...)):
             403,
         )
     if not _setup_from_here(request):
-        return JSONResponse({"error": "Do first-time setup on the computer that runs the scanner."}, 403)
+        return JSONResponse(
+            {
+                "error": "Do first-time setup on the computer that runs the scanner. If it runs behind a proxy, create the "
+                "first admin there with: python -m app.admin create-admin <username>"
+            },
+            403,
+        )
     try:
         uid = create_user(
             body.get("username", ""), body.get("display", ""), body.get("password", ""), "admin", body.get("initials")
@@ -541,6 +571,11 @@ def login(request: Request, body: dict = Body(...)):
     if not isinstance(body.get("username") or "", str) or not isinstance(body.get("password") or "", str):
         return JSONResponse({"error": "Send the username and password as text."}, 422)
     un = (body.get("username") or "").strip().lower()
+    r = db().execute("SELECT * FROM users WHERE username=?", (un,)).fetchone()
+    if not r and not _username_ok(un):
+        # 2026-12: never kept as typed (sign-in log, wrong-password count): it can be very long, or a password typed into the
+        # wrong box
+        un = "(not a valid username)"
     ip = _client(request)
     # audit 2026-10 P1: wrong passwords are counted per (username, address) and per address. Someone else on the network
     # can no longer lock a colleague (or the admin) out by guessing at their username from another computer.
@@ -549,7 +584,6 @@ def login(request: Request, body: dict = Body(...)):
     per_ip = sum(1 for (u_, ip_), ts in list(_fails.items()) if ip_ == ip for t in ts if t > now - 300)
     if len(f) >= 5 or per_ip >= 20:
         return JSONResponse({"error": "Too many wrong passwords. Wait 5 minutes or ask an admin to reset it."}, 429)
-    r = db().execute("SELECT * FROM users WHERE username=?", (un,)).fetchone()
     # same work for unknown names (no timing hint)
     ok = check_pw(body.get("password") or "", r["pw"] if r else _DUMMY_PW)
     if not r or not r["active"] or not ok:

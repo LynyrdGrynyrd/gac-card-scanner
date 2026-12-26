@@ -3,7 +3,7 @@
 import os, csv, json, time, sqlite3
 from fastapi import Body, HTTPException, Request
 from fastapi.responses import JSONResponse
-from . import store, auth
+from . import store, auth, textclean
 from . import ui as U
 
 
@@ -359,7 +359,7 @@ def _vals(added):
             out += [str(e) for e in v]
         else:
             out.append(str(v))
-    return out
+    return out + [c for c in map(textclean.clean, out) if c not in out]  # as history written since 2026-12 has them
 
 
 def _unmerge(x, tid, added, cid, replaced=None):
@@ -367,8 +367,8 @@ def _unmerge(x, tid, added, cid, replaced=None):
     r = x.execute("SELECT fields, note FROM cards WHERE id=?", (tid,)).fetchone()
     if not r:
         return 0
-    f = json.loads(r["fields"])
-    replaced = replaced or {}
+    # both sides cleaned alike: history written before 2026-12 can hold a character the card's own text no longer has
+    f, added, replaced = (textclean.clean(x) for x in (json.loads(r["fields"]), added, replaced or {}))
     n = 0
     for k, v in added.items():
         if k == "note":

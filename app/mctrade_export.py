@@ -8,7 +8,7 @@ mctrade-dryrun/column_map.json is used (same mapping as the dry-run tool)."""
 import os, re, json, html, unicodedata
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-from . import paths
+from . import paths, textclean
 from .mctrade_sync import name_key
 
 TEMPLATE_XLSX = os.environ.get("MCTRADE_TEMPLATE", paths.data("mctrade_template.xlsx"))
@@ -125,7 +125,7 @@ TAG = re.compile(r"</?[A-Za-z!/?][^<>]*>")
 def clean(s):
     """Plain single-line text. Entities are decoded FIRST (so '&lt;img&gt;' can't turn into a real tag), then tags are removed.
     A lone '<' or '>' between words ('5 < 6') is kept; one glued to text ('a<b') is dropped."""
-    s = str(s or "")
+    s = textclean.tidy(str(s or ""))
     for _ in range(3):  # double-encoded '&amp;lt;' too
         u = html.unescape(s)
         if u == s:
@@ -136,9 +136,11 @@ def clean(s):
     return " ".join(s.split())
 
 
-FORMULA = re.compile(r"^\s*(?:[=@\t\r]|[+-](?![\d\s().-]*\d[\d\s().-]*$))")
+FORMULA = re.compile(r"^\s*(?:[=@\t\r]|[+-](?![\s().-]*\d[\d\s().-]*$))")
 # round 15: also "ext: 4271", ", x4271"
-EXT = re.compile(r"\s*,?\s*(?:x|ext\.?|extn\.?|extension|#)\s*[:.]?\s*(\d{1,6})\s*$", re.I)
+# 2026-12: no two \s* may touch the same blanks. With "\s*,?\s*" the work grew with the cube of a long gap inside a number,
+# and this runs for every phone on every queue load.
+EXT = re.compile(r"(?<!\s)\s*(?:,\s*)?(?:x|ext\.?|extn\.?|extension|#)\s*(?:[:.]\s*)?(\d{1,6})\s*$", re.I)
 
 
 def looks_formula(v):
@@ -215,7 +217,7 @@ def content_problems(f):
 def phone(n, style="gac"):
     """US numbers -> 330-555-0181 (GAC style) or +13305550181 (E.164); an extension is kept as ' x123'. Others: +<digits>."""
     n = str(n or "").strip()
-    if looks_formula(n) and not re.fullmatch(r"\+?[\d\s().-]+(?:\s*(?:x|ext\.?|extension|#)\s*\d+)?", n, re.I):
+    if looks_formula(n) and not re.fullmatch(r"\+?[\d\s().-]+(?:(?:x|ext\.?|extension|#)\s*\d+)?", n, re.I):
         return clean(n)  # '=1+2+…' is never made into a number
     m = EXT.search(n)
     ext = m.group(1) if m else ""
@@ -384,7 +386,7 @@ def row(f, affcode, style):
         "last_name": clean(f.get("last_name")),
         "title": clean(f.get("title")),
         "org_name": clean(f.get("company")),
-        "email": ((f.get("emails") or [""])[0]).strip().lower(),
+        "email": textclean.tidy((f.get("emails") or [""])[0]).strip().lower(),
         "affcode1": affcode,
         "website": clean(f.get("website")),
         **ph,

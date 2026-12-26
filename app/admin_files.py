@@ -405,7 +405,8 @@ async def upload_contacts(request: Request, image: UploadFile = File(...)):
         + (f"; {skipped} {U._s(skipped, 'row')} with the scanner's SAMPLE emails skipped" if skipped else "")
         + f"; contacts version {contacts_version()}",
     )
-    return {"ok": True, "skipped_sample_rows": skipped} | contacts_info()
+    # reads the whole file again: in a thread, or nobody gets an answer meanwhile (2-3 s with 20,000 people)
+    return {"ok": True, "skipped_sample_rows": skipped} | await asyncio.to_thread(contacts_info)
 
 
 @U.router.post("/api/admin/mctrade-contacts/remove")
