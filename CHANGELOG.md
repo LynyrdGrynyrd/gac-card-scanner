@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Reading business cards
+- When a stylized name is hard to read, the scanner can try the name line again at two sizes. A different spelling needs support from the card and its email. The form marks recovered names for review. A clear name confirmed by both readers takes priority over a conflicting mailbox.
+- The scanner separates more job titles from departments and recognizes additional cases where a space cuts an email or a web address in two. A second reading can also help recover a street, phone extension or phone label. Check these fields against the original photo.
+- A warning asks for a wider photo when contact text appears to run off the edge. Differences between the full photo and the cropped card can now flag job titles, website endings, phone types and extensions.
+- The local score tool can compare the same approved photos with and without the AI helper. It reports how many readings improved and how many got worse. See [the accuracy guide](bench/README.md).
+
 ### Review, phone recovery and MC Trade
 - Export shows the selected format, **Preview**, the template used and whether the scanner could compare with a contacts file. The row count says how many have flags. Reviewers can see the same checks before saving and in the saved instructions.
 - **Next steps** puts the two-profile trial first and names only workbooks with rows. For an updates-only export, skip the empty new contacts workbook. If a save stops, retry the missing files from the same export. The offline lookup now points flagged updates to the updates workbook.

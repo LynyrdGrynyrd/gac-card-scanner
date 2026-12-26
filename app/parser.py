@@ -4,7 +4,7 @@ cross-checks, title lexicon, address grammar (US + common intl), layout meta (he
 
 import re, unicodedata, phonenumbers
 from difflib import SequenceMatcher
-from .consistency import _own_login
+from .consistency import SHARED, _own_login
 from .mctrade_export import EXT
 
 try:  # required (requirements.txt). Without it first/last-name ordering is weaker, so say so loudly instead of silently differing.
@@ -183,6 +183,17 @@ DEPT = re.compile(
     re.I,
 )
 DEPT_HEAD = re.compile(r"\b(school|college|department|institute|center|centre|division|faculty)$", re.I)
+# A role can name its unit ("Dean of the College of Nursing"). Other words
+# in TITLE, such as "marketing" or "admissions", can be units in their own right.
+_ROLE = re.compile(rf"\b(?!(?:sales|marketing|recruitment|admissions|vice|member)\b)(?:{TITLE_WORDS})\b", re.I)
+_WRAP = re.compile(r"(?:\bof|\bfor|[,&:-])$", re.I)
+_UNIT = re.compile(
+    r"^(?:bureau|unit|team|program|centre|school|division) (?:of|for) |\b(?:affairs|relations|resources|"
+    r"communications|engagement|outreach|operations|management|services|support|development|programs?|"
+    r"planning|technology|office|bureau|unit|team|success|research|administration|compliance|division|"
+    r"partnerships|strategy|training|advancement|initiatives|marketing|analytics|education)$",
+    re.I,
+)
 # 2026-12: letters printed after a name, written here without dots, hyphens and spaces. After a comma the shape alone decides
 # (_is_cred), so the list only has to know the ones that follow a name without a comma ('Karen Walsh CCIM').
 CREDS = set(
@@ -538,6 +549,57 @@ def _person_despite_title(name):
     )
 
 
+def _name_reading(line, seconds, logins):
+    """Prefer another reading of these pixels only if a complete personal login supports it.
+    Do not expand initials, replace a known given name with a nickname, or drop accents."""
+    head, comma, rest = line.partition(",")
+    if not re.fullmatch(r"[A-Za-z0-9]{2,40}(?: [A-Za-z]{2,40}\.?)?", head):
+        return line
+    given, space, family = head.rstrip(".").lower().partition(" ")
+    for second in seconds:
+        name, _, letters = second.partition(",")
+        pair = name.split()
+        if len(pair) != 2 or not all(re.fullmatch("[A-Za-z]{2,40}", p) for p in pair):
+            continue
+        first, last = (p.lower() for p in pair)
+        full = any(first + sep + last in logins for sep in ("", ".", "_", "-"))
+        # A comma and a final letter can disappear ("LaneEs." vs "Lane, Esq.").
+        # Keep the complete name and letters only if the login ends at this surname.
+        if given == first and family.startswith(last) and not comma and (full or first[0] + last in logins):
+            tail, cred = family[len(last) :], _letters(letters)
+            if (
+                len(tail) >= 2
+                and cred in CREDS
+                and tail in (cred, cred[:-1])
+                and re.fullmatch(r"[A-Z][A-Za-z.-]{1,10}", letters.strip())
+            ):
+                return second
+        if not full or not _first_name(first):
+            continue
+        if space:
+            if (
+                _first_name(given)
+                or family != last
+                or len(first) != len(given)
+                or sum(map(str.__ne__, given, first)) != 1
+            ):
+                continue
+        elif given != first + last:
+            continue
+        return " ".join(pair) + comma + rest
+    return line
+
+
+def _heading_spaces(line, seconds):
+    """Restore a word boundary in an all-caps heading only when both readers agree on every character."""
+    if line.isupper() and "@" not in line and not re.search(r"\d", line):
+        for second in seconds:
+            if len(second.split()) > len(line.split()) and "".join(second.split()) == line.replace(" ", ""):
+                if any(rx.search(second) and not rx.search(line) for rx in (COMPANY, _ROLE, DEPT)):
+                    return " ".join(second.split())
+    return line
+
+
 def _norm_line(l):
     l = unicodedata.normalize("NFKC", l)
     if sum(ord(c) < 0x250 for c in l) >= 0.6 * max(len(l), 1):
@@ -665,6 +727,17 @@ def _phones(lines, used):
 
     def add(i, num, start, end, ln):
         d = re.sub(r"\D", "", num)
+        # A switchboard number can precede the direct line with the same digits and an extension.
+        # Prefer the complete printed number whichever one came first.
+        if EXT.search(num) and phone_digits_ok(num):
+            base = re.sub(r"\D", "", EXT.sub("", num))
+            if base in seen:
+                for p in out:
+                    if re.sub(r"\D", "", p["number"]) == base:
+                        p["number"] = num.strip()
+                        seen.add(d)
+                        used.add(i)
+                        return
         if len(d) < 5 or d in seen or any(d in s or s in d for s in seen if len(s) >= 7 and len(d) >= 7):
             return
         if re.fullmatch(r"(19|20)\d{2}", d) or re.fullmatch(r"\d{5}-\d{4}", num.strip()):
@@ -677,7 +750,10 @@ def _phones(lines, used):
         if "/" in lab:
             after = lab.rsplit("/", 1)[1]
             lab = after if cut and re.search(r"[a-z]", after) else lab.split("/")[0]
-        t = _ptype(lab) or _ptype(ln[end : end + 12].lower())
+        # In "330-… / Fax: 216-…" the label belongs to the next number only.
+        t = _ptype(lab)
+        if not t and not re.search(r"\d", ln[end:]):
+            t = _ptype(ln[end : end + 12].lower())
         out.append({"type": t or above.get(i) or "work", "number": num.strip(), "valid": phone_digits_ok(num)})
         used.add(i)
 
@@ -689,14 +765,10 @@ def _phones(lines, used):
         is_addr = bool(STREET.search(ln) or US_ZIP.search(ln)) and not re.search(
             r"\b(tel|phone|fax|mobil|cell)", ln, re.I
         )
+        # Do not let the generic fallback glue ZIP or ZIP+4 digits to the next phone number.
+        ln = US_ZIP.sub(lambda m: re.sub(r"\d", " ", m.group()), ln)
         spans = []
         for m in phonenumbers.PhoneNumberMatcher(ln, "US", leniency=phonenumbers.Leniency.POSSIBLE):
-            if (
-                is_addr
-                and US_ZIP.search(ln)
-                and re.sub(r"\D", "", m.raw_string) in re.sub(r"\D", "", US_ZIP.search(ln).group(0))
-            ):
-                continue
             g = next(
                 (
                     x
@@ -734,6 +806,8 @@ def _phones(lines, used):
 
 _ITEM = r"(?:\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}|\S{1,80}@\S+|www\.\S+|https?:\S+)"
 _AFTER = r"(?=(?:[A-Za-z]{1,9}[:.]?\s*)?(?:\+?1?[ .-]?\(?\d{3}\)?[ .-]\d{3}|\S{1,80}@|www\.))"
+_NANP = r"(?<!\d)(?:\+?1[ .-]?)?(?:\([2-9]\d{2}\)|[2-9]\d{2})[ ./-]?[2-9]\d{2}[ .-]?\d{4}(?!\d)"
+_TWO_NUMBERS = re.compile(rf"({_NANP})(?:\s*/\s*|\s+)(?={_NANP})")
 
 
 def split_items(l):
@@ -742,6 +816,9 @@ def split_items(l):
     how the '|' is often read). Any other line stays whole."""
     if not re.search(_ITEM, l) and not US_ZIP.search(l):
         return [l]
+    # A slash or a space may be part of a single number. Only split two complete numbers.
+    if "@" not in l and "://" not in l:
+        l = _TWO_NUMBERS.sub(r"\1 | ", l)
     l = re.sub(rf"({_ITEM})\s+[1Il]\s+{_AFTER}", r"\1 | ", l)
     l = re.sub(r"(\d{3}[ .-]\d{3}[ .-]\d{4})[1Il]\s?(?=[A-Za-z]{1,9}[:.]?\s*\(?\d{3}\)?[ .-]\d{3})", r"\1 | ", l)
     parts = [x for x in re.split(r"\s*[|\u2022\u00b7]\s*", l) if x.strip()]
@@ -754,7 +831,7 @@ def _wordlike(s):
 
 def parse(text: str, meta=None) -> dict:
     mtop = {_norm_line(p): m for m in (meta or []) for p in split_items(m["text"])}
-    raw, guessed, zero = [], set(), False
+    raw, guessed, guessed_phone = [], set(), False
     for t in text.splitlines():
         for p in split_items(t):
             raw.append(_norm_line(p))
@@ -765,11 +842,23 @@ def parse(text: str, meta=None) -> dict:
     # 0161-555-0134 are complete numbers in other countries
     for i, l in enumerate(raw):
         if re.match(r"0\d{3}([.-])\d{3}\1\d{4}\b", l) and any(US_ZIP.search(x) for x in raw):
-            raw[i], zero = "O " + l[1:], True
+            raw[i], guessed_phone = "O " + l[1:], True
     lines, block, info, b = [], [], [], 0
     for l in raw:
         if len(l) <= 1:
             b += 1
+            continue
+        # The detector sometimes gives the ZIP a separate box. A street and city/state
+        # must precede it, so a company ending in Co or a person with MD is not a city.
+        if (
+            re.fullmatch(r"\d{5}(?:-\d{4})?", l)
+            and len(lines) >= 2
+            and block[-1] == b
+            and STREET.search(lines[-2])
+            and CITY_ST_ZIP.fullmatch(lines[-1])
+            and not US_ZIP.search(lines[-1])
+        ):
+            lines[-1] += " " + l
             continue
         m = mtop.get(l, {})
         if m.get("top", 1) < 0.25 and not re.search(r"[\d@]", l) and l.isupper():
@@ -862,6 +951,10 @@ def parse(text: str, meta=None) -> dict:
         conf["website"] = 0.45
     else:
         conf["website"] = 0.85
+    from . import address_evidence
+
+    repaired, phone_repair = address_evidence.repair(lines, info, used)
+    guessed.update(repaired)
     f["phones"] = _phones(lines, used)
     if not f["phones"]:
         conf["phones"] = 0
@@ -872,7 +965,7 @@ def parse(text: str, meta=None) -> dict:
     alone = {i for i, l in enumerate(lines) if f["phones"] and PHONE_LABEL.fullmatch(l.strip(" :."))}
     used |= alone  # 'Owner', 'Fax': the label is no part of the title
     fax = any(_ptype(lines[i].lower()) == "fax" for i in alone) and all(p["type"] != "fax" for p in f["phones"])
-    if fax or zero:  # 2026-12: one of the numbers is the fax, and nobody can say which
+    if fax or guessed_phone or phone_repair:  # ambiguous fax label or OCR repair
         conf["phones"] = min(conf["phones"], 0.5)
     # labels. A label sharing its line with the address ("Mailing address: PO Box 12") counts like a label on its own line:
     # the label text is dropped, and an other-address label (visitors, deliveries …) starts the other address on that line
@@ -1016,6 +1109,9 @@ def parse(text: str, meta=None) -> dict:
         conf["address"] = 0.5
     else:
         conf["address"] = 0
+    for i, l in enumerate(lines):
+        if i not in used and info[i].get("second"):
+            lines[i] = _heading_spaces(l, info[i]["second"])
     # department
     for i, l in enumerate(lines):
         if i in used:
@@ -1023,13 +1119,21 @@ def parse(text: str, meta=None) -> dict:
         cand, span = l, [i]
         if DEPT_HEAD.search(l) and i + 1 < n and lines[i + 1].lower().startswith(("of ", "for ")) and i + 1 not in used:
             cand, span = f"{l} {lines[i + 1]}", [i, i + 1]
-        if DEPT.search(cand) and len(cand.split()) <= 8 and not re.search(r"\d", cand):
+        # "Office of the President" is a unit. "Director, Office of Grants"
+        # and "Department Manager" describe the person's job.
+        if (
+            DEPT.search(cand)
+            and (not _ROLE.search(cand) or re.match(r"(?i)^\w+ (?:of|for) ", cand) and DEPT.match(cand))
+            and len(cand.split()) <= 8
+            and not re.search(r"\d", cand)
+        ):
             f["department"] = cand
             used |= set(span)
             break
     conf["department"] = 0.7 if f["department"] else 0
     # ---- name
     locals_ = [re.sub(r"[^a-z]", "", e.split("@")[0]) for e in f["emails"]]
+    logins = {e.split("@")[0] for e in f["emails"]} - SHARED
 
     def name_tokens(l):
         l = re.sub(r"^(mr|mrs|ms|dr|prof|brig\.? gen|gen|col|capt|hon|rev)\.?\s+", "", l, flags=re.I)
@@ -1083,10 +1187,17 @@ def parse(text: str, meta=None) -> dict:
 
     cands, inline_t, multi, name_title = [], {}, set(), ""
     after_name = {}  # line -> (letters after the name, was the whole line understood)
+    revised = set()
     for i, l in enumerate(lines):
         # 'OTR/L' is no reason to skip a name, nor is 'Owner/Broker' or the number in 'Dana Whitman, Owner, License #4521'
+        if i in used or "@" in l:
+            continue
+        if len(logins) == 1 and info[i].get("second"):
+            l = _name_reading(l, info[i]["second"], logins)
+            if l != lines[i]:
+                revised.add(i)
         head, _, rest = l.partition(",")
-        if i in used or "@" in l or re.search(r"\d", head if TITLE.search(rest) else l):
+        if re.search(r"\d", head if TITLE.search(rest) else l):
             continue
         if re.search(r"/(?![A-Z]\b)", l) and not TITLE.search(l):
             continue
@@ -1095,6 +1206,21 @@ def parse(text: str, meta=None) -> dict:
             continue  # 2026-12: 'Ellis, Bray and Anderson' is a firm, not Ellis Bray ('Smith, John & Jane' stays a name)
         core, it_, mu, cr_, ok_ = name_parts(l)
         w = name_tokens(core)
+        # An extra space after a surname's first letter ("S later"). A real
+        # middle initial with a full stop or a capital after it stays separate.
+        if len(w) == 3 and re.fullmatch("[A-Z]", w[1]) and re.fullmatch("[a-z]{3,}", w[2]):
+            last = (w[1] + w[2]).lower()
+            first = _ascii(w[0])
+            login = next(iter(logins)) if len(logins) == 1 else ""
+            prefix = re.sub("[._-]", "", login.removesuffix(last))
+            if login.endswith(last) and (
+                prefix in {first, first[:1]}
+                or len(prefix) == 1
+                and not _first_name(first)
+                and _first_name(prefix + first[1:])
+            ):
+                w = [w[0], w[1] + w[2]]
+                revised.add(i)
         if it_:
             inline_t[i] = it_
         if mu:
@@ -1108,6 +1234,7 @@ def parse(text: str, meta=None) -> dict:
             if (
                 1 <= len(w2) <= 2
                 and all(x[:1].isupper() for x in w2)
+                and not re.fullmatch(r"(?i)office|phone|mobile|cell|fax|e-?mail|tel", next_)
                 and not TITLE.search(next_)  # 'Whitman, CPA' on the second line: CPA is also a job
                 and not COMPANY.search(lines[i + 1])
             ):
@@ -1224,6 +1351,8 @@ def parse(text: str, meta=None) -> dict:
                 or any(len(x) >= 3 and x.lower().strip(".") in lc for lc in locals_ for x in (best[0], best[-1]))
             )
             conf["name"] = 0.9 if strong else 0.6
+            if bi in revised:
+                conf["name"] = 0.4
             if f["last_name"][:1] == "I" and re.search(r"\bl" + re.escape(f["last_name"][1:]), name_line):
                 conf["name"] = 0.5  # l/I fixed: flag it
             small = [x[:1].islower() and not _particle(x) for x in best]
@@ -1274,6 +1403,28 @@ def parse(text: str, meta=None) -> dict:
         f["title"] = lines[ti]
         used.add(ti)
         j = ti + 1
+        # "Senior Analyst / Member Services" can name a unit even without a
+        # "Department of" label. Require a separate employer and leave a Check.
+        if (
+            not f["department"]
+            and name_i is not None
+            and ti == name_i + 1
+            and j < n
+            and j not in used
+            and block[j] == block[ti]
+            and info[j].get("col") == info[ti].get("col")
+            and relh(j) <= 1.3 * relh(ti)
+            and _ROLE.search(lines[ti])
+            and not _WRAP.search(lines[ti])
+            and 2 <= len(lines[j].split()) <= 6
+            and _UNIT.search(lines[j])
+            and not _ROLE.search(lines[j])
+            and not re.search(r"[\d@!?.,:]|\b(?:the|our|your)\b", lines[j], re.I)
+            and not is_shop(j)
+            and any(k not in used and k != j and (is_shop(k) or COMPANY.search(lines[k])) for k in range(n))
+        ):
+            f["department"], conf["department"] = lines[j], 0.5
+            used.add(j)
         while (
             j < n
             and j not in used
@@ -1281,7 +1432,12 @@ def parse(text: str, meta=None) -> dict:
             and block[j] == block[ti]
             and len(lines[j].split()) <= 6
             and not re.search(r"[\d@]", lines[j])
-            and (not COMPANY.search(lines[j]) or lines[j].startswith("("))
+            and (
+                not COMPANY.search(lines[j])
+                or lines[j].startswith("(")
+                or _WRAP.search(f["title"])
+                and _UNIT.search(lines[j])
+            )
             and not DEPT.search(lines[j])
             and not LABEL.match(lines[j])
             and (lines[j][:1].isupper() or lines[j].startswith("("))
@@ -1291,7 +1447,8 @@ def parse(text: str, meta=None) -> dict:
             and relh(j) <= 1.3 * relh(ti)
             and (TITLE.search(lines[j]) or lines[j].istitle() or lines[j].isupper() or lines[j].startswith("("))
         ):
-            f["title"] += ("" if lines[j].startswith("(") else ",") + " " + lines[j]
+            wrap = _WRAP.search(f["title"])
+            f["title"] += ("" if wrap or lines[j].startswith("(") else ",") + " " + lines[j]
             used.add(j)
             j += 1
         f["title"] = _tc(f["title"]).replace(" ,", ",")
@@ -1308,7 +1465,7 @@ def parse(text: str, meta=None) -> dict:
         d = re.sub(r"^(https?://)?(www\.)?", "", src.split("@")[-1]).split("/")[0].split(".")[0].lower()
         if d and d not in WEBMAIL:
             doms.append(d)
-    best, bs = None, 0.5
+    best, bs, web = None, 0.5, None
     for i in range(n):
         if i in used:
             continue
@@ -1333,8 +1490,16 @@ def parse(text: str, meta=None) -> dict:
             s_ -= 1
         if re.search(r"^(your|the world|where|open|specializing|just|with|make)\b", l, re.I):
             s_ -= 2
+        # A domain with a missing dot can score a near-perfect email match.
+        # Prefer even a weaker printed employer over that fragment.
+        if re.match(r"(?i)^(?:www\.|https?://)", l):
+            if s_ > bs and (not web or s_ > web[1]):
+                web = (i, s_)
+            continue
         if s_ > bs:
             best, bs = i, s_
+    if best is None and web:
+        best, bs = web
     if best is not None:
         grp = [best]
 
@@ -1445,7 +1610,16 @@ def parse(text: str, meta=None) -> dict:
     # first name (Steven is not a misread steve@), never a part of the mailbox name, and always marked for a check.
     if f["emails"] and f["last_name"]:
         better, check = name_by_email(f["first_name"], f["last_name"], f["emails"])
-        f["last_name"] = better or f["last_name"]
+        if better:
+            # A misread login must not overrule a surname both readers
+            # saw on its own printed line. Ask for a check on both fields.
+            surname_word = re.compile(r"\b" + re.escape(f["last_name"]) + r"\b", re.I)
+            if surname_word.search(lines[name_i]) and any(
+                surname_word.search(t) for t in info[name_i].get("second", [])
+            ):
+                conf["emails"] = min(conf["emails"], 0.4)
+            else:
+                f["last_name"] = better
         if check:
             conf["name"] = min(conf["name"], 0.5)
     # repair OCR'd emails whose '@' was read as a letter ("mvillaabenson.com"), using known name/domain evidence

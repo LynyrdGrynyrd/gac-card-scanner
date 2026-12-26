@@ -72,3 +72,62 @@ def test_missing_photos_reported_and_thresholds(eb, tmp_path, monkeypatch, capsy
     assert eb.main([str(p), str(tmp_path), "--min-overall", "95"]) == 1
     assert eb.main([str(p), str(tmp_path), "--min-overall", "80"]) == 0
     assert eb.main([str(p), str(tmp_path), "--only=gone.jpg"]) == 2
+
+
+def test_contact_gate_counts_extensions_and_type_together(eb, tmp_path, monkeypatch, capsys):
+    from app import pipeline
+
+    golden = {"first_name": "Ian", "last_name": "Hale", "phones": [{"number": "330 555 0156 x42", "type": "work"}]}
+    (tmp_path / "test.png").write_bytes(b"example")
+    gt = tmp_path / "gt.json"
+    gt.write_text(json.dumps({"test.png": golden}))
+    got = dict(golden)
+    monkeypatch.setattr(pipeline, "scan", lambda *a, **kw: {"fields": got})
+    args = [str(gt), str(tmp_path), "--min-contacts", "1", "--totals"]
+    assert eb.main(args) == 0
+    got["needs_review"] = ["name"]
+    assert eb.main([*args, "--max-checked-right", "1"]) == 1
+    assert "correct with a Check 2 > 1" in capsys.readouterr().out
+    assert eb.main([*args, "--max-checked-right", "2"]) == 0
+    del got["needs_review"]
+    for phone in ({"number": "330 555 0156", "type": "work"}, {"number": "330 555 0156 x42", "type": "fax"}):
+        got["phones"] = [phone]
+        assert eb.main(args) == 1
+        out = capsys.readouterr().out
+        assert "contact matches 0 < 1" in out and "test.png" not in out
+
+
+def test_a_new_footer_renders_the_department_in_the_answer_key(monkeypatch):
+    import random
+    from PIL import ImageDraw
+
+    path = os.path.join(os.path.dirname(_P), "..", "tests", "gen_synth2.py")
+    spec = importlib.util.spec_from_file_location("synthetic_cards", path)
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    monkeypatch.setattr(generator, "random", random.Random(71))
+    printed = []
+    draw = ImageDraw.ImageDraw.text
+
+    def capture(self, xy, text, *args, **kw):
+        printed.append(text)
+        return draw(self, xy, text, *args, **kw)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", capture)
+    card = dict(
+        first_name="Alva",
+        last_name="Singh",
+        cred="",
+        company="Beacon Arts",
+        title="Manager",
+        department="Operations",
+        emails=["alva@example.org"],
+        phones=[],
+        address="1 Main St, Kent, OH 44240",
+        website="example.org",
+    )
+    for legacy in [True, False]:
+        printed.clear()
+        im, _ = generator.render(4, card, "footer-row", "light", legacy_footer=legacy)
+        im.close()
+        assert ("Operations" in printed) == (not legacy)

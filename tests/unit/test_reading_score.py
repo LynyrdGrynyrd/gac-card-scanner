@@ -324,3 +324,45 @@ def test_own_cards_are_never_written_where_git_would_track_them(monkeypatch, tmp
     assert X.inside_repo_unignored(str(tmp_path / "bench"))
     (tmp_path / ".git").rmdir()  # a downloaded copy: there is nothing to commit to
     assert not X.inside_repo_unignored(str(tmp_path / "bench" / "real"))
+
+
+def test_paired_ai_mode_compares_eligible_photos_without_retaining_new_copies(env, mine, monkeypatch):
+    from app import vlm
+    import score_my_cards as scorer
+
+    copy, score, out = mine
+    b = "paired cards " + uuid.uuid4().hex[:6]
+    ids, names = _approve(env, 2, b)
+    _card(env["ui"], env["store"], b)
+    copy(b)
+    monkeypatch.setattr(vlm, "available", lambda: True)
+    monkeypatch.setattr(vlm, "_local", lambda: True)
+    seen = []
+    monkeypatch.setattr(
+        scorer, "compare_ai", lambda folder, records, **kw: seen.extend(r["gt"]["card_id"] for r in records) or 0
+    )
+    rc, text = score(b, "--compare-ai")
+    assert rc == 0 and sorted(seen) == sorted(ids)
+    assert not out.exists() and not any(name in text for name in names)
+    monkeypatch.setattr(vlm, "_local", lambda: False)
+    assert score(b, "--compare-ai")[0] == 2
+    assert len(seen) == 2
+
+
+def test_paired_ai_mode_reports_missing_files_even_before_extraction(env, mine, monkeypatch, tmp_path):
+    from app import pipeline, vlm
+
+    copy, score, out = mine
+    b = "partial " + uuid.uuid4().hex[:6]
+    ids, names = _approve(env, 2, b)
+    copy(b)
+    monkeypatch.setattr(vlm, "available", lambda: True)
+    monkeypatch.setattr(vlm, "_local", lambda: True)
+    monkeypatch.setattr(vlm, "extract", lambda *args: ANN)
+    monkeypatch.setattr(pipeline, "scan", lambda *args, **kw: {"fields": _sure(ANN), "text": "example"})
+    for i, cid in enumerate(ids):
+        (tmp_path / "data" / "uploads" / env["store"].get(cid)["image"]).unlink()
+        rc, text = score(b, "--compare-ai")
+        assert rc == i + 1
+        assert f"Comparable photos {1 - i}" in text and f"Missing photos {i + 1}" in text
+        assert not out.exists() and not any(name in text for name in names)

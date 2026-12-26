@@ -5,17 +5,23 @@ credentials, extensions, PO boxes, suites, multi phone/email, toll-free, QR vCar
 does not depend on Faker's word lists or on the lists below, which the reading rules were written with."""
 
 import argparse, json, os, random, math
+from functools import lru_cache
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
 import numpy as np, qrcode
-from faker import Faker
 
 D = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(D, "synth2")
 FD = os.path.join(D, "fonts")
-fk = Faker("en_US")
 SANS = ["Lato-Regular", "Montserrat", "OpenSans", "Raleway", "SourceSans3", "Oswald"]
 SERIF = ["PlayfairDisplay", "Cinzel"]
 SCRIPT = ["GreatVibes-Regular", "DancingScript"]
+
+
+@lru_cache(maxsize=1)
+def _faker():
+    from faker import Faker
+
+    return Faker("en_US")
 
 
 def font(name, size):
@@ -90,6 +96,7 @@ def make(i, words=None):
     if words:
         (first, last), (company, base), (city, st, zp), road = map(pick, ("names", "companies", "cities", "streets"))
     else:
+        fk = _faker()
         first, last = fk.first_name(), fk.last_name()
         base = fk.last_name() if random.random() < 0.5 else fk.word().capitalize() + " " + fk.word().capitalize()
         company = f"{base} {random.choice(SUFFIX)}"
@@ -158,7 +165,7 @@ def addr_lines(c):
     return [", ".join(a[:-2]), ", ".join(a[-2:])]
 
 
-def render(i, c, layout, theme, clear=False):
+def render(i, c, layout, theme, clear=False, legacy_footer=False):
     """clear: a vertical card's company goes below the logo, which otherwise covers its first letters (kept for synth2)"""
     W, H = (600, 1050) if layout == "vertical" else (1050, 600)
     bg, fg, acc = {
@@ -252,6 +259,9 @@ def render(i, c, layout, theme, clear=False):
         y = text(W // 2, y, comp, fC, fill=acc, anchor="ma") + 30
         y = text(W // 2, y, name_t, fN, anchor="ma")
         y = text(W // 2, y, c["title"], fT, anchor="ma")
+        if not legacy_footer:
+            for t in dl:
+                y = text(W // 2, y, t, fT, anchor="ma")
         cols = [cl[: (len(cl) + 1) // 2], cl[(len(cl) + 1) // 2 :], al]
         for k, col in enumerate(cols):
             yy = 420 - 10 * max(0, len(col) - 3)
@@ -342,6 +352,11 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--output-dir", help="write a separate set of photo files and gt.json here")
     ap.add_argument("--words", metavar="FILE", help="JSON with the words to print; one card per entry of its 'names'")
+    ap.add_argument(
+        "--legacy-footer",
+        action="store_true",
+        help="reproduce older sets with the department missing from footer-row cards",
+    )
     args = ap.parse_args()
     if (args.seed != 11 or args.words) and not args.output_dir:
         ap.error("choose --output-dir for a held-out seed or other words")
@@ -351,7 +366,8 @@ if __name__ == "__main__":
             words = json.load(fh)
     OUT = args.output_dir or OUT
     os.makedirs(OUT, exist_ok=True)
-    Faker.seed(args.seed)
+    if not words:
+        _faker().seed_instance(args.seed)
     random.seed(args.seed)
     np.random.seed(args.seed)
     layouts = ["left", "center", "right", "two-column", "footer-row", "vertical", "logo-band"]
@@ -361,7 +377,7 @@ if __name__ == "__main__":
         c = make(i, words)
         lay = layouts[i % len(layouts)]
         th = themes[(i // len(layouts)) % len(themes)] if i % 3 else "light"
-        im, flags = render(i, c, lay, th, clear=bool(words))
+        im, flags = render(i, c, lay, th, clear=bool(words), legacy_footer=args.legacy_footer)
         ph = i % 2 == 1
         if ph:
             im = photo(im, 0.6 + 0.8 * random.random(), whole=bool(words))

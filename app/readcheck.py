@@ -133,8 +133,18 @@ def _name_doubt(f, passes):
     return not (s.backed or in_email and (s.first or s.second))
 
 
-def _phone_doubt(f, passes):
+def _phone_doubt(f, passes, cropped):
+    def detail(number):
+        phone = number.get("number") or ""
+        ext = re.search(r"(?i)(?:ext?\.?|x|#)\s*(\d+)\s*$", phone)
+        return (re.sub(r"^1(?=\d{10}$)", "", digits(phone)), number.get("type") or "work", ext[1] if ext else "")
+
+    # Two passes can agree on every digit of a switchboard while disagreeing about who it reaches.
+    other = {detail(phone) for phone in cropped.get("phones") or []}
     for p in f.get("phones") or []:
+        current = detail(p)
+        if current not in other and any(alt[0] == current[0] for alt in other):
+            return True
         s = _Seen(digits(p.get("number")), passes, _match_digits)
         if s.disputed and s.wavers:
             return True
@@ -157,15 +167,19 @@ def doubts(f, passes, cropped=None):
     def disputed(values, match=_match_text, passes=prose):
         return any(_Seen(v, passes, match).disputed for v in values if v and v.strip())
 
-    site, other = _site(f.get("website")), _site((cropped or {}).get("website"))
-    a, b = ("".join(_words(x)) for x in (site, other))
+    def differs(left, right):
+        a, b = ("".join(_words(x)) for x in (left, right))
+        return bool(a and b and a != b)
+
+    cropped = cropped or {}
+    site, other = _site(f.get("website")), _site(cropped.get("website"))
     found = {
         "name": _name_doubt(f, prose),
-        "title": disputed((f.get("title") or "").split(",")),
+        "title": disputed((f.get("title") or "").split(",")) or differs(f.get("title"), cropped.get("title")),
         "company": disputed([f.get("company")]),
         "department": disputed([f.get("department")]),
-        "phones": _phone_doubt(f, passes),
-        "website": disputed([site], passes=passes) or bool(a and b and a not in b and b not in a),
+        "phones": _phone_doubt(f, passes, cropped),
+        "website": disputed([site], passes=passes) or differs(site, other),
         "address": disputed(_address_parts(f.get("address")), _match_street),
     }
     return [k for k, doubt in found.items() if doubt]

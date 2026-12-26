@@ -1919,6 +1919,7 @@ def _several(found, f, src):
 
 
 PHOTO_NOTES = {  # f["photo"]["note"] (app/ocr.py): advice, it never blocks anything
+    "clipped": "Part of the text may be cut off. Take another photo with all four corners of the card in view.",
     "blurred": "This photo looks blurred. Take it again if you still have the card.",
     "small": "The text on this photo is very small. Take it again from closer if you still have the card.",
     "empty": "Hardly any text could be read on this photo. Take it again if you still have the card.",

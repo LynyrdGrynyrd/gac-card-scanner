@@ -253,7 +253,10 @@ def report(recs, skipped, out=None):
     return out_
 
 
-def main(argv=None, keep=(), extracted=None, *, label_only=False):
+MISSING_PHOTO = "photo file missing"
+
+
+def main(argv=None, keep=(), extracted=None, *, label_only=False, skipped_counts=None):
     """keep: names (without ending) of copies that stay although a card with the same number is written: another scanner's"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
@@ -292,10 +295,10 @@ def main(argv=None, keep=(), extracted=None, *, label_only=False):
         if label_only and m.get("batch_label") != a.batch:
             continue
         why, rec = card_record(c, m, hist.get(c["id"], []))
-        if not why and not os.path.isfile(os.path.join(up, os.path.basename(c["image"]))):
-            why = "photo file missing"
         if not why and a.reviewed_only and "bulk" in rec["gt"]["cat"]:
             why = "bulk-approved only (--reviewed-only)"
+        if not why and not os.path.isfile(os.path.join(up, os.path.basename(c["image"]))):
+            why = MISSING_PHOTO
         if why:
             skipped[why] += 1
             continue
@@ -303,6 +306,10 @@ def main(argv=None, keep=(), extracted=None, *, label_only=False):
         rec["name"] = copy_name(c["id"], m.get("sha256")) + (os.path.splitext(c["image"])[1] or ".jpg")
         recs.append(rec)
     stats = report(recs, skipped)
+    if skipped_counts is not None:
+        skipped_counts.update(skipped)
+    if extracted is not None:
+        extracted.extend(recs)
     if a.dry_run or not recs:
         return 0
     os.makedirs(out, exist_ok=True)
@@ -324,8 +331,6 @@ def main(argv=None, keep=(), extracted=None, *, label_only=False):
     with open(gp + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(gt, fh, indent=1)
     os.replace(gp + ".tmp", gp)
-    if extracted is not None:
-        extracted.extend(recs)
     with open(os.path.join(out, "field_report.json"), "w", encoding="utf-8") as fh:
         json.dump({"made": time.time(), "cards": len(recs), "fields": stats}, fh, indent=1)
     print(
