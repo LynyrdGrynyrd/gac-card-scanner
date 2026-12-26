@@ -2,7 +2,8 @@
 
 **Photograph a stack of business cards, check what the scanner read, and export a clean contact list.**
 A pilot made for the data team of the **Greater Akron Chamber**, for the pile of cards that comes back from every event. It
-runs on one ordinary office computer, and no card photo or contact detail is sent to the internet.
+runs on one ordinary office computer, and no card photo or contact detail is sent to the internet, unless an admin switches on
+the optional cloud reading (off by default).
 
 **[Download for Windows or Mac](https://github.com/LynyrdGrynyrd/gac-card-scanner/releases/latest)** ·
 [2-minute demo video](https://github.com/LynyrdGrynyrd/gac-card-scanner/releases/latest/download/GAC-Card-Scanner-demo.mp4) ·

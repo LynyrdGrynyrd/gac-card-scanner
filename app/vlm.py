@@ -1,9 +1,12 @@
 """Optional local vision-LLM extractor (Qwen3-VL-4B-Instruct GGUF, Apache-2.0, via llama.cpp llama-server, OpenAI-compatible API).
-Runs fully local. Enable with VLM_URL (default http://127.0.0.1:8090). Never sends data off-box."""
+Runs fully local. Enable with VLM_URL (default http://127.0.0.1:8090). Never sends data off-box, UNLESS an admin switched
+"Where cards are read" to "Cloud service": then the photo of the card and the text read from it go to that service. The key
+and the on/off rule live in app/cloud.py; this file only builds the request."""
 
 import base64, io, json, os, re, urllib.parse, urllib.request
 from PIL import Image, ImageOps
-from . import textclean
+from . import cloud, textclean
+from .cloud import CloudError  # a short calm message only: never the provider's text, never the key
 
 URL = os.getenv("VLM_URL", "http://127.0.0.1:8090")
 PROMPT = """You are reading a business card photo. OCR text (may contain errors) is given as a hint:
@@ -94,6 +97,8 @@ def _headers():
 
 def available(timeout=1.5):
     try:
+        if cloud.selected():
+            return cloud.active()  # on and a key is set; no request to the provider per card
         return json.loads(_open(URL + "/health", timeout).read()).get("status") == "ok"
     except Exception:
         return False
@@ -173,12 +178,38 @@ def _prompt_for(keys, ocr_text, hints=""):
     ).format(ocr=ocr_text[:OCR_CHARS]) + _hint_text(hints)
 
 
+CLOUD_TIMEOUT = 60
+CLOUD_MAX_TOKENS = 4000  # a model that thinks spends tokens before the answer
+# only for the cloud service: what the local model is asked stays as it was measured
+GIVEN_NAME = "\nfirst_name is the given name only: leave out a middle name or middle initial."
+
+
+def _cloud_post(body):
+    cfg = cloud.config()
+    if not cfg:  # off, demo mode, no key, or an address that is not https
+        raise CloudError("cloud reading is not set up", "off")
+    base, model, key = cfg
+    LAST["service"] = cloud.service()  # for the card's history, also when no answer comes back
+    image, text = body["messages"][0]["content"]
+    b = {k: v for k, v in body.items() if k != "cache_prompt"}  # llama.cpp-only field
+    b.update(
+        model=model,
+        max_tokens=CLOUD_MAX_TOKENS,
+        reasoning_effort="low",
+        messages=[{"role": "user", "content": [image, text | {"text": text["text"] + GIVEN_NAME}]}],
+    )
+    return cloud.post(base, "/chat/completions", b, key, CLOUD_TIMEOUT)
+
+
 def extract(
     data: bytes, ocr_text: str = "", max_side=None, timeout=int(os.getenv("VLM_TIMEOUT", "600")), keys=None, hints=""
 ):
     LAST.clear()
     # audit 2026-10: card crop by default (VLM_CROP=0: whole photo)
     img = _prep(data, max_side or MAX_SIDE, os.getenv("VLM_CROP", "1") == "1")
+    to_cloud = cloud.selected()  # an admin chose the cloud service: the same request, to a different address
+    if to_cloud:
+        img.info = {}  # a comment hidden in the photo would be written into the copy that leaves this computer
     b = io.BytesIO()
     img.save(b, "JPEG", quality=90)
     prompt = _prompt_for(keys, ocr_text, hints)
@@ -205,9 +236,11 @@ def extract(
             else {"type": "json_object"}
         ),
     }
-    req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(), _headers())
-    resp = json.loads(_open(req, timeout).read())
-    LAST.clear()
+    if to_cloud and cloud.selected():  # asked again: it can be switched off while the photo is prepared
+        resp = _cloud_post(body)
+    else:
+        req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(), _headers())
+        resp = json.loads(_open(req, timeout).read())
     LAST.update(resp.get("timings") or {})
     LAST["img"] = img.size
     out = resp["choices"][0]["message"]["content"]

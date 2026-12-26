@@ -323,9 +323,13 @@ def _done(data, j):
     return {"ok": True, "message": msg, "cards": j["cards"], "made_at": j["made_at"], "safety_copy": kept}
 
 
+CLOUD = "key IN ('read_source','cloud_base_url','cloud_model')"
+
+
 def _carry_over(data, db, new, new_db, event):
     """What was decided after the backup was made and must not be undone by it: people removed on request stay removed,
-    staff who were deactivated stay deactivated, card numbers are not given out twice. -> sentences for the message"""
+    staff who were deactivated stay deactivated, card numbers are not given out twice, cloud reading stays as it is now.
+    -> sentences for the message"""
     listed = {}
     for folder in (new, data):  # the current list wins; a damaged one is made up for from the history below
         with (
@@ -339,6 +343,8 @@ def _carry_over(data, db, new, new_db, event):
         has = lambda t, db_="main": c.execute(f"SELECT 1 FROM {db_}.sqlite_master WHERE name=?", (t,)).fetchone()
         if has("auth_log"):
             c.execute("INSERT INTO auth_log(ts,username,event) VALUES(?,?,?)", (time.time(), "restore", event))
+        if has("settings"):  # who gets the cards is decided on this computer, with a tick; never by an old backup
+            c.execute(f"DELETE FROM settings WHERE {CLOUD}")
         c.commit()
         try:
             if os.path.isfile(db):
@@ -347,6 +353,8 @@ def _carry_over(data, db, new, new_db, event):
                     listed = _deleted_since(c) | listed
                 if has("users") and has("users", "cur"):
                     notes += _keep_deactivated(c)
+                if has("settings") and has("settings", "cur"):
+                    c.execute(f"INSERT INTO settings(key,value) SELECT key, value FROM cur.settings WHERE {CLOUD}")
                 if has("sqlite_sequence") and has("sqlite_sequence", "cur"):
                     c.execute(
                         "UPDATE sqlite_sequence SET seq=MAX(seq, COALESCE((SELECT seq FROM cur.sqlite_sequence "

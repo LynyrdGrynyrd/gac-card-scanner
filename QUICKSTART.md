@@ -45,7 +45,7 @@ Click **Review batch →**. On each card, compare **every field** with the photo
 
 - **Yellow** = check this field against the photo. **A field without a mark can be wrong too:** on sharp photos of real cards, about one field in six without a mark was wrong. So read every field, not only the yellow ones.
 - **Red box** = fix this first. A card without a first name, or with an email or phone number that can't be right, can't be approved. If the card really says so, press **Needs admin** in the red box.
-- The optional **AI check** reads each card a second time, in the background, about 3 minutes per card on the office laptop. If nobody has worked on the card yet, it fills in the form and shows what it changed; if you already did, it only makes suggestions. It can be wrong as well, so compare with the photo. You don't need to wait for it.
+- The optional **AI check** reads each card a second time, in the background, about 3 minutes per card on the office laptop. If nobody has worked on the card yet, it fills in the form and shows what it changed; if you already did, it only makes suggestions. It can be wrong as well, so compare with the photo. You don't need to wait for it. It runs on this computer, unless an admin switched on cloud reading: then the photo and the text of each card go to that service.
 - **from QR code** means the detail came from the card's QR code, which is very reliable.
 - **Same person?** means the card looks like another one. Answer **Same** (one card is kept, with the new details added) or **Different** (both are kept).
 

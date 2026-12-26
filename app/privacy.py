@@ -524,6 +524,8 @@ def _redact(action, detail):
     if isinstance(d, dict):
         if action == "edited":
             out["fields"] = sorted(d.keys())
+        if action == "ai_checked" and d.get("service"):
+            out["service"] = d["service"]  # who else has to be asked to delete the photo
         if action == "decision":
             if d.get("bulk"):
                 out["bulk"] = True

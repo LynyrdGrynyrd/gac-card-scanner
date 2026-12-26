@@ -3936,10 +3936,13 @@ from .ai_check import (  # noqa: E402,F401  (imported here, not at the end: its 
     _ai_apply,
     _ai_blocker,
     _ai_decide,
+    _ai_later,
     _AI_META,
+    _ai_pause_left,
     _ai_ready,
     _ai_recover,
     _ai_run,
+    _ai_sent,
     _ai_settle,
     _ai_thread,
     _ai_worker,
@@ -3960,6 +3963,9 @@ from .ai_check import (  # noqa: E402,F401  (imported here, not at the end: its 
     AI_MANUAL_WINDOW,
     AI_MAX_WAIT,
     AI_OFF,
+    AI_PAUSE,
+    AI_PAUSE_MAX,
+    AI_PAUSE_TRIES,
     ai_progress,
     AI_Q,
     ai_queue,
@@ -4259,7 +4265,14 @@ def ai_skip_waiting(request: Request):
 
 @router.get("/api/ai/status")
 def ai_status():
-    return {"enabled": auth.get_setting("ai_check_enabled") == "1", "available": ai_available(), "queue": ai_queue()}
+    from . import cloud
+
+    return {
+        "enabled": auth.get_setting("ai_check_enabled") == "1",
+        "available": ai_available(),
+        "queue": ai_queue(),
+        "cloud_service": cloud.service(),
+    }
 
 
 # ---------------------------------------------------------------- cards

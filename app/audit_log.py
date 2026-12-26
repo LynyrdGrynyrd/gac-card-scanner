@@ -56,6 +56,8 @@ def _audit_text(action, frm, to, d):
             t = "marked as a different person from " + ", ".join(f"#{i}" for i in d["cards"])
         elif action == "undo":
             t = f"undid: {d.get('undid', '')}"
+        elif action == "ai_checked" and d.get("service"):
+            t = f"double-check, sent to {d['service']}"
         else:
             t = NAMES.get(action, action.replace("_", " "))
         return t + " [personal details removed on request]"
@@ -163,11 +165,14 @@ def _audit_text(action, frm, to, d):
         return f"undid: {d.get('undid')}"
     if action == "ai_checked":
         ch = d.get("changed") or {}
+        by = f"; read by {d['service']}" if d.get("service") else ""  # not this computer: a cloud service
+        if d.get("failed"):
+            return f"double-check: sent to {d.get('service')}, no reading came back"
         if d.get("suggested"):
             return (
                 "double-check: suggestions offered for "
                 + ", ".join(U.LABEL.get(k, k) for k in d["suggested"])
-                + f" ({d.get('seconds')} s)"
+                + f" ({d.get('seconds')} s){by}"
             )
         if ch:
             what = "changed " + ", ".join(
@@ -178,7 +183,7 @@ def _audit_text(action, frm, to, d):
         if d.get("differs"):
             other = "it read " + ", ".join(U.LABEL.get(k, k) for k in d["differs"]) + " differently"
             what = what + "; " + other if ch else "no changes, but " + other
-        return "double-check: " + what + f" ({d.get('seconds')} s)"
+        return "double-check: " + what + f" ({d.get('seconds')} s){by}"
     if action == "reexport_needed":
         return U.EDITED_AFTER  # v0.4.9 #6: one wording everywhere
     if action == "ai_suggestion":

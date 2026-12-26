@@ -5,7 +5,7 @@ import os, re, time, hmac, hashlib, secrets, threading
 from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, HTMLResponse
-from . import store, demo, jsonio
+from . import store, demo, jsonio, cloud
 
 router = APIRouter(route_class=jsonio.MendedText)
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -58,6 +58,10 @@ DEFAULTS = {
     "mctrade_updates_enabled": "0",
     "phone_mode_allowed": "1",
     "update_check_enabled": "1",
+    # AICLOUD: "local" until an admin switches the cloud service on
+    "read_source": "local",
+    "cloud_base_url": cloud.DEFAULT_BASE,
+    "cloud_model": cloud.DEFAULT_MODEL,
 }
 
 
@@ -575,6 +579,7 @@ def policy():
     return {
         "image_retention_days": get_setting("image_retention_days"),
         "retention_enabled": get_setting("retention_enabled") == "1",
+        "cloud_service": cloud.service(),  # only the name: anyone can open the privacy page
     }
 
 
@@ -770,7 +775,12 @@ def edit_user(uid: int, request: Request, body: dict = Body(...)):
 
 @router.get("/api/admin/settings")
 def get_settings():
-    return {k: get_setting(k) for k in DEFAULTS}
+    # the key itself is never returned, only whether one is set
+    key = cloud.key_state()
+    return {k: get_setting(k) for k in DEFAULTS} | {
+        "cloud_key_set": key == "set",
+        "cloud_key_unreadable": key == "unreadable",
+    }
 
 
 @router.get("/api/admin/backup-status")
@@ -792,10 +802,18 @@ SETTING_NAMES = {
     "phone_format": "Phone format",
     "phone_mode_allowed": "Scan with phone",
     "update_check_enabled": "Check for updates",
+    "read_source": "Where cards are read",
+    "cloud_base_url": "Cloud service address",
+    "cloud_model": "Cloud model",
 }
 
 
 def _sv(k, v):
+    if k == "cloud_base_url":
+        # the audit names only the host, never a path, a port or a name before an @
+        return urlsplit(v).hostname if cloud.safe_base(v) else "(not a usable address)"
+    if k == "read_source":
+        return {"local": "On this computer", "cloud": "Cloud service"}.get(v, v)
     return {"1": "on", "0": "off"}.get(v, v) if k.endswith(("_enabled", "_allowed")) else (v or "(empty)")
 
 
@@ -879,10 +897,72 @@ def _save_settings(request, body):
                 return JSONResponse({"error": "Choose a phone format from the list."}, 422)
             if k in ("phone_mode_allowed", "update_check_enabled") and v not in ("0", "1"):
                 return JSONResponse({"error": f"{SETTING_NAMES.get(k, k)} must be on or off."}, 422)
+            if k == "read_source" and v not in ("local", "cloud"):
+                return JSONResponse({"error": "Choose where cards are read from the list."}, 422)
+            if k == "read_source" and v == "cloud" and demo.enabled():
+                return JSONResponse({"error": "Cloud reading is not available in the public demo."}, 403)
+            if k == "cloud_base_url":
+                v = cloud.safe_base(v)
+                if not v:
+                    return JSONResponse(
+                        {
+                            "error": "Cloud service address: enter a plain https:// address, like https://api.example.com/v1, with no password, no ? and no # in it."
+                        },
+                        422,
+                    )
+            if k == "cloud_model" and not cloud.MODEL_RE.fullmatch(v):
+                return JSONResponse({"error": "Cloud model: letters, digits and . _ : / - only."}, 422)
             new[k] = v
-    with db() as c:
-        for k, v in new.items():
-            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+    # AICLOUD: switching the cloud service on, or pointing it at another address, needs the consent box ticked in THIS request
+    # (the page sends cloud_consent only from its tick box); nothing leaves the computer otherwise
+    src_after, url_after = (
+        new.get("read_source", before["read_source"]),
+        new.get("cloud_base_url", before["cloud_base_url"]),
+    )
+    if (
+        (src_after == "cloud" and before["read_source"] != "cloud") or url_after != before["cloud_base_url"]
+    ) and body.get("cloud_consent") is not True:  # ANY new address needs the tick, cloud on or not
+        return JSONResponse(
+            {
+                "error": "Tick the box to confirm that card photos and the text read from them may be sent to the cloud service. Nothing was saved.",
+                "need": "cloud_consent",
+            },
+            422,
+        )
+    key_in = body.get("cloud_api_key")
+    key_event = None
+    if isinstance(key_in, str) and key_in.strip():
+        if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{8,512}", key_in.strip()):
+            return JSONResponse(
+                {
+                    "error": "That doesn't look like an API key (letters, digits and . _ ~ + / = - only, 8 to 512 characters). Nothing was saved."
+                },
+                422,
+            )
+        key_event = "replaced" if cloud.key_state() != "none" else "set"
+    elif body.get("cloud_clear_key") is True and cloud.key_state() != "none":
+        key_event = "removed"
+    old_key = cloud.get_key()
+    try:  # the key file FIRST: if it fails nothing else is saved and nothing is audited
+        if key_event in ("set", "replaced"):
+            cloud.set_key(key_in)
+        elif key_event == "removed":
+            cloud.clear_key()
+    except OSError:
+        return JSONResponse(
+            {
+                "error": "The API key could not be saved on this computer (is the data folder writable?). Nothing was saved."
+            },
+            500,
+        )
+    try:
+        with db() as c:
+            for k, v in new.items():
+                c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+    except Exception:
+        if key_event:  # nothing was saved, so the key stays the old one too
+            cloud.put_back(old_key)
+        raise
     if get_setting("phone_mode_allowed") != "1":
         from . import phone
 
@@ -896,4 +976,20 @@ def _save_settings(request, body):
             + "; ".join(f"{SETTING_NAMES.get(k, k)}: {_sv(k, before[k])} → {_sv(k, after[k])}" for k in diff),
             _client(request),
         )
-    return get_settings() | {"_changed": diff}
+    host = _sv("cloud_base_url", after["cloud_base_url"])
+    if "read_source" in diff and after["read_source"] == "cloud":
+        alog(
+            request.state.user["username"],
+            "cloud reading switched ON (consent box ticked): card photos and the text read from them now go to " + host,
+            _client(request),
+        )
+    if key_event:
+        alog(
+            request.state.user["username"],
+            f"cloud service API key {key_event} (the key itself is not recorded)",
+            _client(request),
+        )
+    out = get_settings() | {"_changed": diff}
+    if after["read_source"] == "cloud" and (key_event or {"read_source", "cloud_base_url", "cloud_model"} & set(diff)):
+        out["cloud_check"] = cloud.check()  # ONE small text-only request; the settings are saved whatever it says
+    return out

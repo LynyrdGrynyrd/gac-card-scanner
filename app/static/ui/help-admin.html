@@ -157,6 +157,10 @@
 <td>On (works only while the AI helper runs)</td>
 </tr>
 <tr>
+<td>Where cards are read</td>
+<td>On this computer. "Cloud service" sends card photos and the text read from them to the provider you enter (needs an API key and a ticked consent box; saving makes one small test request)</td>
+</tr>
+<tr>
 <td>MC Trade code (AffCode1)</td>
 <td><code>CardScan-Pilot</code></td>
 </tr>
@@ -192,7 +196,7 @@
 <li><strong>Archive batch</strong> (Review queue) hides it from the queue and exports. <strong>Undo</strong> brings it back for up to 2 hours.</li>
 <li>Later: tick <strong>Show archived</strong> in the Review queue and press <strong>Bring back</strong>.</li>
 <li><strong>Admin → Audit log</strong>: who did what. <strong>Download as CSV</strong>.</li>
-<li><strong>Removal request:</strong> find the card in <strong>Review queue → All</strong> (look under <strong>Show archived</strong> too), then <strong>More → Delete… → Delete permanently</strong>. This also removes them from the export copies kept in the app. If the question lists copies that were merged into the card, delete those too. The message afterwards says until when older backups still hold the person; restoring one doesn't bring them back. Remove them from MC Trade and from any export files you downloaded.</li>
+<li><strong>Removal request:</strong> find the card in <strong>Review queue → All</strong> (look under <strong>Show archived</strong> too), then <strong>More → Delete… → Delete permanently</strong>. This also removes them from the export copies kept in the app. If the question lists copies that were merged into the card, delete those too. The message afterwards says until when older backups still hold the person; restoring one doesn't bring them back. Remove them from MC Trade and from any export files you downloaded.<span data-cloud hidden> If the card was sent to a cloud service, ask that service to delete it too: the question and the history of the card name it.</span></li>
 </ul>
 <figure><img alt="Audit log" src="/static/ui/help-img/26_admin_audit.webp" loading="lazy" /></figure>
 <hr />
@@ -229,6 +233,7 @@
 </tbody>
 </table></div>
 </main>
-<footer class="foot"><div class="wrap">Greater Akron Chamber · Card Scanner · <strong>Internal pilot</strong> · Data stays on this computer · <a href="/privacy">Privacy</a></div></footer>
+<footer class="foot"><div class="wrap">Greater Akron Chamber · Card Scanner · <strong>Internal pilot</strong> · <span data-local>Data stays on this computer</span><span data-cloud hidden>Cloud reading is on: when the AI reads a card, its photo and the text read from it are sent to <b data-service></b></span> · <a href="/privacy">Privacy</a></div></footer>
+<script src="/static/ui/privacy.js"></script>
 </body>
 </html>

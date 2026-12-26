@@ -138,10 +138,18 @@ If the person was approved or exported before in another batch, **Approve** asks
 | Need a backup | The scanner makes one every night while it runs. QUICKSTART.md says where the files are: copy that folder to another drive now and then. To put one back, choose **File → Backups and passwords** in the Windows or Mac app; the admin Help says how it is done in other installations. |
 
 ## "AI checking…" / "AI-checked"
-- When the AI check is on, a local AI model reads every card a second time, in the background. Nothing leaves this computer. You can keep working and never need to wait for it.
+- When the AI check is on, a local AI model reads every card a second time, in the background. It runs on this computer, and nothing is sent anywhere, unless an admin has switched on cloud reading (see below). You can keep working and never need to wait for it.
 - **If nobody has worked on the card yet, the AI's reading fills in the form.** The review screen lists what it changed, with the earlier value. Those fields show **Check** until you edit them. To change a value, just edit it.
 - **If you already worked on the card, nothing changes.** Differences appear as suggestions: use the AI's value or keep yours.
 - A card with a QR code is not sent to the AI. A card with a photo of its back only gets suggestions.
 - It takes about **3 minutes per card** on the office laptop, one card at a time. A card that would have to wait more than 4 hours is skipped and keeps what was scanned.
 - The AI can be wrong too, so compare with the photo. You still approve every card.
 - Use one browser per person. If someone else signs in in the same browser, open tabs show a red warning.
+
+### When an admin has switched on cloud reading
+It is off by default (Admin → Settings → AI check → "Where cards are read"). While it is on, the line at the top says **AI check: cloud**, for everyone.
+- **What is sent:** the photo of the card and the text the scanner read from it. Not the file name, the batch, notes or who scanned it.
+- **To whom:** the service named at the bottom of every page and in the Privacy note.
+- **When:** soon after a card is scanned. Not if you tick **Skip the AI double-check** before you scan, and a card with a QR code only if someone presses **Check with AI**.
+- **AI check: cloud, waiting** means that the service is limiting how many cards it takes. The cards wait and are read later, by themselves. If the service goes on refusing, they say so; use **Check with AI** later.
+- **If someone asks to be removed:** the card's history says which service got the card. After **Delete permanently**, also ask that service to delete the photo and the text; its privacy policy says whom to write to. The audit log keeps the name of the service, so you can still look it up later.

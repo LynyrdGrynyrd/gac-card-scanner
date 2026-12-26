@@ -75,12 +75,56 @@ def _ai_worker_step():
         return
     t0 = time.time()
     U.AI_RUNNING.update(cid=cid, since=t0)
+    later = False
     try:
-        U._ai_run(cid, why)
+        later = U._ai_run(cid, why) == "later"
     finally:
-        U.AI_TIMES.append(time.time() - t0)
-        del U.AI_TIMES[:-10]
+        if not later:  # a refused request says nothing about how long a check takes
+            U.AI_TIMES.append(time.time() - t0)
+            del U.AI_TIMES[:-10]
         U.AI_RUNNING.clear()
+
+
+# A cloud service that limits requests: the whole line waits, because the next card would be refused too.
+AI_PAUSE = {"until": 0.0, "n": 0}  # n: how often in a row the service refused
+AI_PAUSE_MAX, AI_PAUSE_TRIES = 600, 5  # s, and then the cards say so instead of waiting for hours
+
+
+def _ai_pause_left():
+    """Seconds until the cloud service is asked again; 0 when nothing waits for it (also after a switch back to the local AI)."""
+    from . import cloud
+
+    left = U.AI_PAUSE["until"] - time.time()
+    try:
+        return left if left > 0 and cloud.selected() else 0
+    except Exception:
+        return 0
+
+
+def _ai_later(cid, e, why, det):
+    """The service didn't take the card: back in the line, first of the cards nobody asked for by hand. False: it refused too
+    often in a row, so the card gives up and says why."""
+    if e.kind == "limited":
+        if time.time() - U.AI_PAUSE["until"] > U.AI_PAUSE_MAX:
+            U.AI_PAUSE["n"] = 0  # long ago: this is a new limit
+        U.AI_PAUSE["n"] += 1
+        n = U.AI_PAUSE["n"]
+        if n > U.AI_PAUSE_TRIES:
+            return False
+        # what the service asks for, or a minute; longer each time it refuses again
+        wait = max(60 if e.wait is None else e.wait, 30 * 2 ** (n - 1) if n > 1 else 0)
+        U.AI_PAUSE["until"] = time.time() + min(U.AI_PAUSE_MAX, wait)
+        print(f"AI check: the cloud service limits requests, waiting {min(U.AI_PAUSE_MAX, wait):.0f} s", flush=True)
+    with U.WRITE_LOCK, store.tx():
+        if U.meta(cid).get("ai_status") != "checking":
+            return True  # decided or skipped meanwhile
+        keep = {k: det[k] for k in ("manual", "retry") if k in det}
+        d = {"why": why, "queued_at": det.get("queued_at") or time.time()} | keep
+        U.set_meta(cid, ai_status="queued", ai_detail=json.dumps(d))
+    key = (0, next(U.AI_SEQ))
+    U.AI_WAIT[cid] = key
+    U.AI_Q.put((*key, cid, why))
+    return True
 
 
 AI_GRACE = 600  # s the line waits for a model that nothing seems to be starting
@@ -91,6 +135,9 @@ def _ai_ready():
     """Does the model answer? While it is loading (a minute or more after every start) or being restarted, the cards keep
     their place in the line; they used to be marked 'AI not available' for good. Only when nothing is starting it for 10
     minutes do they say so."""
+    if left := U._ai_pause_left():
+        reader.STOPPING.wait(min(3, left))
+        return False
     if U.ai_available():
         U.AI_DOWN["last"] = 0.0
         return True
@@ -144,7 +191,7 @@ def ai_progress(cid):
     t = typical or 60  # round 14: same default as the header (measured ~1 card/min on the pilot box)
     if w:
         # waiting: line ahead + the running one + itself
-        eta = ahead * t + (max(5, t - run_for) if U.AI_RUNNING.get("since") else 0) + t
+        eta = ahead * t + (max(5, t - run_for) if U.AI_RUNNING.get("since") else 0) + t + U._ai_pause_left()
         position = ahead + 1
     elif U.AI_RUNNING.get("cid") == cid:
         eta = max(5, t - run_for)
@@ -178,13 +225,14 @@ def ai_queue():
     running = 1 if U.AI_RUNNING.get("since") else 0
     if typical is None:
         t = 60
-    eta = waiting * t + (max(5, t - run_for) if running else 0)
+    paused = U._ai_pause_left() if waiting else 0
+    eta = waiting * t + (max(5, t - run_for) if running else 0) + paused
     return {
         "waiting": waiting,
         "running": running,
         "typical_seconds": typical,
         "eta_seconds": round(eta) if (waiting or running) else 0,
-    }
+    } | ({"paused_seconds": max(1, round(paused))} if paused else {})
 
 
 KEY_FIELDS = ("name", "company", "title", "emails", "phones")
@@ -260,8 +308,10 @@ def ai_available():
 
 def ai_coming():
     """The model doesn't answer yet, but its server is there and loading it."""
-    from . import vlm, ai_helper
+    from . import cloud, vlm, ai_helper
 
+    if cloud.selected():
+        return False  # the model on this computer isn't asked
     return ai_helper.running() or vlm.loading()
 
 
@@ -371,7 +421,7 @@ _AI_META = (
 )  # what pipeline.scan computes ABOUT the values
 
 
-def _ai_apply(cid, c, r, why, secs, read=None):
+def _ai_apply(cid, c, r, why, secs, read=None, by=None):
     """AIFILL: the card's fields become what pipeline.scan(photo, vlm_result=answer) gave (merge confidences and needs_review
     included, so fields where rules and model disagree show 'Check'). Each changed field's source is 'ai': low_fields counts
     only edited*/confirmed*, and lists every 'ai' field as Check, so a person still has to look. Caller holds WRITE_LOCK + tx and has checked _ai_blocker."""
@@ -433,9 +483,18 @@ def _ai_apply(cid, c, r, why, secs, read=None):
         cid,
         "AI",
         "ai_checked",
-        detail={"changed": changed | lost, "applied": True, "seconds": secs} | U._ai_differs(g, src, read),
+        detail={"changed": changed | lost, "applied": True, "seconds": secs} | U._ai_differs(g, src, read) | (by or {}),
     )
     return True
+
+
+def _ai_sent(cid, by):
+    """A cloud service got the card but no reading came back: the history says so, once for each service."""
+    try:
+        if by and not any((h["detail"] or {}).get("service") == by["service"] for h in U.history(cid)):
+            U.log(cid, "AI", "ai_checked", detail={"changed": {}, "failed": True} | by)
+    except Exception as e:  # the card must still leave the state "checking"
+        print(f"AI check: history of card {cid} not written: {e!r}", flush=True)
 
 
 def _ai_run(cid, why):
@@ -444,8 +503,14 @@ def _ai_run(cid, why):
     reviewer accepts or keeps each value in the review screen (so typed, unsaved edits can never be overwritten)."""
     from . import vlm, merge
 
+    by = {}  # {"service": name} when a cloud service got the card
+    det = {}  # when it was put in the line, and who asked: kept if it has to go back there
     try:
         started = time.time()
+        try:
+            det = json.loads(U.meta(cid).get("ai_detail") or "{}")
+        except ValueError:
+            pass
         U.set_meta(cid, ai_status="checking", ai_detail=json.dumps({"why": why, "started": started}))
         c = store.get(cid)
         p = os.path.join(U.UP, os.path.basename(c.get("image") or ""))
@@ -455,7 +520,14 @@ def _ai_run(cid, why):
         v0 = U.card_version(c)  # the card as the read starts: a change meanwhile turns the result into suggestions
         with open(p, "rb") as fh:
             data = fh.read()
-        v = vlm.extract(data, c["raw_text"] or "")
+        vlm.LAST.pop("service", None)
+        try:
+            v = vlm.extract(data, c["raw_text"] or "")
+        finally:
+            if vlm.LAST.get("service"):
+                by = {"service": vlm.LAST["service"]}
+        if by:
+            U.AI_PAUSE["n"] = 0  # the service answers again
         read = U._ai_read(v)
         r = None
         why_not = ""  # why_not: a short code (never a card value) for a reading that was NOT applied: kept in ai_detail, the history row and the console
@@ -478,7 +550,10 @@ def _ai_run(cid, why):
             # cancelled meanwhile (the card was approved/rejected during the check)
             if U.meta(cid).get("ai_status") != "checking":
                 U.log(
-                    cid, "AI", "ai_checked", detail={"changed": {}, "suggested": [], "seconds": secs, "cancelled": True}
+                    cid,
+                    "AI",
+                    "ai_checked",
+                    detail={"changed": {}, "suggested": [], "seconds": secs, "cancelled": True} | by,
                 )
                 return
             c = store.get(cid)
@@ -486,7 +561,7 @@ def _ai_run(cid, why):
                 blocker = U._ai_blocker(cid, c, v0)
                 if blocker:
                     why_not = "touched_during:" + blocker
-                elif U._ai_apply(cid, c, r, why, secs, read):
+                elif U._ai_apply(cid, c, r, why, secs, read, by):
                     U.AI_RETRIES.pop(cid, None)
                     return
                 else:
@@ -542,11 +617,19 @@ def _ai_run(cid, why):
                 "ai_checked",
                 detail={"changed": {}, "suggested": list(changed), "seconds": secs}
                 | ({"not_applied": why_not} if why_not else {})
-                | U._ai_differs(f, src, read),
+                | U._ai_differs(f, src, read)
+                | by,
             )
     except Exception as e:
+        if getattr(e, "sent", True):
+            U._ai_sent(cid, by)
         if reader.STOPPING.is_set():
             return  # the app is closing (and the AI with it): still 'checking', so the next start reads this card
+        kind = getattr(e, "kind", None)
+        if kind in ("limited", "off") and U._ai_later(
+            cid, e, why, det
+        ):  # off: switched off while the card was prepared
+            return "later"
         slow = isinstance(e, TimeoutError) or "timed out" in str(e).lower()
         refused = (
             "refused" in str(e).lower()
@@ -557,7 +640,9 @@ def _ai_run(cid, why):
         # technical detail: console only
         print(f"AI check error on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
         # round 20 (a): never show 'URLError Errno 111' on a card
-        if slow:
+        if kind == "limited":
+            msg, refused = "The cloud service is limiting requests. Nothing changed. Try again later.", False
+        elif slow:
             msg = "The AI was too busy to answer. Nothing changed. Try again later."
         elif refused:
             msg = U.AI_OFF
