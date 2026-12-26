@@ -10,13 +10,14 @@ Everything about the key and the on/off rule is in this file, so it can be revie
   follows a redirect (urllib would copy the Authorization header to the other host) and sends a 127.0.0.1 address past any proxy.
 app/vlm.py asks active() before every request and builds the request; this module never builds a card request."""
 
-import json, os, re, socket, urllib.error, urllib.request
+import email.utils, json, os, re, socket, time, urllib.error, urllib.request
 from urllib.parse import urlsplit
 from . import demo, paths
 
 DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-3.8-flash"
 KEY_FILE = paths.data("cloud", "api-key")
+ERROR_MAX = 64_000  # bytes of an error answer that are looked at
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
 
@@ -30,16 +31,43 @@ def _settings():
 
 
 class CloudError(Exception):
-    """A short calm message only: never the provider's text, never the key. kind: refused | redirect | http | unreachable | format | off."""
+    """A short calm message only: never the provider's text, never the key. kind: refused | redirect | limited | http |
+    unreachable | format | off. wait: only for limited, the seconds the service asked for (None: it didn't say)."""
 
-    def __init__(self, msg, kind="http", code=None, sent=True):
+    def __init__(self, msg, kind="http", code=None, sent=True, wait=None):
         super().__init__(msg)
-        self.kind, self.code, self.sent = kind, code, sent  # sent: False when the service can't have got the card
+        self.kind, self.code, self.wait = kind, code, wait
+        self.sent = sent  # False when the service can't have got the card
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *a, **k):
         return None  # a 3xx becomes an HTTPError: the key is never handed to another address
+
+
+LIMITED = (429, 503)  # "too many requests" and "busy": the service's documentation says to wait and ask again for both
+
+
+def _waiting_time(header, body):
+    """The seconds a service asks to wait: the Retry-After header (seconds or a date), or the "retryDelay": "34s" that
+    Google's services write into the answer. None when it doesn't say."""
+    try:
+        h = (header or "").strip()
+        if re.fullmatch(r"\d{1,9}", h):
+            return float(h)
+        if h:
+            return max(0.0, email.utils.mktime_tz(email.utils.parsedate_tz(h)) - time.time())
+    except Exception:
+        pass  # not a date either
+    m = re.search(rb'"retryDelay"\s*:\s*"(\d{1,9}(?:\.\d{1,9})?)s"', body)
+    return float(m.group(1)) if m else None
+
+
+def _error_text(e):
+    try:
+        return e.read(ERROR_MAX)
+    except Exception:
+        return b""
 
 
 def post(base, path, body, key, timeout):
@@ -56,6 +84,9 @@ def post(base, path, body, key, timeout):
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
             raise CloudError("cloud service answered with a redirect", "redirect", e.code) from None
+        if e.code in LIMITED:
+            wait = _waiting_time(e.headers.get("Retry-After"), _error_text(e))
+            raise CloudError("cloud service is limiting requests", "limited", e.code, wait=wait) from None
         raise CloudError(
             f"cloud service answered HTTP {e.code}", "refused" if e.code in (401, 403) else "http", e.code
         ) from None
@@ -182,6 +213,11 @@ def check(timeout=15):
             return {"ok": False, "note": "The service refused the key."}
         if e.kind == "redirect":
             return {"ok": False, "note": "The service answered with a redirect. Check the web address."}
+        if e.kind == "limited":
+            return {
+                "ok": False,
+                "note": "The service is busy or gets too many requests from this key, so the key could not be checked.",
+            }
         if e.kind == "http":
             return {
                 "ok": False,

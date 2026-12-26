@@ -160,3 +160,13 @@ def test_a_page_that_gets_no_answer_does_not_promise_that_nothing_is_sent(new_pa
     page.route("**/api/auth/policy", lambda r: r.fulfill(status=409, body="{}"))
     page.goto("/privacy")
     expect(page.locator("main")).to_contain_text("Unless an admin has switched on cloud reading", use_inner_text=True)
+
+
+def test_the_badge_says_that_the_service_is_limiting_requests(admin):
+    queue = {"waiting": 3, "running": 0, "typical_seconds": 5, "eta_seconds": 75, "paused_seconds": 60}
+    status = {"enabled": True, "available": True, "queue": queue, "cloud_service": "example.com"}
+    admin.route("**/api/ai/status", lambda r: r.fulfill(json=status))
+    admin.reload()
+    badge = admin.locator("#aiQueue")
+    expect(badge).to_have_text("AI check: cloud, waiting")
+    expect(badge).to_have_attribute("title", re.compile("limiting requests: the next try is in about 60 s"))

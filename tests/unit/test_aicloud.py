@@ -2,8 +2,9 @@
 the computer unless an admin switches it on with the consent tick and a key. A stand-in HTTP server on 127.0.0.1 plays the
 provider: no test ever calls a real service. Cards are the generated test cards."""
 
-import json, os, stat, threading, time
+import json, os, queue, stat, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
@@ -27,6 +28,7 @@ ANS = {
 class Stub(BaseHTTPRequestHandler):
     log = []
     status = 200
+    limit = None  # (how many reads it allows, the status after that, more headers, the answer's text)
     raw = None  # log: every request that reaches the "provider": (path, headers, body); raw: a 200 answer sent as is
 
     def log_message(self, *a):
@@ -35,6 +37,14 @@ class Stub(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.log.append((self.path, dict(self.headers), body))
+        if Stub.limit and len(self.log) > Stub.limit[0]:
+            _, code, headers, text = Stub.limit
+            self.send_response(code)
+            for k, v in (headers | {"Content-Length": str(len(text))}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(text.encode())
+            return
         if Stub.raw is not None and Stub.status == 200:
             self.send_response(200)
             self.send_header("Content-Length", str(len(Stub.raw)))
@@ -127,7 +137,7 @@ def reset(env, monkeypatch):
     Stub.log.clear()
     Other.log.clear()
     Stub.status = 200
-    Stub.raw = None
+    Stub.raw = Stub.limit = None
     yield
     for k, v in (
         ("read_source", "local"),
@@ -735,3 +745,179 @@ def test_a_card_that_was_sent_without_getting_a_reading_says_so_once(env, provid
     monkeypatch.setattr(vlm, "extract", lambda *a, **k: 1 / 0)
     ui._ai_run(other, ["read"])
     assert ai_rows(env, other) == []
+
+
+@pytest.fixture
+def line(env, monkeypatch):
+    """An AI line of this test alone: nothing else waits, and the clock moves only when the test (or a pause) says so."""
+    from app import vlm
+
+    ui = env["ui"]
+    clock = [time.time()]
+    monkeypatch.setattr(ui, "time", SimpleNamespace(**(vars(time) | {"time": lambda: clock[0]})))
+    monkeypatch.setattr(ui, "AI_Q", queue.PriorityQueue())
+    monkeypatch.setattr(ui, "AI_WAIT", {})
+    monkeypatch.setattr(ui, "AI_TIMES", [])
+    monkeypatch.setattr(ui, "AI_PAUSE", {"until": 0.0, "n": 0})
+    monkeypatch.setattr(ui.reader.STOPPING, "wait", lambda s=None: clock.__setitem__(0, clock[0] + (s or 0)))
+    monkeypatch.setattr(
+        vlm,
+        "extract",
+        lambda data, text="", **k: (
+            vlm._cloud_post({"messages": [{"content": [{"type": "image_url"}, {"type": "text", "text": "x"}]}]})
+            and json.loads(json.dumps(ANS))
+        ),
+    )  # the request without the slow part before it
+    scan = ui.scan_limited  # nor the second look at the photo
+    monkeypatch.setattr(ui, "scan_limited", lambda *a, **k: None if k.get("vlm_result") else scan(*a, **k))
+    return clock
+
+
+def waiting_cards(env, batch, n):
+    ids = [card_in(env, batch) for _ in range(n)]
+    for i in ids:
+        assert env["ui"].maybe_ai_check(i, waited=True) == "queued"
+    return ids
+
+
+def state(env, ids):
+    return [env["ui"].meta(i)["ai_status"] for i in ids]
+
+
+@pytest.mark.parametrize(
+    "code, headers, text, wait",
+    [
+        (429, {"Retry-After": "20"}, "{}", 20),
+        (503, {}, "busy", 60),  # nothing said: a minute
+        (429, {}, '[{"error": {"details": [{"@type": "x/google.rpc.RetryInfo", "retryDelay": "34.5s"}]}}]', 34.5),
+        (429, {"Retry-After": "86400"}, "{}", 600),  # never longer than 10 minutes
+        (429, {"Retry-After": "soon"}, "{}", 60),
+    ],
+)
+def test_when_the_service_limits_requests_the_line_waits_and_every_card_is_read(
+    env, provider, line, code, headers, text, wait
+):
+    """After two cards the service said "too many requests", and every card after that was given up."""
+    ui = env["ui"]
+    turn_on(provider)
+    ids = waiting_cards(env, f"clq{wait}{code}", 4)
+    Stub.limit = (2, code, headers, text)
+    for _ in range(3):
+        ui._ai_worker_step()
+    assert set(state(env, ids)[:2]) <= {"checked", "suggested"} and state(env, ids)[2:] == ["queued"] * 2
+    assert ui.AI_PAUSE["until"] - line[0] == pytest.approx(wait, abs=0.01)
+    sent = len(Stub.log)
+    ui._ai_worker_step()  # still waiting: nothing is sent, and the page can say for how long
+    q = env["rev"].get("/api/ai/status").json()["queue"]
+    assert len(Stub.log) == sent and q["waiting"] == 2 and 0 < q["paused_seconds"] <= wait
+    assert ui.ai_progress(ids[2])["eta_seconds"] >= q["paused_seconds"] and ui.ai_progress(ids[2])["ahead"] == 0
+    Stub.limit = None  # the minute is over at the service too
+    line[0] = ui.AI_PAUSE["until"]
+    ui._ai_worker_step()
+    ui._ai_worker_step()
+    assert set(state(env, ids)) <= {"checked", "suggested"} and not ui.AI_WAIT and ui.AI_PAUSE["n"] == 0
+    assert "paused_seconds" not in env["rev"].get("/api/ai/status").json()["queue"]
+
+
+def test_a_date_as_waiting_time():
+    from email.utils import formatdate
+    from app import cloud
+
+    assert cloud._waiting_time(formatdate(time.time() + 90, usegmt=True), b"") == pytest.approx(90, abs=2)
+    assert cloud._waiting_time(formatdate(time.time() - 90, usegmt=True), b"") == 0
+    assert cloud._waiting_time("Mon, 99 Foo 99999 99:99:99 GMT", b"") is None
+    assert cloud._waiting_time("9" * 5000, b'"retryDelay": "x"') is None
+
+
+def test_a_service_that_goes_on_refusing_is_asked_a_few_times_and_the_card_says_why(env, provider, line):
+    ui = env["ui"]
+    turn_on(provider)
+    a, b = waiting_cards(env, "clgive", 2)
+    Stub.limit = (0, 429, {"Retry-After": "1"}, "{}")
+    t0, waits = line[0], []
+    while ui.meta(a)["ai_status"] == "queued":
+        ui._ai_worker_step()
+        waits.append(round(max(0, ui.AI_PAUSE["until"] - line[0])))
+        line[0] = max(line[0], ui.AI_PAUSE["until"])
+    assert waits == [1, 60, 120, 240, 480, 0] and len(Stub.log) == 6  # longer each time, then no more
+    det = ui.meta(a)
+    assert det["ai_status"] == "failed" and "The cloud service is limiting requests" in det["ai_detail"]
+    assert len(ai_rows(env, a)) == 1  # sent six times, said once
+    ui._ai_worker_step()  # the next card doesn't start the whole wait again
+    assert state(env, [b]) == ["failed"] and len(Stub.log) == 7
+    line[0] += ui.AI_PAUSE_MAX + 1  # much later: a new card gets its tries again
+    (c,) = waiting_cards(env, "clgive", 1)
+    ui._ai_worker_step()
+    assert state(env, [c]) == ["queued"] and ui.AI_PAUSE["n"] == 1
+
+
+def test_skip_waiting_and_a_decision_work_while_the_line_waits(env, provider, line):
+    ui, adm = env["ui"], env["adm"]
+    turn_on(provider)
+    ids = waiting_cards(env, "clskip", 3)
+    Stub.limit = (0, 429, {}, "{}")
+    ui._ai_worker_step()
+    assert state(env, ids) == ["queued"] * 3
+    assert adm.post("/api/admin/ai/skip-waiting", json={}).json()["skipped"] == 3
+    line[0] = ui.AI_PAUSE["until"]
+    while not ui.AI_Q.empty():
+        ui._ai_worker_step()
+    assert state(env, ids) == ["skipped"] * 3 and len(Stub.log) == 1  # nothing more is sent
+    # decided while the service was refusing it: it doesn't come back into the line
+    (cid,) = waiting_cards(env, "clskip", 1)
+    line[0] += 2000
+    real = ui._ai_later
+    ui._ai_later = lambda *a: (ui.set_meta(cid, ai_status="skipped"), real(*a))[1]
+    try:
+        ui._ai_worker_step()
+    finally:
+        ui._ai_later = real
+    assert state(env, [cid]) == ["skipped"] and not ui.AI_WAIT
+
+
+def test_a_card_that_waits_keeps_its_place_and_who_asked(env, provider, line):
+    ui = env["ui"]
+    turn_on(provider)
+    a, b = waiting_cards(env, "clplace", 2)
+    asked = json.loads(ui.meta(a)["ai_detail"])
+    line[0] += 100
+    Stub.limit = (0, 503, {}, "")
+    ui._ai_worker_step()
+    now = json.loads(ui.meta(a)["ai_detail"])
+    assert (now["queued_at"], now["manual"], now["why"]) == (asked["queued_at"], False, asked["why"])
+    assert ui.AI_WAIT[a] < ui.AI_WAIT[b] and ui.AI_TIMES == []  # not a time to count for "about N minutes"
+
+
+def test_switching_back_to_this_computer_ends_the_wait(env, provider, line, monkeypatch):
+    from app import auth, vlm
+
+    ui = env["ui"]
+    turn_on(provider)
+    (a,) = waiting_cards(env, "clback", 1)
+    Stub.limit = (0, 429, {}, "{}")
+    ui._ai_worker_step()
+    assert ui._ai_pause_left() > 0
+    auth.set_setting("read_source", "local")
+    assert ui._ai_pause_left() == 0
+    monkeypatch.setattr(ui, "ai_available", lambda: True)
+    monkeypatch.setattr(vlm, "extract", lambda *x, **k: dict(ANS))
+    ui._ai_worker_step()
+    assert state(env, [a])[0] in ("checked", "suggested")
+
+
+def test_a_card_caught_by_the_switch_back_to_this_computer_is_read_there(env, provider, line, monkeypatch):
+    from app import cloud, vlm
+
+    ui = env["ui"]
+    turn_on(provider)
+    (a,) = waiting_cards(env, "cloff", 1)
+    with monkeypatch.context() as m:
+        m.setattr(cloud, "config", lambda: None)  # switched off between "is it on?" and the request
+        ui._ai_run(a, ["read"])
+    assert state(env, [a]) == ["queued"] and not Stub.log and ui._ai_pause_left() == 0
+
+
+def test_saving_during_a_limit_says_that_the_key_was_not_checked(env, provider):
+    Stub.limit = (0, 429, {}, "{}")
+    r = save(env["adm"], read_source="cloud", cloud_base_url=provider, cloud_api_key=KEY, cloud_consent=True).json()
+    assert r["cloud_check"]["ok"] is False and "too many requests" in r["cloud_check"]["note"]

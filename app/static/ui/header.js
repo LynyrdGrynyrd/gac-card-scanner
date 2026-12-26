@@ -308,10 +308,15 @@ async function aiQueueTick() {
     $("#aiQueue").hidden = false;
     if (!n) aiHeader(a);
     else {
-      $("#aiQueue").textContent = a.cloud_service ? "AI check: cloud, busy" : "AI check: busy";
+      $("#aiQueue").textContent = a.cloud_service
+        ? `AI check: cloud, ${q.paused_seconds ? "waiting" : "busy"}`
+        : "AI check: busy";
       $("#aiQueue").classList.remove("warn");
       $("#aiQueue").title =
         `AI check: ${plural(n, "card")} ahead, about ${fmtEta(q.eta_seconds || 0)}. You can review them now.` +
+        (q.paused_seconds
+          ? ` The service is limiting requests: the next try is in about ${fmtEta(q.paused_seconds)}.`
+          : "") +
         (a.cloud_service ? " " + sentTo(a) : "");
     }
     setTimeout(aiQueueTick, n ? 5000 : 20000);

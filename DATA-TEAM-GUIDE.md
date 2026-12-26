@@ -148,4 +148,5 @@ It is off by default (Admin → Settings → AI check → "Where cards are read"
 - **What is sent:** the photo of the card and the text the scanner read from it. Not the file name, the batch, notes or who scanned it.
 - **To whom:** the service named at the bottom of every page and in the Privacy note.
 - **When:** soon after a card is scanned. Not if you tick **Skip the AI double-check** before you scan, and a card with a QR code only if someone presses **Check with AI**.
+- **AI check: cloud, waiting** means that the service is limiting how many cards it takes. The cards wait and are read later, by themselves. If the service goes on refusing, they say so; use **Check with AI** later.
 - **If someone asks to be removed:** the card's history says which service got the card. After **Delete permanently**, also ask that service to delete the photo and the text; its privacy policy says whom to write to. The audit log keeps the name of the service, so you can still look it up later.

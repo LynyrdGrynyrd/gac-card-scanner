@@ -3973,12 +3973,56 @@ def _ai_worker_step():
         return
     t0 = time.time()
     AI_RUNNING.update(cid=cid, since=t0)
+    later = False
     try:
-        _ai_run(cid, why)
+        later = _ai_run(cid, why) == "later"
     finally:
-        AI_TIMES.append(time.time() - t0)
-        del AI_TIMES[:-10]
+        if not later:  # a refused request says nothing about how long a check takes
+            AI_TIMES.append(time.time() - t0)
+            del AI_TIMES[:-10]
         AI_RUNNING.clear()
+
+
+# A cloud service that limits requests: the whole line waits, because the next card would be refused too.
+AI_PAUSE = {"until": 0.0, "n": 0}  # n: how often in a row the service refused
+AI_PAUSE_MAX, AI_PAUSE_TRIES = 600, 5  # s, and then the cards say so instead of waiting for hours
+
+
+def _ai_pause_left():
+    """Seconds until the cloud service is asked again; 0 when nothing waits for it (also after a switch back to the local AI)."""
+    from . import cloud
+
+    left = AI_PAUSE["until"] - time.time()
+    try:
+        return left if left > 0 and cloud.selected() else 0
+    except Exception:
+        return 0
+
+
+def _ai_later(cid, e, why, det):
+    """The service didn't take the card: back in the line, first of the cards nobody asked for by hand. False: it refused too
+    often in a row, so the card gives up and says why."""
+    if e.kind == "limited":
+        if time.time() - AI_PAUSE["until"] > AI_PAUSE_MAX:
+            AI_PAUSE["n"] = 0  # long ago: this is a new limit
+        AI_PAUSE["n"] += 1
+        n = AI_PAUSE["n"]
+        if n > AI_PAUSE_TRIES:
+            return False
+        # what the service asks for, or a minute; longer each time it refuses again
+        wait = max(60 if e.wait is None else e.wait, 30 * 2 ** (n - 1) if n > 1 else 0)
+        AI_PAUSE["until"] = time.time() + min(AI_PAUSE_MAX, wait)
+        print(f"AI check: the cloud service limits requests, waiting {min(AI_PAUSE_MAX, wait):.0f} s", flush=True)
+    with WRITE_LOCK, store.tx():
+        if meta(cid).get("ai_status") != "checking":
+            return True  # decided or skipped meanwhile
+        keep = {k: det[k] for k in ("manual", "retry") if k in det}
+        d = {"why": why, "queued_at": det.get("queued_at") or time.time()} | keep
+        set_meta(cid, ai_status="queued", ai_detail=json.dumps(d))
+    key = (0, next(AI_SEQ))
+    AI_WAIT[cid] = key
+    AI_Q.put((*key, cid, why))
+    return True
 
 
 AI_GRACE = 600  # s the line waits for a model that nothing seems to be starting
@@ -3989,6 +4033,9 @@ def _ai_ready():
     """Does the model answer? While it is loading (a minute or more after every start) or being restarted, the cards keep
     their place in the line; they used to be marked 'AI not available' for good. Only when nothing is starting it for 10
     minutes do they say so."""
+    if left := _ai_pause_left():
+        reader.STOPPING.wait(min(3, left))
+        return False
     if ai_available():
         AI_DOWN["last"] = 0.0
         return True
@@ -4042,7 +4089,7 @@ def ai_progress(cid):
     t = typical or 60  # round 14: same default as the header (measured ~1 card/min on the pilot box)
     if w:
         # waiting: line ahead + the running one + itself
-        eta = ahead * t + (max(5, t - run_for) if AI_RUNNING.get("since") else 0) + t
+        eta = ahead * t + (max(5, t - run_for) if AI_RUNNING.get("since") else 0) + t + _ai_pause_left()
         position = ahead + 1
     elif AI_RUNNING.get("cid") == cid:
         eta = max(5, t - run_for)
@@ -4076,13 +4123,14 @@ def ai_queue():
     running = 1 if AI_RUNNING.get("since") else 0
     if typical is None:
         t = 60
-    eta = waiting * t + (max(5, t - run_for) if running else 0)
+    paused = _ai_pause_left() if waiting else 0
+    eta = waiting * t + (max(5, t - run_for) if running else 0) + paused
     return {
         "waiting": waiting,
         "running": running,
         "typical_seconds": typical,
         "eta_seconds": round(eta) if (waiting or running) else 0,
-    }
+    } | ({"paused_seconds": max(1, round(paused))} if paused else {})
 
 
 KEY_FIELDS = ("name", "company", "title", "emails", "phones")
@@ -4350,8 +4398,10 @@ def _ai_run(cid, why):
     from . import vlm, merge
 
     by = {}  # {"service": name} when a cloud service got the card
+    det = {}  # when it was put in the line, and who asked: kept if it has to go back there
     try:
         started = time.time()
+        det = json.loads(meta(cid).get("ai_detail") or "{}")
         set_meta(cid, ai_status="checking", ai_detail=json.dumps({"why": why, "started": started}))
         c = store.get(cid)
         p = os.path.join(UP, os.path.basename(c.get("image") or ""))
@@ -4367,6 +4417,8 @@ def _ai_run(cid, why):
         finally:
             if vlm.LAST.get("service"):
                 by = {"service": vlm.LAST["service"]}
+        if by:
+            AI_PAUSE["n"] = 0  # the service answers again
         read = _ai_read(v)
         r = None
         why_not = ""  # why_not: a short code (never a card value) for a reading that was NOT applied: kept in ai_detail, the history row and the console
@@ -4464,6 +4516,9 @@ def _ai_run(cid, why):
             _ai_sent(cid, by)
         if reader.STOPPING.is_set():
             return  # the app is closing (and the AI with it): still 'checking', so the next start reads this card
+        kind = getattr(e, "kind", None)
+        if kind in ("limited", "off") and _ai_later(cid, e, why, det):  # off: switched off while the card was prepared
+            return "later"
         slow = isinstance(e, TimeoutError) or "timed out" in str(e).lower()
         refused = (
             "refused" in str(e).lower()
@@ -4474,7 +4529,9 @@ def _ai_run(cid, why):
         # technical detail: console only
         print(f"AI check error on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
         # round 20 (a): never show 'URLError Errno 111' on a card
-        if slow:
+        if kind == "limited":
+            msg, refused = "The cloud service is limiting requests. Nothing changed. Try again later.", False
+        elif slow:
             msg = "The AI was too busy to answer. Nothing changed. Try again later."
         elif refused:
             msg = AI_OFF
