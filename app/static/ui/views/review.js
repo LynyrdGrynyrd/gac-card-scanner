@@ -214,7 +214,8 @@ async function openCard(id, opts = {}) {
   $("#rImg").alt = d.image_deleted ? "Photo deleted by the retention policy" : "Photo of the business card";
   $("#rBatch").textContent = [
     d.batch_label ? "Batch: " + d.batch_label : "",
-    / \((page \d+ of \d+|card \d+ of \d+)/.test(d.filename || "") || /\.(hei[cf]|pdf)(\.jpg)?$/i.test(d.filename || "")
+    / \((page \d+ of \d+|card \d+ of \d+|rest of the photo)/.test(d.filename || "") ||
+    /\.(hei[cf]|pdf)(\.jpg)?$/i.test(d.filename || "")
       ? "From: " + d.filename.replace(/\.jpg$/i, "")
       : "",
   ]
