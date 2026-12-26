@@ -124,7 +124,8 @@ def test_the_contact_itself_and_a_possible_one(admin, server):
 def test_updates_on_asks_at_approval_and_keeps_the_contact(admin, server):
     page = admin
     page.updates("1")
-    tara, ann = _add(server, ADMIN["username"], "mct-c", 2, "Mct", c0={"person": TARA}, c1={"person": ANN})
+    marks = dict(c0={"person": TARA}, c1={"person": ANN}, c2={"person": BOB})
+    tara, ann, bob = _add(server, ADMIN["username"], "mct-c", 3, "Mct", **marks)
     _open(page, tara)
     wait_card(page, tara)
     page.locator("#bApprove").click()
@@ -144,3 +145,15 @@ def test_updates_on_asks_at_approval_and_keeps_the_contact(admin, server):
     expect(page.locator("#toast")).to_contain_text("approved")
     assert _decision(page, "mct-c", ann) == "update"
     expect(_open(page, ann)).to_contain_text("Decision: update the existing contact")
+
+    # only a possible match: the file would add him as new, so there is no "decide later"
+    _open(page, bob)
+    wait_card(page, bob)
+    page.locator("#bApprove").click()
+    expect(dlg).to_contain_text("Robert Kowalski")
+    expect(dlg.get_by_role("button")).to_have_text(["Add as new contact", "Cancel"])
+    expect(dlg).to_contain_text("If you add it as new, it is marked Check in the MC Trade file.")
+    dlg.get_by_role("button", name="Add as new contact").click()
+    expect(page.locator("#toast")).to_contain_text("approved")
+    assert _decision(page, "mct-c", bob) == "new"
+    expect(_open(page, bob)).to_contain_text("Decision: add as a new contact")

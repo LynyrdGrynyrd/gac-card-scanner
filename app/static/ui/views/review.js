@@ -2326,6 +2326,7 @@ async function decide_(status, btn) {
           if (need === "crm_choice") {
             const {matches, sure, state} = e.data,
               sample = matches[0].sample,
+              held = state === "ask" || state === "same",
               upd = cur.dupes.updates_enabled && (sample || sure),
               main = {cls: "primary", primary: true};
             const r = await ask({
@@ -2334,16 +2335,19 @@ async function decide_(status, btn) {
                 `<p>The card says <b>${esc([$("#first_name").value, $("#last_name").value].join(" ").trim())}</b>. In MC Trade:</p>${crmList(matches)}` +
                 (sample
                   ? `<p class="small">Practice contacts only: the card is exported as a <b>new</b> contact.</p>`
-                  : ""),
+                  : state === "new"
+                    ? `<p class="small">If you add it as new, it is marked <b>Check</b> in the MC Trade file.</p>`
+                    : ""),
               buttons: [
                 ...(upd ? [{label: "Same person: update their contact", value: "update_existing", ...main}] : []),
                 ...(state === "same"
                   ? []
-                  : [{label: "Add as new contact", value: "create_new", ...(upd || !sample ? {} : main)}]),
-                // approved, and the MC Trade file leaves it out: the box on the card asks again
-                ...(sample
-                  ? []
-                  : [{label: "Approve, decide later", value: "later", ...(upd ? {} : {...main, focus: true})}]),
+                  : [{label: "Add as new contact", value: "create_new", ...(upd || held ? {} : main)}]),
+                // approved, and the MC Trade file leaves it out: the box on the card asks again. Not for a card the file
+                // would add as new: that is no "later"
+                ...(held
+                  ? [{label: "Approve, decide later", value: "later", ...(upd ? {} : {...main, focus: true})}]
+                  : []),
                 {label: "Cancel", value: null},
               ],
             });
