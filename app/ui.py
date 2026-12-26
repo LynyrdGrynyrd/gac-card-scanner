@@ -7210,6 +7210,12 @@ def undo(request: Request, body: dict = Body(default={})):
         xp = _undo_exported(a)
         if xp:
             return _undo_refused(a, xp)
+        # nor is it certain that the action is still there: Undo pressed twice, or its card deleted on request meanwhile
+        if not db().execute("SELECT 1 FROM actions WHERE id=? AND undone IS NULL", (a["id"],)).fetchone():
+            return JSONResponse(
+                {"error": "This was undone already, or its card has been deleted.", "need": "undone"}, 409
+            )
+        snap = [s_ for s_ in snap if store.get(s_["card"]["id"])]  # no new rows about a card that is gone
         if any("after" not in s_ for s_ in snap):
             return JSONResponse(
                 {"error": "This can't be undone safely. Edit the card instead.", "need": "legacy_action"}, 409
