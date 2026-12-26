@@ -42,6 +42,9 @@ jobs:
         run: |
           choco install tesseract --version "$env:CHOCO_TESSERACT_VERSION" -y --no-progress
           if (!(Test-Path "C:\Program Files\Tesseract-OCR\tesseract.exe")) { throw "tesseract not installed" }
+          $eng = "C:\Program Files\Tesseract-OCR\tessdata\eng.traineddata"  # once missing after a "successful" install
+          if (!(Test-Path $eng)) { choco install tesseract --version "$env:CHOCO_TESSERACT_VERSION" -y --no-progress --force }
+          if (!(Test-Path $eng)) { throw "tesseract has no English language file" }
           "C:\Program Files\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Tesseract (macOS, Homebrew)
         if: runner.os == 'macOS'
