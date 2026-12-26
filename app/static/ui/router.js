@@ -29,11 +29,9 @@ function route() {
     else a.removeAttribute("aria-current");
   });
   if (view === "queue") {
-    const before = Q.batch;
     applyQueueState(q);
-    if (!(Q.loading && Q.loadingFor === (Q.batch ?? before) && before === Q.batch && Q.cardsFor === Q.batch))
-      loadQueue();
-  } // round 15: a re-click of Review queue while this batch is already loading/shown is a no-op
+    loadQueue(); // a re-click while the same list is loading does nothing (round 15)
+  }
   if (view === "review") openCard(+id);
   else endReviewVisit();
   if (view === "export") {

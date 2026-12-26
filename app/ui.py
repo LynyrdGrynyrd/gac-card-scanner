@@ -5013,8 +5013,35 @@ def _name_index(cards):
     return by
 
 
+def _search_text(c, m):
+    """What the queue's search looks through: every text on the card as name_key writes it (no accents, capitals or
+    punctuation), and its phones as digits only, with the country code. Not from name_key's cache: that would keep the
+    details of a deleted card in memory."""
+    f, words = c["fields"], [c.get("note"), m.get("filename")]
+    for k in LABEL:
+        if k not in ("name", "note", "phones"):
+            words += f[k] if isinstance(f.get(k), list) else [f.get(k)]
+    nums = [str(p.get("number") or "").strip() for p in f.get("phones") or []]
+    nums = [("" if n.startswith(("+", "1")) else "1") + re.sub(r"\D", "", n) for n in nums if n]
+    return " ".join([mctrade_sync.name_key.__wrapped__(" ".join(str(w) for w in words if w)), *nums])
+
+
+def _search(cards, metas, q):
+    """The cards that have every word of q somewhere, in any order. '#12' is card 12 only; '12' also finds it."""
+    n = re.fullmatch(r"(#?)\s*(\d+)", q.strip())
+    if n and n[1]:
+        return [c for c in cards if str(c["id"]) == n[2]]
+    words = {w for w in map(mctrade_sync.name_key.__wrapped__, q.split()) if w}
+
+    def hit(c):
+        t = _search_text(c, metas.get(c["id"]) or {})
+        return all(w in t for w in words)
+
+    return [c for c in cards if (n and str(c["id"]) == n[2]) or hit(c)]
+
+
 @router.get("/api/cards")
-def cards(request: Request, status: str | None = None, batch: str | None = None, archived: bool = False):
+def cards(request: Request, status: str | None = None, batch: str | None = None, archived: bool = False, q: str = ""):
     if status not in (None, "", "pending", "approved", "rejected"):
         return JSONResponse(
             {"error": "status must be pending, approved, rejected, or empty (all).", "need": "bad_status"}, 422
@@ -5023,7 +5050,7 @@ def cards(request: Request, status: str | None = None, batch: str | None = None,
     if not _LIST_SEM.acquire(timeout=30):
         return JSONResponse({"error": "The server is busy. Try again in a moment.", "need": "busy"}, 503)
     try:
-        return _cards(request, status, batch, archived)
+        return _cards(request, status, batch, archived, q)
     finally:
         _LIST_SEM.release()
 
@@ -5031,7 +5058,7 @@ def cards(request: Request, status: str | None = None, batch: str | None = None,
 _LIST_SEM = threading.BoundedSemaphore(int(os.environ.get("GAC_LIST_PARALLEL", "3")))
 
 
-def _cards(request, status, batch, archived):
+def _cards(request, status, batch, archived, q=""):
     cs, metas = _active(include_archived=archived)
     u_ = getattr(request.state, "user", None)
     vis = visible_ids(u_)
@@ -5054,6 +5081,8 @@ def _cards(request, status, batch, archived):
         sel = [c for c in sel if (metas.get(c["id"]) or {}).get("needs_admin")]  # v0.4.6 #3
     if archived:
         sel = [c for c in sel if (metas.get(c["id"]) or {}).get("archived")]  # round 16 (skeptic r15 M1): BEFORE paging
+    if q.strip():
+        sel = _search(sel, metas, q)
     names = _name_index(cs)
     # round 15 (skeptic): optional pagination. Default page size 200 when listing ALL batches (the one-batch path is small).
     # The queue always asks with ?batch=, so it never paginates. ?limit=&offset= is for the rare "All batches" and scripts.
@@ -5071,6 +5100,13 @@ def _cards(request, status, batch, archived):
         lim = min(lim, 500)
         sel = sel[off : off + lim]
     out = [enrich(c, cs, metas, names=names, vis=vis) for c in sel]
+    sent = sent_ids()
+    for c, o in zip(sel, out):
+        m = metas.get(c["id"]) or {}
+        # like the export page: a CSV is no MC Trade file, and a card changed since its file must go into another one
+        o["in_mctrade_file"] = c["id"] in sent and not m.get("reexport")
+        if batch:  # the page has the whole batch and searches it by itself
+            o["search"] = _search_text(c, m)
     if lim > 0:
         r = JSONResponse(out)
         r.headers["X-Total"] = str(total)
