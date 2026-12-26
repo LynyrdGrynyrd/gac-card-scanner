@@ -190,7 +190,7 @@ async function loadAdmin() {
         $("#sCrm").innerHTML =
           (c.real
             ? `<span class="chip ok">Real contacts</span> ` + esc(c.source)
-            : `<span class="chip low">SAMPLE data</span> Test contacts only. No Profile IDs.`) +
+            : `<span class="chip low">SAMPLE data</span> ` + esc(c.source)) +
           (c.last_change
             ? ` · changed by <b>${esc(c.last_change.by)}</b>, ${esc(c.last_change.at)}. Ask them before replacing it.`
             : "");

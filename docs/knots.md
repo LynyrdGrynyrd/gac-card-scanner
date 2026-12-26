@@ -74,7 +74,8 @@ None.
 - `ui._s` (the plural helper) has no test: a deliberately broken plural passed all unit tests.
 - `ui/toast.js` imports `header.js`, another upward import in the browser code; it causes no failure today.
 - `mctrade-dryrun/dryrun.py:36` keeps its own name rule (`nname`). The dry run is a stand-alone tool that does not import
-  the app, so it was left as it is.
+  the app, so it was left as it is. Changed since (2026-12): it uses the app's name and nickname rule, because its own one
+  dropped every letter outside a-z and answered differently from the review page.
 
 ## Next run
 No knot was rolled back, so nothing restarts. What is left waits on you: 9 when the parser and OCR freeze ends, 8 if the

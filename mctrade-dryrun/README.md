@@ -33,10 +33,10 @@ Output goes to `mctrade-dryrun/out/<date_time>/`:
 - `match_report.xlsx` / `.md`: one row per card: **UPDATE** (with old → new values), **CREATE** (with the organization link), or **NEEDS REVIEW** (with the reason). Review rows are left out of every import file.
 
 ## How a card is decided
-- **UPDATE**: one MC Trade individual has the same email, or the same first+last name (nicknames allowed) plus the same organization or phone, and it is active, and the reviewer didn't choose "create new". Only changed fields are filled.
+- **UPDATE**: one MC Trade individual has the same email, or the same first+last name plus the same organization or phone, and it is active, and the reviewer didn't choose "create new". Only changed fields are filled.
 - **CREATE**: no individual matches. The employer is linked using MC Trade's own spelling, or added to the New organizations sheet.
-- **NEEDS REVIEW**: FIX FIRST data problems (blank first/last name, invalid email, phone under 10 digits, HTML or formula-like text); the scanner flagged the card ("approved anyway"); two MC Trade profiles share the email; a name-only match (namesake or job change; MC Trade's importer would flag it too); same person but a different email; an inactive profile; the reviewer's choice contradicts the data; two cards in the file share an email or the same name + company (MC Trade does not de-duplicate inside a file); no email or phone.
+- **NEEDS REVIEW**: FIX FIRST data problems (blank first/last name, invalid email, phone under 10 digits, HTML or formula-like text); the scanner flagged the card ("approved anyway"); two MC Trade profiles share the email; a name-only match (namesake or job change; MC Trade's importer would flag it too); another form of the first name (Bob / Robert) or a similar spelling, without the same email; same person but a different email; an inactive profile; the reviewer's choice contradicts the data; two cards in the file share an email or the same name + company (MC Trade does not de-duplicate inside a file); no email or phone.
 
 **Do not upload the scanner's own "MC Trade import (Excel)" file directly.** Run it through `dryrun.py` and upload the files in `upload/`.
 
-Needs only Python 3 + openpyxl (already in the scanner's `.venv`).
+Needs Python 3 + openpyxl (already in the scanner's `.venv`) and the scanner's folder around it: names are compared by the scanner's own rule (`app/mctrade_sync.py`), so accents, hyphens and nicknames count the same in both. It is stricter than **Look up in MC Trade** in the scanner: it holds a nickname match back (NEEDS REVIEW), while the scanner only shows it as a hint on the review page.

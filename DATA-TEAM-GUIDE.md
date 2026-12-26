@@ -68,7 +68,7 @@ Two kinds of possible duplicate, both with plain choices:
 
 Exports are **blocked** while two cards in the same export look like the same person, so a person can't be imported twice.
 
-> Until MemberClicks API access is set up, "already in MC Trade" is checked against a **sample** list (data/existing_contacts.csv). Replace it with a real export of MC Trade contacts (same columns) for useful matches.
+> "Already in MC Trade" is checked against a file. Until an admin uploads GAC's real contacts (**Admin → Settings → Contacts file**), it is a **sample** list of 5 made-up people, and no Profile IDs are filled in.
 
 ## 6. Undo and changing decisions
 - **Undo** (button in the top bar, the *Undo* link in the confirmation message, or **U**) reverses your most recent action: an approval, rejection, edit, merge, bulk action or archive. Press it again to go further back. It works for your own actions from the last 24 hours.

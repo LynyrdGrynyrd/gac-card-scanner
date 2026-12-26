@@ -21,33 +21,16 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+if "app" not in sys.modules:  # run from a terminal; inside the scanner the package is loaded already
+    sys.path.insert(0, os.path.dirname(HERE))
+from app.mctrade_sync import name_key, same_first  # the scanner's own rule for "same name", nicknames included
+
 DEFAULT_CRM = os.path.join(HERE, "sample-data", "SAMPLE-FAKE_mctrade_profiles_export.csv")
 DEC_FILL = {
     "UPDATE": PatternFill("solid", fgColor="DDEBF7"),
     "CREATE": PatternFill("solid", fgColor="D9EAD3"),
     "NEEDS REVIEW": PatternFill("solid", fgColor="FCE4D6"),
 }
-NICK = [
-    {"robert", "bob", "rob", "bobby"},
-    {"william", "bill", "will", "billy"},
-    {"james", "jim", "jimmy", "jamie"},
-    {"anthony", "tony"},
-    {"michael", "mike"},
-    {"christopher", "chris"},
-    {"katherine", "kathryn", "katie", "kate", "kathy"},
-    {"elizabeth", "liz", "beth", "betsy"},
-    {"daniel", "dan", "danny"},
-    {"thomas", "tom", "tommy"},
-    {"richard", "rick", "dick", "rich"},
-    {"jennifer", "jen", "jenny"},
-    {"joseph", "joe", "joey"},
-    {"margaret", "maggie", "peggy", "meg"},
-    {"steven", "stephen", "steve"},
-    {"samantha", "sam"},
-    {"samuel", "sam"},
-    {"patricia", "pat", "patty", "trish"},
-    {"deborah", "debbie", "deb"},
-]
 ORG_SUFFIX = r"\b(llc|inc|incorporated|co|company|corp|corporation|ltd|group|the|pllc|pc|lp|llp)\b"
 
 
@@ -61,7 +44,7 @@ def digits(s):
 
 
 def nname(s):
-    return " ".join(re.sub(r"[^a-z ]", " ", low(s)).split())
+    return name_key(s).replace(" ", "")  # 'Smith-Jones' = 'Smith Jones'
 
 
 def norg(s):
@@ -70,11 +53,6 @@ def norg(s):
 
 def ratio(a, b):
     return SequenceMatcher(None, a, b).ratio() if a and b else 0.0
-
-
-def same_first(a, b):
-    a, b = nname(a), nname(b)
-    return a == b or any(a in g and b in g for g in NICK)
 
 
 def truthy(v):
@@ -366,10 +344,13 @@ def decide(c, people, orgs):
             s += 0.6
             why.append("email exact")
         lastok = nname(p["last_name"]) == nname(last) and last
-        if lastok and same_first(p["first_name"], first):
+        if lastok and nname(p["first_name"]) == nname(first):
             s += 0.3
             why.append("first+last name")
-        elif lastok or ratio(nname(p["first_name"] + " " + p["last_name"]), nname(first + " " + last)) > 0.88:
+        elif lastok and same_first(p["first_name"], first):
+            s += 0.3
+            why.append("nickname")  # a person must say (NEEDS REVIEW), as in the scanner: Bob may be Robert's son
+        elif lastok or ratio(name_key(p["first_name"] + " " + p["last_name"]), name_key(first + " " + last)) > 0.88:
             s += 0.15
             why.append("similar name")
         orgsim = ratio(norg(p["related_name"]), co)
@@ -448,9 +429,10 @@ def decide(c, people, orgs):
                 for x in cands[:3]
             )
         )
-        reasons.append(
-            "MC Trade's own import duplicate checker matches on First + Last name, so it would flag this row too"
-        )
+        if any("first+last name" in x["why"] for x in cands):  # not for Bob / Robert or a similar spelling
+            reasons.append(
+                "MC Trade's own import duplicate checker matches on First + Last name, so it would flag this row too"
+            )
     else:
         if c["action"] == "update existing":
             dec = "NEEDS REVIEW"
@@ -611,7 +593,7 @@ def main(argv=None):
             seen.setdefault(low(e), r)
     seen_n = {}
     for r in res:
-        key = (low(r["c"]["first_name"]), low(r["c"]["last_name"]), norg(r["c"]["company"]))
+        key = (nname(r["c"]["first_name"]), nname(r["c"]["last_name"]), norg(r["c"]["company"]))
         if not key[1]:
             continue
         if key in seen_n and not any("in this export" in x for x in r["reasons"]):

@@ -1699,7 +1699,12 @@ def is_true_duplicate(x, m, om, f):
     return any(w.startswith("name~") for w in why) or not _nm(f) or not (x.get("name") or "").strip()
 
 
-WHY = {"email exact": "same email", "phone exact": "same phone", "same photo": "same photo uploaded"}
+WHY = {
+    "email exact": "same email",
+    "phone exact": "same phone",
+    "same photo": "same photo uploaded",
+    "nickname": "same last name, another form of the first name",
+}
 
 
 def _why_text(w):

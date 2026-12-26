@@ -335,7 +335,7 @@ def _check_contacts(data, ext):
         raise ValueError("The file could not be read as an MC Trade contacts export.")
     finally:
         os.unlink(tmp)
-    if is_sample or crm_source.looks_like_sample(rows, data):
+    if is_sample or crm_source.looks_like_sample(rows):
         raise ValueError(
             "This is the scanner's own SAMPLE contacts file (fake test people, Profile IDs 1001-1005), not GAC's real MC Trade export."
         )

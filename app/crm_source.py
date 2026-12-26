@@ -89,46 +89,33 @@ def dr_has_first(path, dr):
     return all(any(a.lower() in low for a in dr.ALIASES[k]) for k in ("profile_id", "first_name", "last_name", "email"))
 
 
-def _sample_fp():
-    """Fingerprint of the app's own SAMPLE contacts (data/existing_contacts.csv): file hash, IDs and emails."""
-    import hashlib
-
-    try:
-        raw = open(SAMPLE, "rb").read()
-        rows = list(csv.DictReader(io.StringIO(raw.decode("utf-8-sig"))))
-    except Exception:
-        return "", set(), set()
-    return (
-        hashlib.sha256(raw).hexdigest(),
-        {str(r["profile_id"]).strip() for r in rows},
-        {(r.get("email") or "").strip().lower() for r in rows if r.get("email")},
-    )
+# The five made-up people of the shipped data/existing_contacts.csv: email -> Profile ID. Written down here, not read from
+# that file: the guides once said to replace it with the real export, and then every real contact counted as sample data,
+# so the upload in Admin was refused or kept nobody (audit 2026-12).
+SAMPLE_PEOPLE = {
+    "mdelgado@summitvalleybank.com": "1001",
+    "jokafor@cftire.com": "1002",
+    "linda@akronriverfront.com": "1003",
+    "rhughes@hugheslaw.com": "1004",
+    "sarah.whitman@plcg.net": "1005",
+}
 
 
-SAMPLE_IDS_FIXED = {"1001", "1002", "1003", "1004", "1005"}
+def _email(r):
+    return (r.get("email") or "").strip().lower()
 
 
-def looks_like_sample(rows, data=b""):
+def looks_like_sample(rows):
     """manager-r8 H-r8-1, round 9 (manager-r9 M-r9-1, mctrade-r6 F2): the app's own SAMPLE file (or a copy / re-save
     of it) must never count as GAC's real export, but one ID or one email in common must not refuse a real file.
-    True when the bytes are the sample file, or 3+ rows carry a sample (Profile ID, email) pair together."""
-    import hashlib
-
-    h, ids, ems = _sample_fp()
-    ids = ids | SAMPLE_IDS_FIXED
-    if data and h and hashlib.sha256(data).hexdigest() == h:
-        return True
-    pairs = sum(
-        1 for r in rows if str(r.get("profile_id", "")).strip() in ids and (r.get("email") or "").strip().lower() in ems
-    )
-    return pairs >= 3
+    True when 3+ rows carry a sample (Profile ID, email) pair together."""
+    return sum(SAMPLE_PEOPLE.get(_email(r)) == str(r.get("profile_id", "")).strip() for r in rows) >= 3
 
 
 def skip_sample_rows(rows):
-    """Round 9: rows that carry one of the SAMPLE file's emails are skipped one by one (never matched or given a
+    """Round 9: rows that carry one of the SAMPLE people's emails are skipped one by one (never matched or given a
     Profile ID); the rest of the file is used. -> (kept_rows, skipped_count)."""
-    _, _, ems = _sample_fp()
-    kept = [r for r in rows if (r.get("email") or "").strip().lower() not in ems]
+    kept = [r for r in rows if _email(r) not in SAMPLE_PEOPLE]
     return kept, len(rows) - len(kept)
 
 
@@ -170,11 +157,24 @@ def real():
         return _cache["rows"]
 
 
+_hints = {"key": None, "rows": []}
+
+
 def sample_rows():
-    if not os.path.isfile(SAMPLE):
+    """The practice contacts in data/existing_contacts.csv, read again only when the file changes. Whatever somebody put
+    there instead stays a hint and never gives a Profile ID (info() says so); a file that can't be read gives no hints."""
+    try:
+        key = (SAMPLE, os.path.getmtime(SAMPLE))
+    except OSError:
         return []  # round 10: a fresh install without the sample file still works
-    with open(SAMPLE, encoding="utf-8", newline="") as fh:
-        return list(csv.DictReader(fh))
+    with _lock:
+        if _hints["key"] != key:
+            try:
+                rows = parse(SAMPLE)[0]
+            except Exception:
+                rows = []
+            _hints.update(key=key, rows=rows)
+        return _hints["rows"]
 
 
 def rows_for_hints():
@@ -210,7 +210,12 @@ def info():
     p = uploaded_path()
     r = real()
     ld = loader() if r is not None else ""
-    if r is None:
+    if r is None and sample_rows() and not looks_like_sample(sample_rows()):
+        source = (
+            f"data/existing_contacts.csv ({len(sample_rows())} people): used for hints only, no Profile IDs. "
+            "Upload the contacts export in Admin > Settings instead"
+        )
+    elif r is None:
         source = "Test data (5 fake contacts): no real MC Trade contacts file, so no Profile IDs"
     elif ld:
         source = f"GAC's MC Trade contacts export ({os.path.basename(p)}, {len(r)} people, {ld})"

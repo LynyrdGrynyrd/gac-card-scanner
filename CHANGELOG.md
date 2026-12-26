@@ -123,6 +123,12 @@
 - **Contact QR codes no longer remove printed phone numbers and emails.** The code's values come first and the printed ones stay; if they disagree, the field shows "Check". A company's own QR code no longer replaces the person's name.
 - Websites with unusual endings (such as .jobs) are kept and show "Check".
 
+### Comparing cards with the MC Trade contacts
+- **The contacts upload in Admin works whatever is in `data/existing_contacts.csv`.** Three guides said to replace that file with MC Trade's export. After that the scanner took your real contacts for its own practice people: it refused the upload or kept nobody, and never filled in a Profile ID. The scanner now knows its five practice contacts by who they are. A file you put in that place is used for hints only, and Settings says so. The guides now send you to **Admin → Settings → Upload contacts file**.
+- **The review page notices nicknames.** Bob Smith on a card and Robert Smith in MC Trade, at a similar company or with the same phone number, now shows "May already be in MC Trade" even when the email is new. It is only a hint: you decide, and no Profile ID is filled in because of it.
+- **Colleagues who share the office's main phone line are no longer shown as already in MC Trade.** If the names are clearly different people, the shared number alone does not count. Names that are hard to read are still shown.
+- The MC Trade dry run (`mctrade-dryrun/dryrun.py`) compares names the way the scanner does: José and Jose are the same name, and names in Chinese or Cyrillic are compared properly. A nickname without the same email is now NEEDS REVIEW, not an update, and the report says MC Trade's own import would catch a double only when the first and last name are the same.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
