@@ -1,6 +1,6 @@
 # Card Scanner: developer handoff
-For a developer picking this up later. User-facing docs: QUICKSTART.md, DATA-TEAM-GUIDE.md (and PILOT-PLAN.md, not in the public repo). Research: RESEARCH.md. Accuracy history: ITERATIONS.md (not in the public repo). Code audit and its follow-up: docs/AUDIT-2026-10-15.md, CHANGELOG.md.
-> **Public repository note:** internal pilot material referenced below is **not in this repository** because it contains real or internal data: `PILOT-PLAN.md`, `ITERATIONS.md`, the browser end-to-end suite and its helpers (`qa/e2e_ui.py`, `qa/e2e_r2.py`, `qa/reset_demo.sh`), qa/ reports and screenshots (`shots/`), `audits/*.md` (only `audits/scripts/` is public), `qa/ROUND2-FIXES.md`, pilot.pdf, training/, bench/real and MC Trade docs snapshots. What is here: all application code, `tests/unit` (pytest), the synthetic accuracy sets (`tests/eval.py`, `bench/eval_bench.py` + `tests/synth2`), `qa/fixtures`, `qa/seed_demo.py`, `qa/fake_vlm.py` and `audits/scripts/`.
+For a developer picking this up later. User-facing docs: QUICKSTART.md, DATA-TEAM-GUIDE.md, docs/GO-LIVE-CHECKLIST.md and the in-app Help. Decisions by the owner: DECISIONS.md. Research: RESEARCH.md. Code audit and its follow-up: docs/AUDIT-2026-10-15.md, CHANGELOG.md.
+> **Public repository note:** some documents name files that are **not in this repository** because they hold real or internal data: `PILOT-PLAN.md`, `ITERATIONS.md` (accuracy history), `training/` (sources of the in-app help), `bench/real`, the reports under `qa/` and `audits/*.md`, and copies of MC Trade's help pages. Everything needed to run, test and build the app is here.
 
 ## What it is
 A local, CPU-only FastAPI app: card photo → QR/vCard decode + OCR → rule parser → **human review** (/ui) → CSV / vCard / MC Trade-style Excel. There is no MC Trade sync and no live API code: `app/mctrade_sync.py` only compares cards with the contacts file. Single SQLite DB, single process.
@@ -33,7 +33,7 @@ flowchart LR
 - `cards` (store.py): id, created, status pending/approved/rejected, engine, raw_text, fields JSON, image filename ('' after retention), reviewer (initials), note, decided.
 - `card_meta`: batch, batch_label, filename, sha256, archived, dup_resolution (`keep_both` / `merged_into:N`), crm_action (`update_existing`/`create_new`), exported (first export ts), field_sources JSON (`qr`/`ocr`/`edited:XX`), image_deleted.
 - `card_history`: per-card audit (scanned, edited with from/to, decision with override reason, merged_from, mc_trade_choice, duplicate_kept_both, archived, exported, undo, photo_deleted).
-- `actions`: undo stack: full row snapshots of `cards` + `card_meta` before each change; undo restores them (24 h, own actions only).
+- `actions`: undo stack: full row snapshots of `cards` + `card_meta` before each change; undo restores them (`UNDO_WINDOW`, default 2 h, `GAC_UNDO_MINUTES`; own actions since the current sign-in, in the current batch, not once a card was exported).
 - `exports`: who/when/kind/filter/count/filename/card_ids + stored copy in `data/exports/`.
 - `users`, `sessions`, `settings` (image_retention_days, export_retention_days, retention_enabled), `auth_log`.
 - **Version:** `PRAGMA user_version` = the number of entries in `STEPS` (store.py). At start, the missing steps run in one transaction (0 = made by v0.4.15 or older). If that changes more than the number, the database from before is kept next to it as `cards.db.before-upgrade` for 30 days, or until a card is deleted on request; it is not in the backups. A database with a higher number than the app knows is refused at start. v0.4.15 and older don't look at the number. To go back to an older version: close the scanner, delete `cards.db`, `cards.db-wal` and `cards.db-shm`, rename the copy to `cards.db` (work done since the upgrade is lost).
@@ -41,10 +41,11 @@ flowchart LR
 ### Key rules (server-enforced; the UI only mirrors them)
 - Every request except `/login`, `/setup`, `/static/*`, `/api/auth/*`, `/health`, `/privacy` needs a session. `/api/scan` is open **from loopback only** (scripts/benchmarks on the same machine; not behind a proxy, see `GAC_ALLOWED_HOSTS`). It knows no person, so its cards have no batch and only admins see them; it is off in the public demo.
 - Reviewer identity = signed-in user's initials (client-supplied reviewer is ignored).
-- Approve requires `validate()` to pass or an `override_reason`; re-deciding needs `confirm_redecide`; approve is refused if an approved card is the same person (unless keep_both) or a CRM match has no `crm_action`.
+- Approve requires `validate()` to pass or an `override_reason`. `hard_errors()` (blank first name, impossible email or phone, HTML or formula text, garbled values) can't be overridden: the field must be fixed, or an admin confirms a garbled one with a reason. Re-deciding needs `confirm_redecide`; approve is refused if an approved card is the same person (unless keep_both) or a CRM match has no `crm_action`.
 - Exports return 409 while the export set contains unresolved in-set duplicates.
 - A card value sent to save, validate or merge is at most 1,000 characters (`ui.FIELD_MAX`, checked in `fields_shape_problem`), a list at most 50 entries (`ui.LIST_MAX`), a note at most 5,000 characters (`ui.NOTE_MAX`); more gets a 422. The one-value form inputs carry the same `maxlength`; emails, phones and social hold several values in one box, so only the server limits those.
 - Legacy URLs: `/`, `/queue`, `/card/{id}`, `/export.*` redirect to `/ui`; `POST /card/{id}` returns 410; `POST /scan` → /ui.
+- The browser signs a person out after 30 minutes without a click (`GAC_IDLE_MINUTES`, `auth.idle_minutes`; not during uploads). On the server a session slides by 12 h and ends 7 days after sign-in at the latest (`SESSION_HOURS`, `GAC_SESSION_MAX_HOURS`).
 
 ## Run
 ```bash
@@ -73,14 +74,14 @@ Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hyb
 .venv/bin/python -m pytest -q tests/unit                                    # ~5 min; all data goes to a temp folder
 .venv/bin/python tests/gen_cards.py && .venv/bin/python tests/eval.py       # parser accuracy (synthetic)
 .venv/bin/python bench/eval_bench.py tests/synth2_gt.json tests/synth2      # full pipeline on synth2 (~4 min)
-# not in the public repo (pilot only):
-qa/reset_demo.sh                       # WIPES data/cards.db, uploads, exports; restarts server on 8765
-.venv/bin/python qa/e2e_ui.py          # playwright, ~2 min, 47 checks; writes shots/*.png
-.venv/bin/python bench/eval_bench.py bench/real_gt.json bench/real   # real-card benchmark (see ITERATIONS.md)
+.venv/bin/python -m pytest -q tests/api                                     # Schemathesis fuzzing of the HTTP API (no 5xx), in-process
+.venv/bin/python -m playwright install chromium                             # once, for the next line
+.venv/bin/python -m pytest -q tests/e2e                                     # Playwright browser flows; starts its own scanner on a free port
 ```
-CI (`.github/workflows/ci.yml`) runs the unit tests on Ubuntu, Windows and macOS, a backup and restore in the real container (`tests/docker_restore.sh`), ruff, pip-audit on `requirements.lock.txt` and the two synthetic accuracy gates.
-The (pilot-only) e2e covers: first-run setup, weak password, roles, sign-in/out, temp-password change, legacy redirects, keyboard reachability, upload of 13 cards (incl. a QR vCard card) + 4 bad files, responsiveness during OCR, batch persistence, filters/search/refresh, QR per-field badges, edit badge, undo (key + button), validation block, MC Trade choice, re-decide warning, merge, bulk skip report, not-yet-exported, export history + re-download, CSV reviewer column, audit log, retention delete, privacy page, phone layout, archive + undo, no JS errors.
-Playwright needs `pip install playwright && python -m playwright install chromium` (dev only, not in requirements.txt).
+CI (`.github/workflows/ci.yml`) runs, on every pull request: the unit tests and a launcher smoke test on Ubuntu, Windows and macOS; the API fuzzing; the browser tests; a backup and restore in the real container (`tests/docker_restore.sh`); ruff (lint and format); pip-audit on `requirements.lock.txt`; and the two synthetic accuracy gates (`tests/eval.py --min 108`, `bench/eval_bench.py … --min-overall 96`). `tests/unit/README.md` says which file tests which feature.
+The real-card benchmark (`bench/eval_bench.py <set>/gt.json <set>`) needs real cards, which are never in the repository: build a set from a scanner's own database with `bench/extract_eval_set.py`.
+
+After a change to `help.html` or `help-admin.html`, make the two printable guides again: `python scripts/build_help_pdf.py` (needs the Playwright Chromium).
 
 ## Packaging
 Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see README "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker, the Space and start.command / start.bat all install it.
@@ -91,10 +92,10 @@ Staff get the desktop installers from GitHub Releases (`.github/workflows/releas
 3. **Duplicate check vs MC Trade uses a file.** Until an admin uploads an MC Trade export (Admin → Settings → Contacts file, `app/crm_source.py`), it is the bundled sample (`data/existing_contacts.csv`) and no Profile IDs are assigned. The read-only API search is still to do (RESEARCH.md §2, `mctrade_sync.py`).
 4. **Excel column names are unverified** against GAC's Import Profiles template. Upload the real template (Admin → Settings → Import template; stored as `mctrade_template.xlsx` in the data folder) and its header row is used exactly. Non-template data goes to the companion `…-extra-columns.csv`.
 5. **Accuracy:** ~85% field accuracy rules-only on 26 real cards, ~93% with the AI double-check (Qwen3-VL-4B, Apache-2.0: 241–242/260 = 92.7–93.1%; see ITERATIONS.md iteration 10 and OSS-SURVEY.md) (synthetic cards 97–100%) (ITERATIONS.md). Human review stays mandatory.
-6. Undo covers card changes only (not exports, user admin, or retention deletions); 24 h window; per user.
+6. Undo covers card changes only (not exports, user admin, or retention deletions): your own changes since you signed in, up to 2 hours back.
 7. Retention deletes photos and export copies, not the typed contact data (by design; archive handles that). For a removal request an admin uses **Delete permanently** on the card (`POST /api/admin/cards/{id}/delete`; audited, see the audit round below).
 8. The Windows and macOS desktop apps are built and smoke-tested (bundle, installer/DMG) by the release workflow, and CI runs the unit tests and a from-source launcher smoke test on Windows and macOS. The Docker images, `start.bat` and `start.command` are **not** exercised by CI: try them by hand after changing them.
-9. iOS Safari has no folder picker; phones need the HTTPS mode for camera capture on the LAN.
+9. Choosing a whole folder works on iPhones and iPads only from iOS 18.4; on older ones choose the photos. The phone page (Scan with phone) needs no HTTPS: it opens the phone's own camera app over plain http (docs/PHONE-MODE.md).
 10. Browser support tested: Chromium (desktop + mobile emulation). Spot-check Safari/Edge before the pilot.
 
 ## AI double-check (vision model): Qwen3-VL-4B (Apache-2.0) by default since iteration 10
@@ -107,20 +108,20 @@ Staff get the desktop installers from GitHub Releases (`.github/workflows/releas
   - **Unsaved typing:** the review page mirrors unsaved typing to `POST /api/cards/{id}/draft` ~0.4 s after the last key (before, only an idle sign-out did), because the server applies the reading only when no draft exists. A failed mirror or clear is retried once after 2 s with the values of that moment. The open card reloads when the AI finishes (unsaved typing is kept).
   - `AI_MAX_WAIT` (default **14400 s**, was 1800): a background read queued longer than this is skipped and the card keeps its scanned values. A 38-card stack needs ~1 h 45 min on the office laptop (about 3 min per card), so 30 minutes skipped most of it.
   - Known limits: a card that came with a back photo (phone mode) is not auto-filled (`back_added` in its history), it gets suggestions; a filled value is changed by editing it; editing one name part leaves the "name" flag while the other part is still the AI's; with `OCR_CHILD=0` the re-read runs in the web process; a cancelled check still writes its `ai_checked` history row.
-- Toggle: Admin → Settings → "AI double-check" (`ai_check_enabled`). Status: `GET /api/ai/status`. Manual: `POST /api/cards/{id}/ai-check`.
-- Start the model (optional; scanning works without it): run `./start-ai-checker.command`, or from `/workspace/models`:
-  `./start-ai-checker.command` → `llama-server -m Qwen3VL-4B-Instruct-Q4_K_M.gguf --mmproj mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf -c 2048 -np 1 --cache-ram 0 --no-slots -t 8 --host 127.0.0.1 --port 8090 --image-max-tokens 768` (`--cache-ram 0` matters: without it llama.cpp keeps up to 8 GB of prompt cache and was OOM-killed on a 16 GB machine) (Qwen3-VL-4B-Instruct, Apache-2.0, ~3 GB RAM, ~24 s/card; output constrained by the JSON schema in app/vlm.py). Fallback only: `GAC_VLM=qwen25-3b ./start-ai-checker.command` (Qwen2.5-VL-3B, Qwen Research License = non-commercial).
-  The model files (~3 GB) are NOT in the pilot zip. Copy them into a `models/` folder next to the app. Expect about 20–60 s per card on CPU.
+- Toggle: Admin → Settings → "AI check on" (`ai_check_enabled`). Status: `GET /api/ai/status`. Manual: `POST /api/cards/{id}/ai-check`.
+- Start the model (optional; scanning works without it): run `./start-ai-checker.command`, which does this in the `models/` folder next to the app (or in `GAC_MODELS`):
+  `./start-ai-checker.command` → `llama-server -m Qwen3VL-4B-Instruct-Q4_K_M.gguf --mmproj mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf -c 2048 -np 1 --cache-ram 0 --no-slots -t 8 --host 127.0.0.1 --port 8090 --image-max-tokens 768` (`--cache-ram 0` matters: without it llama.cpp keeps up to 8 GB of prompt cache and was OOM-killed on a 16 GB machine) (Qwen3-VL-4B-Instruct, Apache-2.0, ~3 GB RAM; output constrained by the JSON schema in app/vlm.py). Fallback only: `GAC_VLM=qwen25-3b ./start-ai-checker.command` (Qwen2.5-VL-3B, Qwen Research License = non-commercial).
+  The model files (~3 GB) are NOT in the pilot zip. Copy them into a `models/` folder next to the app. Expect about 3 minutes per card on an office laptop's CPU (DECISIONS.md).
 - Desktop app: Admin → Settings → AI helper downloads a pinned llama.cpp build and the model (pinned Hugging Face revision, SHA-256 checked) and runs `llama-server ... -c 4096 -np 1 --cache-ram 0 --no-slots --api-key-file <data>/ai-helper/api-key` (`app/ai_helper.py`). The key is random and new on every start; `app/vlm.py` sends it as `Authorization: Bearer`. A server started by hand without a key needs nothing (no header is sent unless `VLM_API_KEY` is set or the helper's key file exists).
 
 ## Audit round (2026-10-13): what changed
-Reports: `audits/*.md` (SECURITY, ACCESSIBILITY, PRIVACY, CODE-QUALITY, ACCURACY-PHASE6) and `qa/ROUND2-FIXES.md` are not in the public repo; see `PRIVACY-NOTE.md` and `audits/scripts/`.
+Reports: `audits/*.md` (SECURITY, ACCESSIBILITY, PRIVACY, CODE-QUALITY, ACCURACY-PHASE6) are not in the public repo; see `PRIVACY-NOTE.md` and `audits/scripts/`.
 - Security: CSP and security headers, Origin-based CSRF check, 26 MB body limit, decompression-bomb and format-spoof guards, safe `?next=`, other sessions revoked on password change, `/docs` off.
 - Reliability: every accepted upload waits as files in `data/inbox/` (`<job>.bin`/`.pdf`/`.back` = what was sent, `.json` = how to read it, `.reading` = being read now, `.failed` = couldn't be read, kept 24 h for "Try again": `POST /api/jobs/{id}/retry`, on the phone page `POST /m/api/jobs/{id}/retry`; "Delete permanently" removes the kept copy and the card's own unfinished upload too) until it is a card; job results in `data/jobs_done/` (24 h). `card_meta.job_id` (unique) = the upload a card came from, written in the same transaction as the card, so an upload read twice makes one card.
   - Normal stop (`ui.stop_reading`, from the lifespan and from the launcher's `stop_all`): the read in progress is ended and goes back in line; a PDF goes on with the next page. A reader child that was signalled from outside (Ctrl+C, systemd, shutdown) is run once more, so the file is not blamed for it. Crash: the file being read is read again, and set aside after `MAX_CRASHES` (3).
   - People take turns in the reading line and, page by page, in the PDF line (`ui._ReadLine`).
   - The background workers belong to the process that holds `data/.workers.lock`; a reopened app asks for the lock every 3 s until the closing one is gone.
   - AI checks that were waiting or running go back in line at the start and wait until the model has loaded (`ui._ai_ready`).
-- Privacy: admin "Delete permanently" (`POST /api/admin/cards/{id}/delete`, secure_delete + VACUUM); undo snapshots cleared after 2 days; orphan photos purged.
+- Privacy: admin "Delete permanently" (`POST /api/admin/cards/{id}/delete`, secure_delete + VACUUM); undo snapshots cleared after 2 days (only while `retention_enabled` is on, like the photos and export copies); orphan photos purged.
 - New modules and endpoints: `app/consistency.py`; `/api/validate`, `/api/cards/{id}/ai-decide`, `/api/cards/{id}/back`; settings `corrections_enabled`; env `VLM_TIMEOUT` (now 240 s), `CORRECTIONS_DIR`, `CONSISTENCY`.
-- Tests: `tests/unit/` (pytest; all data goes to a temporary folder, see conftest.py), `audits/scripts/*` (security probe, axe, load/crash, retention), and the pilot-only `qa/e2e_r2.py` / `qa/e2e_ui.py` (not public; `qa/e2e_ui.py` honours `GAC_BASE`).
+- Tests: `tests/unit/` (pytest; all data goes to a temporary folder, see conftest.py), `tests/api`, `tests/e2e`, and by hand `audits/scripts/*` (security probe, axe, load/crash, retention; the settings each one reads are in its first lines).

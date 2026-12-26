@@ -151,6 +151,17 @@
 - Public demo: photos sent at the same moment no longer get past the card limit, and `/api/scan` is off there.
 - Cards added by a script through `/api/scan` belong to no batch: admins find them under "Earlier cards (no batch)", and reviewers don't see them. This was already so and is now written down.
 
+### Guides and help
+- **The staff guides, the help pages and the printable guides describe the scanner as it is today.** Undo works for your own changes of the last 2 hours since you signed in (some texts said 24 hours), you are signed out after 30 minutes without a click, and the names of buttons, settings and export files match the screen.
+- **The guides now say plainly that a field without a mark can be wrong too.** On sharp photos of real cards, about one unmarked field in six was wrong. Compare every field with the photo, not only the yellow ones.
+- **The two printable guides (PDF) are made again from the help pages.** They still gave old steps for the first MC Trade import.
+- The checklists for the first MC Trade import can be followed as written: create the CardScan-Pilot code first, make one update row for the test, switch updates off again, and don't import the two test rows a second time. Two questions that only a test in MC Trade can answer are marked as open: the member-since date and the link to the employer.
+- The privacy page says how long you can undo a change, and what stays on the computer when an admin switches automatic deletion off.
+- The hint on the AI badge says what the AI does today: it reads every card and fills in the form.
+- **Mac:** the note in the installer and the guides explain the first start on current macOS (System Settings → Privacy & Security → Open Anyway). Right-click → Open no longer works from macOS 15 on.
+- Scanning with a phone is not available when the scanner runs in Docker. The guide described a setup that could not work.
+- The licence notices name every part that ships, including the GPL parts of the Mac app and the name list, and the desktop apps now contain the licence texts of the packages in them.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

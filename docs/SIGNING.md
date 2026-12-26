@@ -1,7 +1,8 @@
 # Code signing & notarization (prep)
 
 Status: **not signed yet** (no certificates configured). Windows installers trigger SmartScreen ("More info → Run anyway");
-macOS DMGs are ad-hoc signed and need right-click → Open. This page lists the options and what each costs.
+macOS DMGs are ad-hoc signed: the first start is blocked and must be allowed in System Settings → Privacy & Security →
+**Open Anyway** (macOS 14 and newer; from macOS 15 on, right-click → Open no longer gets around this). This page lists the options and what each costs.
 
 **Already wired into `.github/workflows/release.yml`** (each step runs only when its secrets exist, so unsigned releases
 keep working until someone sets them up):
@@ -15,7 +16,7 @@ keep working until someone sets them up):
 SignPath Foundation and Azure Artifact Signing need their own GitHub actions; the snippets below are still proposals
 (pin any action you add to a commit SHA, like the others in the workflow).
 
-Helper scripts in this branch (copy to `gac-public/packaging/` with the snippets):
+Helper scripts (already in the repository, used by the workflow):
 - `packaging/macos/sign_notarize.sh` + `packaging/macos/entitlements.plist`: Developer ID sign (hardened runtime), notarize with `notarytool`, staple. No-op without secrets.
 - `packaging/windows/sign.ps1`: `signtool` with a PFX certificate. No-op without secrets.
 
@@ -38,21 +39,34 @@ Conditions (signpath.org/terms.html), checked against this project:
 
 | Condition | This project |
 |---|---|
-| OSI-approved license, no commercial dual-licensing, for all components | ✅ GPL-3.0 (`LICENSE`). Bundled: Tesseract (Apache-2.0), onnxruntime (MIT), RapidOCR/PP-OCR models (Apache-2.0), Python deps (see THIRD-PARTY-NOTICES.md) |
-| No proprietary code (system libraries allowed) | ⚠️ Check: the WebView2 *bootstrapper* (Microsoft, proprietary) is downloaded into the installer; the GAC logo is a trademark (not code). Ask SignPath whether the bootstrapper counts as a system component, or download it at install time instead of bundling. The optional Qwen2.5-VL fallback (research license) is **not** bundled – keep it that way |
+| OSI-approved license, no commercial dual-licensing, for all components | ✅ except for one file. The project is GPL-3.0-or-later (`LICENSE`); Tesseract (Apache-2.0), onnxruntime (MIT), RapidOCR/PP-OCR models (Apache-2.0) and the Python packages have OSI-approved licenses (see THIRD-PARTY-NOTICES.md). The exception is Microsoft's WebView2 bootstrapper in the Windows installer: see the next row |
+| No proprietary code (system libraries allowed) | ⚠️ Open: the WebView2 *bootstrapper* (Microsoft, proprietary) is packed into the Windows installer; the GAC logo is a trademark (not code). Ask SignPath whether the bootstrapper counts as a system component, or download it at install time instead of bundling. The optional Qwen2.5-VL fallback (research license) is **not** bundled – keep it that way |
 | No malware / PUP | ✅ |
 | Actively maintained | ✅ |
-| Already released in the form to be signed | ✅ v0.1.0 installers on GitHub Releases |
+| Already released in the form to be signed | ✅ installers on GitHub Releases since v0.1.0 (0.4.15 at the time of writing) |
 | Functionality described on the download page | ✅ README + release notes; make sure the README says what the app does and links Releases |
-| Signing only binaries built from the repo in CI; public code-signing policy; MFA for all members; roles (authors/reviewers/approvers) | To do: add a "Code signing policy" section to the README (template in SignPath's docs), enable MFA on GitHub for everyone with write access |
+| Signing only binaries built from the repo in CI; public code-signing policy; MFA for all members; roles (authors/reviewers/approvers) | To do before applying: put the section "Code signing policy" below in the README and link it from the release notes, with real names for the roles; enable MFA on GitHub (and later on SignPath) for everyone with write access |
 
 Steps:
-1. Prepare the repo: README "Code signing policy" section (who approves releases, "Free code signing provided by SignPath.io, certificate by SignPath Foundation"), privacy statement link (PRIVACY-NOTE.md), MFA on.
+1. Prepare the repo: the "Code signing policy" section below in the README, MFA on. Add it when you apply, not before: it says that releases are signed by SignPath.
 2. Apply at **https://signpath.org/apply.html** (form: repo URL, license, download URL = GitHub Releases, short description, maintainers).
 3. After approval SignPath creates an organization + project; you get `organization-id`, `project-slug`, a signing policy (`test-signing` first, `release-signing` later), and create a CI user → API token.
 4. Add GitHub secrets: `SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`; variables `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_POLICY_SLUG`.
 5. Configure the artifact configuration in SignPath to sign the `.exe` files inside the PyInstaller folder **and** the Inno Setup installer (two passes, or sign the onedir before Inno and the setup after).
 6. Release-signing requests need manual approval by an approver in SignPath's web UI (by design).
+
+### Text for the README: "Code signing policy"
+SignPath asks for this exact heading, the credit line, the people behind each role and a privacy statement. Fill in the names (a role may be the same person):
+
+> ## Code signing policy
+> Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+>
+> - Committers and reviewers: *(GitHub names of the people who may change the code, or a link to the members page)*
+> - Approvers: *(GitHub names of the people who release a new version; each signed release is approved by hand)*
+>
+> The signed files are built from this repository by GitHub Actions (`.github/workflows/release.yml`).
+>
+> Privacy: cards and contacts stay on the computer the scanner runs on. The scanner contacts other systems only to ask GitHub for the newest version number (an admin can switch this off) and to download the AI helper when an admin asks for it; the Windows installer downloads Microsoft's WebView2 if it is missing. See [PRIVACY-NOTE.md](PRIVACY-NOTE.md).
 
 ## Azure Artifact Signing: setup outline
 1. Paid Azure subscription → register `Microsoft.CodeSigning` → create an Artifact Signing account (Basic, $9.99/mo).
@@ -157,9 +171,10 @@ and after "DMG":
 ```
 
 ### Version file for the update check
-The in-app update check (`app/updates.py`) compares GitHub's latest release tag with the running version. In the
-release workflow, before PyInstaller: `echo "$GAC_VERSION" > VERSION`, and add `("VERSION", ".")` to `datas` in
-`packaging/gac.spec` (or set `GAC_VERSION` in the launcher). Done in the release workflow and spec since v0.2.0. Without it the app reports the version in the repo's VERSION file.
+The in-app update check (`app/updates.py`) compares GitHub's latest release tag with the running version. The
+release workflow and the spec put the VERSION file into the app (since v0.2.0), so there is nothing to do here.
 
 ### Release notes text once signed
-Drop "SmartScreen: More info > Run anyway" / "right-click > Open" from the `gh release create --notes` text for the signed platform.
+Drop "SmartScreen: More info > Run anyway" / "System Settings > Privacy & Security > Open Anyway" from the release notes text
+in `.github/workflows/release.yml` for the signed platform, and the same step from README.md, QUICKSTART.md and, for macOS, the
+READ ME FIRST in `packaging/macos/make_dmg.sh`.

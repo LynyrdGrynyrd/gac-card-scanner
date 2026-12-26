@@ -2,7 +2,7 @@
 Legend: **DOCUMENTED** = exact header in an official MemberClicks page · **API-FIELD** = official API field name, not proven as an import/export header · **UNVERIFIED** = our inference. Source keys (H1, D5 …) are listed in DOCS-NOTES.md §1.
 
 ## A. Upload files written by dryrun.py
-All three upload files (`A_New_organizations`, `B_New_individuals`, `C_Updates_existing`) use **one** column set, in this order, with one sheet and nothing else (MC Trade refuses columns that are not in its template, H1; the admin tester also found that a leading READ ME sheet breaks the import, qa/mctrade-r1.md B1). Defined in `column_map.json` → `template_columns`. With `--template` the real template's header row replaces this list.
+All three upload files (`A_New_organizations`, `B_New_individuals`, `C_Updates_existing`) use **one** column set, in this order, with one sheet and nothing else (MC Trade refuses columns that are not in its template, H1; the admin tester also found that a leading READ ME sheet breaks the import). Defined in `column_map.json` → `template_columns`. With `--template` the real template's header row replaces this list.
 
 | # | Header | Filled for | Status | Source |
 |---|---|---|---|---|

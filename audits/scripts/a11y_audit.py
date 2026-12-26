@@ -1,11 +1,11 @@
 """axe-core (WCAG 2.0/2.1/2.2 A+AA tags) on every screen + keyboard-only walkthrough + XSS render check.
-GAC_BASE=http://localhost:8775 AXE=/workspace/axe/package/axe.min.js python audits/scripts/a11y_audit.py <admin> <pw> <xss_card_id>"""
+GAC_BASE=http://localhost:8775 AXE=<axe.min.js from the npm package axe-core> python audits/scripts/a11y_audit.py <admin> <pw> <xss_card_id>"""
 
 import asyncio, os, sys, json
 from playwright.async_api import async_playwright
 
 B = os.environ.get("GAC_BASE", "http://localhost:8775")
-AXE = open(os.environ.get("AXE", "/workspace/axe/package/axe.min.js")).read()
+AXE = open(os.environ["AXE"]).read()
 OUT = os.environ.get("OUT", "audits/raw/a11y.json")
 ADM, PW, XSS = sys.argv[1], sys.argv[2], int(sys.argv[3])
 TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]

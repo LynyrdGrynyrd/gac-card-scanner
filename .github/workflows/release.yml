@@ -264,8 +264,8 @@ jobs:
           import os, re
           v = os.environ["GITHUB_REF_NAME"].removeprefix("v")
           install = ("Desktop installers. Windows: run GAC-Card-Scanner-Setup-*.exe (SmartScreen: More info > Run anyway). "
-                     "macOS: open the .dmg for your Mac (Apple silicon = arm64, Intel = x86_64), drag to Applications, then "
-                     "right-click > Open the first time. See the README for details. SHA256SUMS.txt lists the file checksums.")
+                     "macOS: open the .dmg for your Mac (Apple silicon = arm64, Intel = x86_64), drag to Applications and open it; the "
+                     "first time macOS stops it, then: System Settings > Privacy & Security > Open Anyway. See the README for details. SHA256SUMS.txt lists the file checksums.")
           try: text = open("CHANGELOG.md", encoding="utf-8").read()
           except OSError: text = ""
           m = re.search(r"^## v?" + re.escape(v) + r"\b[^\n]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)

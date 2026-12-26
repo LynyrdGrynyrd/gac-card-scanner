@@ -264,7 +264,7 @@ function aiHeader(a) {
   el.hidden = false;
   el.textContent = aiWord(a);
   if (!a.enabled) el.title = "AI check is off (Admin → Settings).";
-  else if (a.available) el.title = "AI check is on: unclear cards get a later typo check.";
+  else if (a.available) el.title = "The AI reads every card and fills in the form. Compare with the photo.";
   else el.title = "The AI isn't answering right now. Scanning still works. See Help.";
 }
 async function aiQueueTick() {

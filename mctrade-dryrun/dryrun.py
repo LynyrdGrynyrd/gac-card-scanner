@@ -700,8 +700,8 @@ def main(argv=None):
         f"{len(cards)} approved card(s) from {', '.join(os.path.basename(x) for x in a.export)}; {len(skipped)} non-approved row(s) ignored.",
         f"UPDATE {sum(r['dec'] == 'UPDATE' for r in res)} · CREATE {sum(r['dec'] == 'CREATE' for r in res)} · NEEDS REVIEW {sum(r['dec'] == 'NEEDS REVIEW' for r in res)} (NEEDS REVIEW rows are in NO upload file)",
         "",
-        "UPLOAD ONLY the files in upload/. Each has one sheet and only template columns, because MC Trade refuses columns that are not in its template",
-        "and the scanner's own Excel (READ ME FIRST tab + audit columns) is NOT importable as-is (qa/mctrade-r1.md, B1).",
+        "UPLOAD ONLY the files in upload/. Each has one sheet and only template columns, because MC Trade refuses columns that are not in its template.",
+        "Import EITHER these files OR the scanner's own IMPORT-ME file, never both: the same people would go in twice.",
         ("Column set: copied from the template you supplied: " + os.path.basename(a.template))
         if a.template
         else "Column set: the DEFAULT in column_map.json. Only IndEmail, Email, MemberSince, Category and AffCode1 are documented header text; the rest are inferred. Re-run with --template <GAC template.xlsx> before a real import.",

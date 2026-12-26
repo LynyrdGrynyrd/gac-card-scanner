@@ -102,7 +102,7 @@ async function loadAdmin() {
           );
         if (b.same_disk)
           msgs.push(
-            `<b>Backups are on this computer only.</b> Ask IT to set a backup drive. <details class="more"><summary>More</summary>If this disk fails, the cards and backups are lost together. Backup folder: ${esc(b.dir)}. IT: see the admin guide, section 2.5.</details>`,
+            `<b>Backups are on this computer only.</b> Ask IT to set a backup drive. <details class="more"><summary>More</summary>If this disk fails, the cards and backups are lost together. Backup folder: ${esc(b.dir)}. IT: start the scanner with GAC_BACKUP_DIR set to a folder on another disk (admin Help, section 2, More: backups).</details>`,
           );
         w.hidden = !msgs.length;
         w.innerHTML = msgs.join("<br>");
