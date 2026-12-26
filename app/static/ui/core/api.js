@@ -30,7 +30,7 @@ async function call(u, o = {}) {
   } catch {}
   const av = r.headers.get("X-GAC-Asset"); // round 9: the app was updated while this tab was open
   if (av && ASSET_V && av !== ASSET_V && !$("#verWarn")) {
-    if (!S.dirty && !S.SAVING && !$("#dlg").open && !$$('[aria-busy="true"]').length) {
+    if (!S.dirty && !S.setDirty && !S.SAVING && !$("#dlg").open && !$$('[aria-busy="true"]').length) {
       saveDraft();
       location.reload();
     } // round 11 (newcomer r10): never mid-action
@@ -68,7 +68,7 @@ function handleAuth(status, j) {
   if (status !== 401) return (j && (j.error || j.detail)) || null;
   if (uploadsHeld()) return "Your sign-in expired. Sign in again: the waiting photos upload after that.";
   saveDraft();
-  S.dirty = false;
+  S.dirty = S.setDirty = false; // nothing can be saved any more, so the browser must not ask to stay
   location.href = "/login?out=expired&next=" + encodeURIComponent("/ui" + location.hash);
   return "Please sign in.";
 }

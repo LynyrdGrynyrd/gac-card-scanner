@@ -1,7 +1,7 @@
 # GAC Card Scanner: test tools, FULLY pinned (every transitive package not already in requirements.lock.txt). CI and
 # developers install it TOGETHER with the lock:   pip install -r requirements.lock.txt -r requirements-dev.txt
 # Resolved against the lock for Python 3.12-3.13 on Linux, Windows and macOS (no pin in the lock is changed) with:
-#   uv pip compile <the 5 tools below> -c requirements.lock.txt --universal --python-version 3.12 --annotation-style line
+#   uv pip compile <the 6 tools below> -c requirements.lock.txt --universal --python-version 3.12 --annotation-style line
 # Packages the lock already pins (anyio, click, colorama, h11, idna, packaging, pyyaml, typing-extensions) are not repeated.
 # The test tools
 pytest==9.1.1             # tests/unit, tests/api, tests/e2e
@@ -9,6 +9,7 @@ httpx==0.28.1             # fastapi.testclient
 hypothesis==6.170.11      # tests/unit/test_props_parser.py (also used by schemathesis)
 schemathesis==4.32.5      # tests/api
 playwright==1.64.1        # tests/e2e (then: python -m playwright install chromium)
+axe-playwright-python==0.1.10  # tests/e2e/test_accessibility.py (carries axe-core 4.14.1, so nothing is downloaded in a test)
 # Their dependencies
 certifi==2026.10.23        # via httpcore, httpx, requests
 charset-normalizer==3.5.2  # via requests

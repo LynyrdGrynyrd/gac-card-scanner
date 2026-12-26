@@ -42,3 +42,5 @@ Install the test tools once: `pip install -r requirements.lock.txt -r requiremen
 - **Browser end-to-end (Playwright, Chromium):** `python -m playwright install chromium` once, then
   `python -m pytest -q tests/e2e` (~1 min; needs Tesseract). Starts the real app on a free port with a temp data folder:
   first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors.
+- **Accessibility:** `tests/e2e/test_accessibility.py`: axe-core (WCAG 2.2 A and AA) on the main screens in the light and the
+  dark theme, and keyboard, focus, field errors and sizes; the colours of the theme as pairs: `test_v04_screens.py`

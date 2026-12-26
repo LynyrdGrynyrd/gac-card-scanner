@@ -586,7 +586,7 @@ function recomputeDirty() {
     if (S.dirty && /AI-checked/.test(ab.textContent))
       ab.insertAdjacentHTML(
         "beforeend",
-        '<div id="rAIStale" class="small" style="color:#b45309"><b>This AI result covers the SAVED values only.</b> You have unsaved changes; save, then run the check again if needed.</div>',
+        '<div id="rAIStale" class="small amber"><b>This AI result covers the SAVED values only.</b> You have unsaved changes; save, then run the check again if needed.</div>',
       );
   }
   const b = $("#rDirty");
@@ -1016,21 +1016,20 @@ function histText(h) {
 }
 function showErrors(errs, loud, ovNow) {
   $$("#fields .f").forEach(b => b.classList.remove("err"));
+  $$("#fields [aria-invalid]").forEach(el => {
+    el.removeAttribute("aria-invalid");
+    el.removeAttribute("aria-describedby");
+  });
+  // round 22 (reviewer/newcomer r21): every block message shows ONCE, in ONE box (fields get a red border, no second text).
+  // The field points at its line in that box, so a screen reader says the reason there too.
   if (errs)
     Object.keys(errs).forEach(k => {
       const el = document.getElementById(k === "name" ? "first_name" : k) || $(`[data-extra="${k}"]`);
-      el && el.closest(".f")?.classList.add("err");
+      if (!el) return;
+      el.closest(".f")?.classList.add("err");
+      el.setAttribute("aria-invalid", "true");
+      el.setAttribute("aria-describedby", "err_" + k);
     }); // round 15: every problem field
-  ["first_name", "emails", "phones"].forEach(id =>
-    $("#" + id).setAttribute(
-      "aria-invalid",
-      errs && errs[{first_name: "name", emails: "emails", phones: "phones"}[id]] ? "true" : "false",
-    ),
-  );
-  // round 22 (reviewer/newcomer r21): every block message shows ONCE, in ONE box (fields get a red border, no second text)
-  ["name", "emails", "phones"].forEach(k => {
-    $("#e_" + k).textContent = "";
-  });
   const n = errs ? Object.keys(errs).length : 0;
   // v0.4.5 #7: for a reviewer, each confirmable problem says what to do, on its own line
   const adm_ = S.ME && S.ME.role === "admin",
@@ -1045,7 +1044,7 @@ function showErrors(errs, loud, ovNow) {
         ? `<p class="askadm1"><b>An admin needs to confirm this.</b> Or fix it:</p><ul>`
         : `<b>Fix before approving:</b><ul>`) +
       `${Object.entries(errs)
-        .map(([k, m]) => `<li data-err="${esc(k)}">${esc(m)}</li>`)
+        .map(([k, m]) => `<li id="err_${esc(k)}" data-err="${esc(k)}">${esc(m)}</li>`)
         .join("")}</ul>` +
       (askN
         ? `<p class="small askadm">${na_ ? `<span id="naDone">Waiting for an admin.</span>` : `<button type="button" class="btn small" id="bNeedsAdmin">Needs admin</button>`}</p>`
@@ -1264,7 +1263,7 @@ function renderDupes(d) {
         `${twice(bestQ) ? ` <span class="small"><b>Scanned twice</b>: keep one.</span>` : ""}` +
         `<div class="dupgrid" id="dGrid" data-with="${bestQ.card_id}"><div class="mini"><div class="tag">This card</div></div><div class="mini"><div class="tag">#${bestQ.card_id}</div><p class="small" aria-busy="true"></p></div></div>` +
         `<div class="btns">${q.some(x => !x.strong) ? `<button type="button" class="btn" id="dDiff">Different</button> ` : ""}${canSame ? `<button type="button" class="btn" id="dSame" aria-label="Same person: merge into #${bestQ.card_id}" title="Merge into #${bestQ.card_id}. You choose what to keep.">Same</button>` : ""}${canCopy ? COPY_BTN : ""}</div>` +
-        `<details class="more small"><summary>Details</summary><ul>${capList(q.map(x => `<li><a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id} ${esc(x.name || "(no name)")}</a>${x.organization ? ", " + esc(x.organization) : ""} (${esc(x.status || "")}): ${esc(x.why_text || x.why.join(", "))}${twice(x) ? ` <span class="small"><b>Scanned twice</b> (${x.why.includes("same photo") ? "same photo" : "same email or phone in this batch"}): keep one.</span>` : ""}</li>`))}</ul>` +
+        `<details class="more small"><summary>Details</summary><ul>${capList(q.map(x => `<li><a href="#review/${x.card_id}">#${x.card_id} ${esc(x.name || "(no name)")}</a>${x.organization ? ", " + esc(x.organization) : ""} (${esc(x.status || "")}): ${esc(x.why_text || x.why.join(", "))}${twice(x) ? ` <span class="small"><b>Scanned twice</b> (${x.why.includes("same photo") ? "same photo" : "same email or phone in this batch"}): keep one.</span>` : ""}</li>`))}</ul>` +
         `<div class="btns"><label for="dDecide" class="small">Decision:</label> <select id="dDecide"><option value="">Choose…</option>` +
         (() => {
           // the server merges only into a live card of the same person's scans in this batch
@@ -2415,6 +2414,17 @@ const ENTER_PAUSE = 600;
 document.addEventListener("keyup", e => {
   if (e.key === "Enter" || e.key.toLowerCase() === "a") ENTER_ARMED = true;
 });
+// The letter keys act without Ctrl, so speech input or a hand on the keyboard can press them by accident (WCAG 2.1.4). They can
+// be switched off under More, for this browser. Enter, the arrows, Esc and Ctrl+Z always work.
+try {
+  $("#keyLetters").checked = localStorage.getItem("gacLetters") !== "off";
+} catch {}
+$("#keyLetters").onchange = e => {
+  try {
+    localStorage.setItem("gacLetters", e.target.checked ? "on" : "off");
+  } catch {}
+};
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $("#kUndo").textContent = "⌘Z";
 document.addEventListener("keydown", e => {
   if ($("#v-review").hidden || document.querySelector("dialog[open]")) return;
   if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -2460,6 +2470,7 @@ document.addEventListener("keydown", e => {
     step(e.key === "ArrowRight" ? 1 : -1);
     return;
   }
+  if (!$("#keyLetters").checked) return;
   const k = e.key.toLowerCase();
   if (e.repeat) {
     e.preventDefault();

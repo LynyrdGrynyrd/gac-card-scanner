@@ -162,6 +162,18 @@
 - Scanning with a phone is not available when the scanner runs in Docker. The guide described a setup that could not work.
 - The licence notices name every part that ships, including the GPL parts of the Mac app and the name list, and the desktop apps now contain the licence texts of the packages in them.
 
+### Easier to read and to use without a mouse
+- **The dark theme is readable everywhere.** The selected tab, the Export button and Undo in a message were white on a light colour, and parts of the help pages could not be read at all. All text now has enough contrast in the light and the dark theme, and so do the edges of text boxes and the ring that shows where the keyboard is.
+- A button that can't be used yet is flat grey instead of see-through, so you can still read it.
+- **Settings ask before unsaved changes are dropped.** If you change something under Admin, Settings and go to another page without saving, the scanner asks first. Uploading a file or pressing "Delete old photos now" keeps what you typed, and the question before deleting says that unsaved changes don't count.
+- Change password: Enter works, and if the password is refused, the box stays open with what you typed.
+- First-time setup marks the box the message is about. Before, it always marked Password.
+- The letter keys on a card (A approve, R reject, J next, K back, U undo) can be switched off for your browser, under More. They stay on unless you do. Enter, the arrows and Ctrl+Z always work.
+- In the queue, a click just beside the small tick box ticks the card. Before, it opened the card.
+- On a phone or a narrow window the batch list in the queue has its own line. Before, only its arrow was visible.
+- Tabs, menu links and Undo in a message are bigger, and "More", "Format" and similar lines show an arrow again.
+- With the keyboard only: both MC Trade uploads in Settings can be reached with Tab, and the focus stays on a button after it has done its work. Screen readers now read out the reason at every card field with a problem, and why a new reviewer or a new password was refused.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

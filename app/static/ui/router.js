@@ -7,7 +7,7 @@ import {restoreBatch} from "./views/upload.js";
 import {Q, applyQueueState, loadQueue} from "./views/queue.js";
 import {endReviewVisit, openCard} from "./views/review.js";
 import {exportInfo} from "./views/export.js";
-import {loadAdmin} from "./views/admin.js";
+import {leaveSettings, loadAdmin} from "./views/admin.js";
 
 /* ---------- routing ---------- */
 function parseHash() {
@@ -89,6 +89,14 @@ addEventListener("hashchange", () => {
         S.dirty = false;
         location.hash = to;
       }
+    });
+    return;
+  }
+  if (S.setDirty && /^#admin/.test(lastHash) && location.hash !== lastHash) {
+    const to = location.hash;
+    history.replaceState(null, "", lastHash);
+    leaveSettings().then(ok => {
+      if (ok) location.hash = to;
     });
     return;
   }

@@ -93,7 +93,7 @@ Based on the official `python:3.12-slim` image (Debian). Tesseract, its English 
 | Qwen2.5-VL-3B-Instruct (documented fallback only, `GAC_VLM=qwen25-3b`) | **Qwen Research License: non-commercial / research use only** | do not use for Chamber operations without checking the license |
 
 ## Development, build and test tools (not shipped)
-pytest (MIT), httpx (BSD-3-Clause), ruff (MIT), pip-audit (Apache-2.0), uv (MIT OR Apache-2.0), pip-licenses (MIT), PyInstaller (GPL-2.0-or-later with the bootloader exception; build tool), Playwright (Apache-2.0). The experiments in iteration 10 also used GLiNER (Apache-2.0; the urchade *-v2.1 weights are Apache-2.0), docTR (Apache-2.0), RapidOCR v3 (Apache-2.0), rembg (MIT), usaddress (MIT), probablepeople (MIT) and PyTorch (BSD-3-Clause). None of them was adopted, so none is shipped.
+pytest (MIT), httpx (BSD-3-Clause), ruff (MIT), pip-audit (Apache-2.0), uv (MIT OR Apache-2.0), pip-licenses (MIT), PyInstaller (GPL-2.0-or-later with the bootloader exception; build tool), Playwright (Apache-2.0), axe-playwright-python (MIT) with the axe-core it carries (MPL-2.0). The experiments in iteration 10 also used GLiNER (Apache-2.0; the urchade *-v2.1 weights are Apache-2.0), docTR (Apache-2.0), RapidOCR v3 (Apache-2.0), rembg (MIT), usaddress (MIT), probablepeople (MIT) and PyTorch (BSD-3-Clause). None of them was adopted, so none is shipped.
 
 ## Public repository and demo
 - **This project's own code is licensed GPL-3.0-or-later** (see `LICENSE`). That choice is compatible with gender-guesser (GPL-3.0) and with every other dependency above (MIT, BSD, Apache-2.0, HPND, PSF, LGPL are all GPL-3.0-compatible).

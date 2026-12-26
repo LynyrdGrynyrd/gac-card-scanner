@@ -39,29 +39,29 @@ async function loadMe() {
   if (S.ME.must_change)
     setTimeout(() => changePw("Please choose your own password (the one you were given is temporary)."), 400);
 }
-async function changePw(reason) {
-  const a = await ask({
+function changePw(reason) {
+  return ask({
     title: "Change password",
-    html: `<p>${esc(reason || "")}</p><label for="pwOld">Current password</label><input id="pwOld" type="password" autocomplete="current-password">`,
+    html: `<p>${esc(reason || "")}</p><label for="pwOld">Current password</label><input id="pwOld" type="password" autocomplete="current-password" autofocus>`,
     input: {label: "New password (10+ characters)", required: "Enter a new password.", type: "password"},
+    // the dialog stays open on a refusal, with what was typed
+    check: async val => {
+      const old = $("#pwOld");
+      old.removeAttribute("aria-invalid");
+      try {
+        await post("/api/me/password", {old: old.value, new: val});
+      } catch (e) {
+        if (/^Current password/.test(e.message)) old.setAttribute("aria-invalid", "true");
+        return e.message;
+      }
+      toast("Password changed.");
+      S.ME.must_change = 0;
+    },
     buttons: [
       {label: "Change password", cls: "primary", value: 1, needInput: true, primary: true},
       {label: "Later", value: null},
     ],
   });
-  if (!a.value) return;
-  try {
-    await post("/api/me/password", {old: $("#pwOld").value, new: a.input});
-    toast("Password changed.");
-    S.ME.must_change = 0;
-  } catch (e) {
-    await ask({
-      title: "Password not changed",
-      html: `<p>${esc(e.message)}</p>`,
-      buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
-    });
-    changePw(reason);
-  }
 }
 $("#pwChange").onclick = () => changePw();
 // v0.4.2 #2: sign out after a period with no click, key or touch (a shared event computer). Photos still uploading keep you in.
@@ -170,7 +170,6 @@ async function refreshUndo() {
     btn.dataset.what = u.id ? `${u.label}${u.batch_label ? " · " + u.batch_label : ""}` : "";
     btn.dataset.win = u.window_min || 120;
     undoTitle();
-    btn.setAttribute("aria-label", u.id ? "Undo: " + btn.dataset.what : "Undo");
     btn.dataset.label = u.label || "";
     btn.dataset.id = u.id || "";
   } catch {

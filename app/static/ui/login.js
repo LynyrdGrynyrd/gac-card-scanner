@@ -105,7 +105,8 @@ const nextUrl = () => {
   $("#f").onsubmit = async e => {
     e.preventDefault();
     $("#err").textContent = "";
-    $("#password").removeAttribute("aria-invalid");
+    const fields = ["#display", "#initials", "#username", "#password", "#password2"].map($);
+    fields.forEach(x => x.removeAttribute("aria-invalid"));
     const b = $("#go");
     b.disabled = true;
     b.setAttribute("aria-busy", "true");
@@ -117,10 +118,10 @@ const nextUrl = () => {
       const body = {username: $("#username").value, password: $("#password").value};
       if (s.needs_setup) {
         if ($("#password").value !== $("#password2").value) {
-          throw new Error("Passwords do not match.");
+          throw Object.assign(new Error("Passwords do not match."), {field: "#password2"});
         }
         if (!$("#display").value.trim()) {
-          throw new Error("Please enter your name.");
+          throw Object.assign(new Error("Please enter your name."), {field: "#display"});
         }
         url = "/api/auth/setup";
         Object.assign(body, {display: $("#display").value, initials: $("#initials").value});
@@ -138,8 +139,16 @@ const nextUrl = () => {
       location.href = nextUrl();
     } catch (x) {
       $("#err").textContent = x.message;
-      $("#password").setAttribute("aria-invalid", "true");
-      $("#password").select();
+      // the box the message is about gets the mark and the cursor; a refused sign-in is always the password box
+      const f = $(
+        x.field ||
+          (s.needs_setup && /username/i.test(x.message) && "#username") ||
+          (s.needs_setup && /initials/i.test(x.message) && "#initials") ||
+          "#password",
+      );
+      f.setAttribute("aria-invalid", "true");
+      f.setAttribute("aria-describedby", "err");
+      f.select();
       b.disabled = false;
       b.removeAttribute("aria-busy");
       b.textContent = bt;

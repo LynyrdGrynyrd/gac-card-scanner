@@ -558,7 +558,7 @@ async function tileExport(t) {
                 info.pending_count,
                 info.pending
                   .slice(0, 30)
-                  .map(x => `<a href="#review/${x.id}" aria-label="Open card #${x.id}">#${x.id} ${esc(x.name)}</a>`)
+                  .map(x => `<a href="#review/${x.id}">#${x.id} ${esc(x.name)}</a>`)
                   .join(", "),
               )}</li>`
             : "") +
