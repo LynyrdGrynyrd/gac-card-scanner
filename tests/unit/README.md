@@ -26,8 +26,8 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Desktop app, launcher, packaging, CI:** `test_recovery.py` (the window "Backups and passwords", also `tests/e2e/test_recovery_window.py`; the daily version check), `test_audit_p1_backend.py` (4), `test_packaging_files.py` (what the build files say), `test_packaging_scripts.py` (the macOS check, the weekly security check and the start scripts, run for real), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
 - **Database version, upgrades, a database from a newer app:** `test_schema.py`
 - **Frontend static checks:** `test_desktop_v021.py` (3), `test_frontend_static.py` (2), `test_r8.py` (1)
-- **Front page and documents (links, anchors, pictures):** `test_front_page.py`
-- **Guides, help pages, licence notices (the texts match the app):** `test_guides.py`
+- **Front page and documents (links, anchors, pictures, accuracy figures in one place):** `test_front_page.py`
+- **Guides, help pages, privacy texts, licence notices (the texts match the app):** `test_guides.py`
 - **Speed with thousands of cards (reads and SQL work per request, one shared copy of the cards, event loop, photo limit):** `test_speed.py` (22)
 - **Odd input and trust boundaries (bad characters, slow patterns, size limits, desktop bridge, proxies, audit download, file rights):** `test_input_safety.py` and `tests/e2e/test_v049_export_check.py`
 - **Untangled knots (one test per knot, see docs/knots.md):** `test_knots.py`

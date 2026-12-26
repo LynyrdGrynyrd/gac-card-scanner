@@ -298,6 +298,12 @@
 - When a card has a company but no name, it now says what to do: "No person found. If the card names nobody, tick Business only."
 - Two businesses without a name are no longer taken for the same person.
 
+### Privacy texts and documentation
+- **The privacy page and the privacy note now say what goes online.** When it starts and once a day, the scanner asks GitHub whether there is a newer version (an admin can turn this off under Admin → Settings → Advanced), and the AI helper is downloaded from GitHub and Hugging Face if an admin asks for it. Neither sends any card data. The privacy page in the app did not mention this before.
+- The privacy note now also says that photos sent with **Scan with phone** are not encrypted on their way over the office Wi-Fi, and how long the uploaded MC Trade contacts file is kept.
+- The README gives the accuracy figures in one place and says plainly how often the scanner is wrong: on sharp photos of printed cards it got 73% of the fields right without the AI, and only one photo in five completely right. Every card needs a look.
+- `start-ai-checker.command` no longer offers the older AI model Qwen2.5-VL-3B (`GAC_VLM=qwen25-3b`): its licence forbids commercial use. It starts the model the app downloads, Qwen3-VL-4B.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

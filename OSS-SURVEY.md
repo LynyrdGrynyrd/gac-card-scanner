@@ -3,7 +3,11 @@ Surveyed 2026-10-13. Stars / last push / license come from the GitHub REST API o
 **Fit** = how well it matches this project (CPU-only, local, Python, small office pilot). **Rec** = adopt / try / skip.
 Benchmark numbers come from `bench/` (26 real cards × 10 fields, plus 48 synth2 cards). Full logs are in ITERATIONS.md, iteration 10.
 
-> **Re-checked 2026-10-15** on `main` after the audit fixes: see [Re-check 2026-10-15](#re-check-2026-10-15) at the end. One recommendation changed: RapidOCR 3.x with its new default **PP-OCRv6 small** models is worth adopting after a real-card check.
+> **Re-checked 2026-10-15** on `main` after the audit fixes: see [Re-check 2026-10-15](#re-check-2026-10-15) at the end. One recommendation changed: RapidOCR 3.x with its new default **PP-OCRv6 small** models looked worth trying on real cards.
+>
+> **What became of it (2026-11-20): tried and rejected.** On 36 real cards PP-OCRv6 small read 276 of 360 fields right, against 274 for the PP-OCRv4 in use: 11 fields fixed, 9 broken, and 36 wrong fields without a warning instead of 34. Most misses on real cards come from the rules, not from the OCR. The app stays on PP-OCRv4 ([PR #10](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/10), [DECISIONS.md](DECISIONS.md)); how to repeat the trial: [docs/DEVELOPING.md](docs/DEVELOPING.md#compare-ocr-engines). Don't propose the switch again without new results on real cards.
+>
+> **The local AI model:** the switch to Qwen3-VL-4B recommended below has been made. Qwen2.5-VL-3B, called "current" in section 8, is no longer used or offered: its licence forbids commercial use.
 
 **License policy (from the user, 2026-10-13):** this is an internal tool, so GPL/AGPL components are acceptable but are flagged ⛔ here and in THIRD-PARTY-NOTICES.md.
 **License key:** ✅ permissive (MIT/Apache/BSD/Unlicense). ⚠️ weak copyleft (LGPL/MPL): OK as an unmodified dependency, but keep notices. ⛔ strong copyleft (GPL/AGPL), no license, or non-commercial model weights: do not bundle.
@@ -162,7 +166,7 @@ against **467** on synth2: the rules are partly tuned to synth2's exact cards. T
 | Candidate | tests/cards | synth2 | synth3 (held-out) | synth4 (held-out) | Time | Decision |
 |---|---|---|---|---|---|---|
 | baseline: rapidocr-onnxruntime 1.2.3 (PP-OCRv4) | 108/108 | 467/480 | 446 | 447 | median 4.4 s/card | — |
-| **rapidocr 3.10.0, default PP-OCRv6 small det+rec** | 108 | **476** (+9) | **464** (+18) | **464** (+17) | median 5.9 s/card | **adopt after a real-card check** |
+| **rapidocr 3.10.0, default PP-OCRv6 small det+rec** | 108 | **476** (+9) | **464** (+18) | **464** (+17) | median 5.9 s/card | worth a try on real cards; **rejected there** (see the top) |
 | rapidocr 3.10.0, PP-OCRv6 tiny | — | 464 (−3) | 453 (+7) | 446 (−1) | 3.8 s/card | no (mixed) |
 | rapidocr 3.10.0, PP-OCRv5 mobile (+ EN rec) | — | 453 (−14) / 460 (−7) | — | — | 5.0 s/card | skip (confirms the survey) |
 | usaddress 0.5.16 (trim, city rescue, street rescue) | 0 | 0 | 0 / +4* | 0 | <1 ms | skip (*rule designed on synth3's misses) |
@@ -172,7 +176,7 @@ against **467** on synth2: the rules are partly tuned to synth2's exact cards. T
 On the held-out sets PP-OCRv6 small mostly gains last names (42→46, 45→48), addresses (40→46, 43→44), phones and emails.
 Calibration improves too: wrong fields drop from 27 to 14 (synth3) and 23 to 13 (synth4).
 
-**Finding 2: the pinned OCR package is dormant.** `rapidocr-onnxruntime` 1.2.3 is from 2023-03-11; the 1.2.x line ended
+**Finding 2: the pinned OCR package is dormant.** (Still so in December 2026.) `rapidocr-onnxruntime` 1.2.3 is from 2023-03-11; the 1.2.x line ended
 2023-07 and the package at 1.4.4 (2025-01-17, `Requires-Python <3.13`). `rapidocr` 3.x is the maintained successor
 (3.10.0, 2026-10-08, Apache-2.0). Things a migration must handle:
 - `rapidocr` depends on **opencv-python-headless**, which must not be installed next to `opencv-python`

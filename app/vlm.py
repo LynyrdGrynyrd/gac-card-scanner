@@ -1,4 +1,4 @@
-"""Optional local vision-LLM extractor (default Qwen3-VL-4B-Instruct GGUF, Apache-2.0; fallback Qwen2.5-VL-3B, research license; via llama.cpp llama-server, OpenAI-compatible API).
+"""Optional local vision-LLM extractor (Qwen3-VL-4B-Instruct GGUF, Apache-2.0, via llama.cpp llama-server, OpenAI-compatible API).
 Runs fully local. Enable with VLM_URL (default http://127.0.0.1:8090). Never sends data off-box."""
 
 import base64, io, json, os, re, urllib.parse, urllib.request

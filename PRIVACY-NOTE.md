@@ -9,11 +9,16 @@ When staff scan a business card, the scanner keeps:
 It also keeps the **text the scanner read** from the card (before any correction), the file name of the photo, a history of each card (who scanned, edited, approved, merged or exported it, when, and what was changed), and what somebody typed and has not saved yet (unsaved changes). It records staff sign-ins, including the computer's network address.
 
 ## Where it lives
-Everything stays **on the one office computer that runs the scanner**, in its `data` folder. No card data goes to the internet: no cloud service, no outside AI company, and nothing is sent to MC Trade automatically. When it starts and once a day, the scanner asks GitHub whether there is a newer version (an admin can turn this off). The optional "AI double-check" runs on the same computer.
+Everything stays **on the one office computer that runs the scanner**, in its data folder and its backups. No card data goes to the internet: no cloud service, no outside AI company, and nothing is sent to MC Trade automatically. The optional AI check runs on the same computer. (IT can set it up on another computer in the office for busy events; then the card photos and the text read from them go to that computer.)
+
+## What goes online
+The scanner itself uses the internet for two things. Neither sends any card data; as with any website, the other side sees the office's internet address.
+- **Looking for a new version.** When it starts and once a day, the scanner asks GitHub whether there is a newer version. It never installs anything by itself. This is on by default; an admin can turn it off under **Admin → Settings → Advanced → Check for new versions once a day**.
+- **Fetching the AI helper**, only if an admin presses **Download AI helper**. The files come from GitHub and Hugging Face.
 
 ## Who can see it
 Only Chamber staff with their own scanner login:
-- **Reviewers** scan, check and approve cards, and export approved cards. They see only the cards in their own batches. When a card of theirs looks like one in another batch, they are told that there is one, not whose it is.
+- **Reviewers** scan, check and approve cards, and export the approved ones. They see and export only the cards in their own batches. When a card of theirs looks like one in another batch, they are told that there is one, not whose it is.
 - **Admins** see every card. They can also manage logins, change the privacy settings, archive batches, export unreviewed cards, read the audit log, and permanently delete a card.
 
 Each person should use their own login and their own browser (or browser profile). The scanner warns you if your browser was signed in as someone else.
@@ -28,6 +33,7 @@ Each person should use their own login and their own browser (or browser profile
 | Unsaved changes | Deleted after **30 days**, or when the card is saved or deleted |
 | The copy of the card database made when a new version of the scanner changes it | Deleted after **30 days**, and at once when a card is deleted permanently |
 | Typed contact details | Kept, because they become part of the Chamber's contact records. Old batches can be archived (hidden), or a card can be **deleted permanently** |
+| The MC Trade contacts file an admin uploads (it names existing members and contacts) | Kept until an admin removes it or uploads a newer one. It is not in the backups |
 | Audit log and sign-in records | Kept for accountability. After a removal request the card's audit rows stay (who, what action, when, card number) but the personal details in them are removed |
 | Test examples (`bench/corrections`) | **Off by default.** If an admin turns on "Keep corrected cards as test examples", a copy of the photo and approved details of each card a person corrected is saved there to measure accuracy. Those photos follow the card-photo period (30 days), and are deleted with the card on a removal request. |
 | Private test set (`bench/real`) | Exists only if someone runs `bench/score_my_cards.py` to measure accuracy on your own cards. It holds copies of those photos and approved details on that computer, also after the 30 days. The scanner does **not** clean it: a deleted card leaves it at the next run of that script. On a removal request, run the script again or delete the folder. |
@@ -48,5 +54,5 @@ Store the backups as securely as the office computer. If you also back up the sc
 
 ## Good practice
 - Turn on disk encryption on the scanner computer (BitLocker on Windows, FileVault on Mac).
-- Use the phone-access (HTTPS) mode only on the office Wi-Fi, not on public networks.
+- Use **Scan with phone** only on the office Wi-Fi, not on public networks: the photos go straight from the phone to the scanner computer, but they are not encrypted on the way.
 - Remove logins for staff who leave (Admin → Reviewers → Deactivate).
