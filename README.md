@@ -83,7 +83,7 @@ The installers are not code-signed yet, so Windows and macOS warn you the first 
 
 **Good to know**
 - **Optional AI:** *Admin → Settings → Download AI helper (3 GB)*. Scanning works without it. It used up to
-  6.4 GB of memory in a test, so use it on a computer with at least 12 GB.
+  6.4 GB of memory in a test: use it on a computer with 16 GB (at least 12 GB) and 5 GB of free disk space.
 - **Your data** is in `%LOCALAPPDATA%\GAC Card Scanner` (Windows) or `~/Library/Application Support/GAC Card Scanner` (Mac);
   **File → Open data folder** shows it. Uninstalling the app keeps it: delete that folder and the `GAC Card Scanner Backups` folder next to it to
   remove the cards too.

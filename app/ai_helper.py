@@ -6,10 +6,11 @@ Admin-only routes (the auth middleware guards /api/admin/*):
   POST /api/admin/ai-helper/start | /stop
   POST /api/admin/ai-helper/remove   delete the downloaded files"""
 
-import hashlib, os, platform, secrets, shutil, subprocess, tarfile, threading, urllib.request, zipfile
+import errno, hashlib, os, platform, secrets, shutil, signal, socket, subprocess, sys, tarfile, threading, time
+import urllib.request, zipfile
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from . import paths
+from . import paths, reader
 
 router = APIRouter()
 DIR = paths.data("ai-helper")
@@ -49,6 +50,15 @@ MMPROJ = (
 # can't use the model server. The key is in this file (owner-only); app/vlm.py sends it as "Authorization: Bearer <key>".
 # It is passed with --api-key-file, so it never shows in the process list.
 KEY_FILE = os.path.join(DIR, "api-key")
+# The process number of the server we started. When the app is killed, the server stays behind with about 4 GB of memory;
+# the next start of the app finds it through this file (_leftover).
+PID_FILE = os.path.join(DIR, "server-pid")
+
+RUNTIME_SIZE = 20_000_000  # about, of the llama.cpp download
+RESERVE = 2_000_000_000  # free disk space that is left alone: on a full disk the scanner cannot save cards
+# The model server used 6.4 GB in a test, next to Windows, a browser and the card reader. 12 GB as a computer reports it
+# (a bit less than what is built in), so a computer sold with 12 GB does not get the warning.
+MIN_MEMORY = 12_000_000_000
 
 _state = {"phase": "idle", "file": "", "done": 0, "total": 0, "error": ""}
 _proc = {"p": None}
@@ -82,6 +92,54 @@ def running():
     return p is not None and p.poll() is None
 
 
+def computer():
+    """This computer's memory and the free space on the disk of the AI files, in bytes; 0 / None if unknown."""
+    try:
+        free = shutil.disk_usage(DIR if os.path.isdir(DIR) else os.path.dirname(DIR)).free
+    except OSError:
+        free = None
+    return {"memory": reader.total_mb() * 1024 * 1024, "disk_free": free}
+
+
+def _have(name):
+    """Bytes of a download that are on the disk already (complete, or the part to continue with)."""
+    p = os.path.join(DIR, name)
+    done = os.path.exists(p) and os.path.exists(p + ".ok")
+    try:
+        return os.path.getsize(p if done else p + ".part")
+    except OSError:
+        return 0
+
+
+def _missing():
+    """Bytes the download still has to fetch."""
+    a = llama_asset()
+    files = [(a[0], RUNTIME_SIZE)] if a else []
+    files += [(MODEL[0], MODEL[2]), (MMPROJ[0], MMPROJ[2])]
+    return sum(max(0, size - _have(name)) for name, size in files)
+
+
+def _no_room(free):
+    """Why the download can't start on this disk, or ""."""
+    need = _missing() + RESERVE
+    if free is None or free >= need:
+        return ""
+    return (
+        f"Not enough free disk space for the AI helper: it needs {need / 1e9:.1f} GB, and this disk has "
+        f"{free / 1e9:.1f} GB."
+    )
+
+
+def _too_small(memory):
+    """Why the AI probably doesn't suit this computer, or "". The admin decides: nothing is refused for this."""
+    if not memory or memory >= MIN_MEMORY:
+        return ""
+    return (
+        f"This computer has {memory / 2**30:.0f} GB of memory. That is probably too small for the AI helper: it needs "
+        "about 6 GB for itself (16 GB recommended). Everything may get slow. Scanning works without the AI."
+    )
+
+
 def _sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -104,13 +162,21 @@ def _fetch(url, dest, sha, label):
             have = 0  # server ignored the range: start over
         total = have + int(r.headers.get("Content-Length") or 0)
         _state.update(file=label, done=have, total=total)
-        with open(part, "ab" if have else "wb") as f:
-            while True:
-                b = r.read(1 << 20)
-                if not b:
-                    break
-                f.write(b)
-                _state["done"] += len(b)
+        try:
+            with open(part, "ab" if have else "wb") as f:
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    f.write(b)
+                    _state["done"] += len(b)
+        except OSError as e:
+            if e.errno != errno.ENOSPC:
+                raise
+            os.remove(part)  # something else filled the disk meanwhile; the scanner needs the room to save cards
+            raise RuntimeError(
+                "the disk is full. The unfinished download was deleted. Free some space, then try again."
+            )
     _state.update(phase="verifying")
     got = _sha256(part)
     if got != sha:
@@ -124,6 +190,7 @@ def _fetch(url, dest, sha, label):
 def _download():
     try:
         os.makedirs(DIR, exist_ok=True)
+        update = installed()
         a = llama_asset()
         if not a:
             raise RuntimeError(f"No llama.cpp build for {platform.system()} {platform.machine()}")
@@ -131,6 +198,7 @@ def _download():
         arc = os.path.join(DIR, a[0])
         _fetch(_GH + a[0], arc, a[1], "llama.cpp runtime")
         dst = os.path.join(DIR, "llama")
+        stop(leftover=True)  # an update: Windows can't replace a program that is running
         shutil.rmtree(dst, ignore_errors=True)
         os.makedirs(dst)
         if arc.endswith(".zip"):
@@ -147,18 +215,32 @@ def _download():
             raise RuntimeError("llama-server not found in the llama.cpp download")
         if os.name != "nt":
             os.chmod(sp, 0o755)
+        with open(os.path.join(dst, "build"), "w", encoding="utf-8") as f:
+            f.write(LLAMA_BUILD)
         for name, sha, _ in (MMPROJ, MODEL):
             _fetch(_HF + name + "?download=true", os.path.join(DIR, name), sha, name)
         _state.update(phase="installed", file="", error="")
-        try:
-            from . import auth
+        if not update:  # an update leaves the admin's choice alone
+            try:
+                from . import auth
 
-            auth.set_setting("ai_check_enabled", "1")
-        except Exception:
-            pass
+                auth.set_setting("ai_check_enabled", "1")
+            except Exception:
+                pass
         start()
     except Exception as e:
         _state.update(phase="error", error=str(e)[:300])
+
+
+def _build():
+    """The llama.cpp build that is installed, "" if unknown. Installs from before the build was saved: the finished
+    download carries the build in its name."""
+    try:
+        with open(os.path.join(DIR, "llama", "build"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        a = llama_asset()
+        return LLAMA_BUILD if a and os.path.exists(os.path.join(DIR, a[0] + ".ok")) else ""
 
 
 def _new_key():
@@ -178,19 +260,99 @@ def _new_key():
 
 
 def _port_answers():
-    """Something already serves /health on our port: usually our own llama-server, left running after the app crashed.
-    It keeps the key it was started with, so the key file must not be replaced and a second copy can't bind the port."""
+    """Some program listens on our port, so a server of ours can't start there. Asked by connecting: an HTTP request would
+    follow the computer's proxy settings."""
     try:
-        return urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=0.5).status == 200
-    except Exception:
+        socket.create_connection(("127.0.0.1", PORT), timeout=0.5).close()
+        return True
+    except OSError:
         return False
+
+
+def _program(pid):
+    """The program file of a running process, None if there is no such process (or it is another user's)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes as w
+
+            k32 = ctypes.WinDLL("kernel32")  # our own copy: argtypes set on ctypes.windll are shared by the whole app
+            k32.OpenProcess.argtypes, k32.OpenProcess.restype = (w.DWORD, w.BOOL, w.DWORD), w.HANDLE
+            k32.QueryFullProcessImageNameW.argtypes = (w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD))
+            k32.GetExitCodeProcess.argtypes = (w.HANDLE, ctypes.POINTER(w.DWORD))
+            k32.CloseHandle.argtypes = (w.HANDLE,)
+            h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                return None
+            try:
+                code, buf, n = w.DWORD(), ctypes.create_unicode_buffer(32768), w.DWORD(32768)
+                if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:  # 259 = still running
+                    return None
+                return buf.value if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) else None
+            finally:
+                k32.CloseHandle(h)
+        if sys.platform == "darwin":
+            import ctypes
+
+            buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
+            n = ctypes.CDLL("/usr/lib/libproc.dylib").proc_pidpath(ctypes.c_int(pid), buf, ctypes.c_uint32(4096))
+            return os.fsdecode(buf.value) if n > 0 else None
+        return os.readlink(f"/proc/{pid}/exe")
+    except Exception:
+        return None
+
+
+def _leftover():
+    """The process number of a model server that an earlier run of the app started and did not stop (a crash), or None.
+    The number may belong to another program by now, so only a program file in our own folder counts: the same rule as in
+    the Windows uninstaller."""
+    if running():
+        return None
+    try:
+        with open(PID_FILE, encoding="utf-8") as f:
+            pid = int(f.read())
+    except (OSError, ValueError):
+        return None
+    prog = _program(pid) if pid > 0 else None
+    norm = lambda p: os.path.normcase(os.path.realpath(p))
+    return pid if prog and norm(prog).startswith(norm(DIR) + os.sep) else None
+
+
+def _stop_leftover():
+    pid = _leftover()
+    if not pid:
+        return
+    # Windows has only SIGTERM here, and it ends the process at once
+    for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+        end = time.monotonic() + 10
+        while _leftover() == pid and time.monotonic() < end:
+            time.sleep(0.1)
+        if _leftover() != pid:
+            return _forget()
+
+
+def _forget():
+    """The server is gone: its key and process number too."""
+    for p in (KEY_FILE, PID_FILE):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
 
 
 def start():
     with _lock:
         if running() or not installed():
             return running()
-        if os.path.exists(KEY_FILE) and _port_answers():
+        # Not used again: it would keep its memory while nobody can stop it, and after an update it is the old program.
+        _stop_leftover()
+        # Another program (or a server from before the process number was saved, which keeps its key): a second one can't
+        # use the port.
+        if _port_answers():
             return False
         sp = _server_path()
         threads = str(max(2, min(8, (os.cpu_count() or 4) - 1)))
@@ -221,15 +383,23 @@ def start():
             "--image-max-tokens",
             "768",
         ]
-        log = open(os.path.join(DIR, "llama-server.log"), "ab")
         kw = {"creationflags": 0x08000000} if os.name == "nt" else {}  # CREATE_NO_WINDOW
-        _proc["p"] = subprocess.Popen(
-            cmd, cwd=os.path.dirname(sp), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw
-        )
+        # closed here: Windows can't delete a file ("Remove AI helper") that this app still has open
+        with open(os.path.join(DIR, "llama-server.log"), "ab") as log:
+            _proc["p"] = subprocess.Popen(
+                cmd, cwd=os.path.dirname(sp), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **kw
+            )
+        try:
+            with open(PID_FILE, "w", encoding="utf-8") as f:
+                f.write(str(_proc["p"].pid))
+        except OSError:
+            pass  # the server runs; only a crash would leave it behind
         return True
 
 
-def stop():
+def stop(leftover=False):
+    """Stops the server this process started. leftover: also one from an earlier run. Only when a person asks: stop() runs at
+    the end of every program that loaded this module, and must not end the server of the app that is running."""
     with _lock:
         p = _proc["p"]
         _proc["p"] = None
@@ -240,21 +410,26 @@ def stop():
             except Exception:
                 p.kill()
         if p is not None:  # only the key of a server we started (and have now stopped)
-            try:
-                os.remove(KEY_FILE)
-            except OSError:
-                pass
+            _forget()
+        if leftover:
+            _stop_leftover()
 
 
 def status():
     s = dict(_state)
+    inst, run, pc = installed(), running(), computer()
+    left = bool(_leftover())
     s.update(
-        installed=installed(),
-        running=running(),
+        installed=inst,
+        running=run,
+        leftover=left,  # running, but started by an earlier run of the app
+        port_taken=inst and not run and not left and _port_answers(),
+        update=inst and bool(llama_asset()) and _build() != LLAMA_BUILD,
         port=PORT,
         supported=bool(llama_asset()),
-        size_gb=round((MODEL[2] + MMPROJ[2] + 20e6) / 1e9, 1),
+        size_gb=round((MODEL[2] + MMPROJ[2] + RUNTIME_SIZE) / 1e9, 1),
         desktop=os.environ.get("GAC_DESKTOP") == "1",
+        warning=" ".join(x for x in (_too_small(pc["memory"]), "" if inst else _no_room(pc["disk_free"])) if x),
     )
     if s["phase"] == "idle" and s["installed"]:
         s["phase"] = "installed"
@@ -272,6 +447,8 @@ def api_download(request: Request):
         return status()
     if not llama_asset():
         return JSONResponse({"error": "The AI helper is not available for this computer type."}, 422)
+    if no_room := _no_room(computer()["disk_free"]):
+        return JSONResponse({"error": no_room}, 409)
     _state.update(phase="downloading", error="", done=0, total=0)
     threading.Thread(target=_download, daemon=True).start()
     return status()
@@ -287,7 +464,7 @@ def api_start(request: Request):
 
 @router.post("/api/admin/ai-helper/stop")
 def api_stop(request: Request):
-    stop()
+    stop(leftover=True)
     return status()
 
 
@@ -295,7 +472,7 @@ def api_stop(request: Request):
 def api_remove(request: Request):
     if _state["phase"] in ("downloading", "verifying"):
         return JSONResponse({"error": "A download is running."}, 409)
-    stop()
+    stop(leftover=True)
     shutil.rmtree(DIR, ignore_errors=True)
     _state.update(phase="idle", error="")
     return status()
