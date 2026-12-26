@@ -168,7 +168,11 @@ async function exportInfo() {
             .slice(0, 5)
             .map(cardLink)
             .join(", ")}${r.flagged.length > 5 ? " …" : ""}).</span>`
-        : ""); // v0.4.1 #4: same count as the preview and the sheet
+        : "") + // v0.4.1 #4: same count as the preview and the sheet
+      // the line above only counts them; with no row to export there is no Save dialog that could name them
+      ((r.decide || []).length
+        ? ` <span id="exDecide">To decide: ${r.decide.slice(0, 5).map(cardLink).join(", ")}${r.decide.length > 5 ? " …" : ""}.</span>`
+        : "");
 
     $("#exDup").hidden = !r.duplicates.length;
     // round 7: no button per pair (part-timer/newcomer: a flood of buttons that write onto other people's cards). The pairs are
@@ -249,6 +253,7 @@ async function exportInfo() {
     }
     return r;
   } catch (e) {
+    exportInfo.err = e;
     $("#exInfo").textContent = "Couldn't check: " + e.message;
     if ($("#exBigT") && $("#exBigT").textContent === "Loading…") $("#exBigT").textContent = "Couldn't check";
   }
@@ -435,12 +440,44 @@ $$(".tile").forEach(
       }
     }),
 );
-let incChg = false;
+let incChg = false; // v0.4.7 #2: cards exported before that an admin puts in again: false, true (all) or a list of card ids
 document.addEventListener("change", e => {
-  if (e.target && e.target.id === "exIncChg") incChg = e.target.checked;
-}); // v0.4.7 #2
+  const all = $("#exIncChg"),
+    one = $$(".exInc1");
+  if (e.target === all) one.forEach(x => (x.checked = all.checked));
+  else if (one.includes(e.target)) all.checked = one.every(x => x.checked);
+  else return;
+  const ids = one.filter(x => x.checked).map(x => +x.value);
+  incChg = all.checked || (ids.length ? ids : false);
+});
+// one tick box per card: sending one corrected card again must not send every other one a second time
+function incBoxes(ids) {
+  if (!S.ME || S.ME.role !== "admin") return "";
+  const all = ids.length > 1 ? "Include all anyway" : "Include anyway";
+  return (
+    ` <label><input type="checkbox" id="exIncChg"> ${all}</label>` +
+    (ids.length > 1
+      ? `<details class="more small" id="exIncList"><summary>Choose which</summary>${ids.map(i => `<label class="chk"><input type="checkbox" class="exInc1" value="${esc(i)}"> #${esc(i)}</label>`).join(" ")}</details>`
+      : "")
+  );
+}
+// the check decides what the dialog says goes in the file. Without it, "Ready to save" was an empty box whose Save still
+// exported and marked the cards, so a failed check stops here.
+async function checkFailed(t, e) {
+  if (e && e.status === 401) return; // on its way to the sign-in page
+  const a = await ask({
+    title: "The check before export failed",
+    html: `<p><b>Nothing was saved.</b> The scanner could not check what goes in the file.</p><p class="small">${esc((e && e.message) || "No answer.")}</p>`,
+    buttons: [
+      {label: "Cancel", value: null},
+      {label: "Try again", cls: "primary", value: 1, primary: true},
+    ],
+  });
+  if (a.value) await tileExport(t);
+}
 async function tileExport(t) {
   incChg = false;
+  exportInfo.err = null;
   const kind = ($("input[name=exKind]:checked") || {}).value || t.dataset.ex || "xlsx",
     st = $("#exStatus").value;
   const pre =
@@ -450,7 +487,8 @@ async function tileExport(t) {
         )
       : null;
   const info = await exportInfo();
-  if (!info || !info.count || info.duplicates.length) return;
+  if (!info) return checkFailed(t, exportInfo.err);
+  if (!info.count || info.duplicates.length) return;
   {
     const eb_ = $("#exBatch").value,
       bo = (S.BATCHES || []).find(b => b.batch === eb_) || (exportInfo.list || []).find(b => b.batch === eb_); // round 24 (reviewer r23): warn before exporting someone else's batch
@@ -526,13 +564,17 @@ async function tileExport(t) {
             : "") +
           `</ul></div>`;
       }
-    } catch {}
+    } catch (e) {
+      return checkFailed(t, e);
+    }
   }
   // v0.4 #5: a summary sheet first ("12 new, 1 to check"); the counts come from the server's own export re-check
   let sum = null;
   try {
     sum = await call(`/api/export/summary?status=${st}&batch=${encodeURIComponent($("#exBatch").value)}`);
-  } catch {}
+  } catch (e) {
+    return checkFailed(t, e);
+  }
   const stat = (l, n, w) => `<div class="stat"><span>${l}</span><b${w && n ? ' class="w"' : ""}>${n}</b></div>`;
   const sheet = sum
     ? (kind === "xlsx" ? stat("New contacts", sum.new) + stat("Updates", sum.updated) : stat("Cards", sum.count)) +
@@ -540,7 +582,7 @@ async function tileExport(t) {
       (kind === "xlsx" && sum.ready ? `<p class="small" id="exReady">${esc(sum.ready.text)}</p>` : "") +
       // v0.4.8 #1-3: cards already in an earlier import file are not in this one (MC Trade would add them twice); one plain line each
       (kind === "xlsx" && ((sum.changed_ids || []).length || (sum.repeat_ids || []).length)
-        ? `<p class="small" id="exChanged">` +
+        ? `<div class="small" id="exChanged">` +
           [
             [sum.changed_ids || [], "Edited after export, so it is not in this file unless an admin includes it"],
             [sum.repeat_ids || [], "Already exported, so not in this file"],
@@ -548,10 +590,8 @@ async function tileExport(t) {
             .filter(x => x[0].length)
             .map(([ids, t_]) => `${t_}: ${ids.slice(0, 5).map(cardLink).join(", ")}${ids.length > 5 ? " …" : ""}.`)
             .join(" ") +
-          (S.ME && S.ME.role === "admin"
-            ? ` <label><input type="checkbox" id="exIncChg"> Include anyway</label>`
-            : "") +
-          `</p>`
+          incBoxes([...(sum.changed_ids || []), ...(sum.repeat_ids || [])]) +
+          `</div>`
         : "") +
       // v0.4.7 #4: admins see what is still waiting for them
       // v0.4.9 (mctrade-admin #6): never "0 waiting for admin"; other batches are named as such
@@ -596,7 +636,7 @@ async function tileExport(t) {
     const res = await fetchOk(
       `/api/export/${kind}?status=${st}&batch=${encodeURIComponent($("#exBatch").value)}` +
         sv +
-        (incChg ? "&include_changed=1" : ""),
+        (incChg === true ? "&include_changed=1" : incChg ? "&include_ids=" + incChg.join(",") : ""),
     );
     if ((res.headers.get("Content-Type") || "").includes("application/json")) {
       // v0.4.8 #1: nothing new: no file is made, nothing is marked

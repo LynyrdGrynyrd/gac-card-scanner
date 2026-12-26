@@ -244,12 +244,13 @@ async function openCard(id, opts = {}) {
         (c.note ? ` · Note: ${c.note}` : "")
       : "";
   {
-    const xe = (d.exported_elsewhere || []).filter(x => !x.kept_apart),
+    const xe = d.exported_elsewhere || [],
       el = $("#rExported"); // v0.4.9 #5: only when this person really went to MC Trade   // round 11 (part-timer r4): warn before Approve, not only on it
-    // round 21 (all r20 bots): ONE duplicate box. 'Already exported' is a line in it, only on pending cards, and gone after a decision
-    el.hidden = !xe.length || c.status !== "pending";
+    // round 21 (all r20 bots): ONE duplicate box. 'Already exported' is a line in it, and gone after a decision (an approved
+    // card keeps it only while its question is open, or the next export would hold it back with nowhere to answer)
+    el.hidden = !xe.length || (c.status !== "pending" && !xe[0].ask);
     // v0.4.6 #6: the same count as the Approve dialog ("Exported before (N)"); other people's cards are a count, never a link
-    if (xe.length) el.innerHTML = `<b>${esc(xeLine(xe))}</b> ${LEFT_OUT}`;
+    if (xe.length) el.innerHTML = `<b>${esc(xeLine(xe))}</b> ${xeNext(xe)}`;
   }
   $("#rConf").innerHTML =
     "Scan " + confBar(d.conf ?? f.overall_confidence, d.status === "pending" && Object.keys(d.hard || {}).length > 0); // newcomer r9 N5: same number as the queue
@@ -364,13 +365,21 @@ async function openCard(id, opts = {}) {
   renderDupes(d);
   {
     const kids = ["#rExported", "#rDupQ", "#rDupC"].map(q => $(q));
-    // v0.4.3 #8 (newcomer): the headline has no counts; Approve says "exported before" once
-    if (!kids[1].hidden && !kids[0].hidden) kids[0].hidden = true;
+    // "left out of the next file" stays readable next to the look-alike question: Different does not change it for a person
+    // who was exported under the same name and address. The buttons are there once: in that question, or else on this line.
+    if (!kids[0].hidden && (d.exported_elsewhere || [])[0].ask && !sameBtns()) {
+      kids[0].insertAdjacentHTML(
+        "beforeend",
+        ` <div class="btns"><button type="button" class="btn" id="xDiff">Different</button> ${COPY_BTN}</div>`,
+      );
+      $("#xDiff").onclick = e => act(e.currentTarget, {keep_apart: "all"}, "Marked different.");
+    }
+    $$("#rDupBox .dCopy").forEach(b => (b.onclick = () => decide("rejected", $("#bReject"))));
     $("#rDupBox").hidden = kids.every(k => k.hidden);
     // v0.4.2 #8: once the question is answered the box is no longer orange (a plain note)
     const ans =
-      d.status !== "pending" ||
-      ((!(d.dupes.queue || []).some(x => !x.kept_apart) || d.dup_decided) && !$("#rDupC .btns") && kids[0].hidden);
+      (d.status !== "pending" && kids[0].hidden) ||
+      ((!liveDupes(d) || d.dup_decided) && !$("#rDupC .btns") && kids[0].hidden);
     $("#rDupBox").className = ans ? "dupdone small" : "alert warn";
   }
   $("#rWarn").hidden = !f.fallback_reason;
@@ -515,9 +524,20 @@ const normV = (i, v) => {
 // v0.4.8 #5: name WHICH earlier export (person + date), never a bare count
 // v0.4.9 #5: "Exported Oct 28, 1:56 PM." (+ the file only for your own export, + the card only when it is another one you can open)
 const LEFT_OUT = "This person will be left out of the next file.";
+// what follows from that line: who may still be let into the next file, and how
+function xeNext(xe) {
+  if (!xe[0].ask) return LEFT_OUT;
+  if (!xe[0].other_name) return LEFT_OUT + " If this is somebody else, press Different.";
+  return "If this is somebody else, press Different. Until then this card is left out of the next file.";
+}
+// for a look-alike that can't be merged here (another batch, or someone else's card): the answer for "it is the same person"
+const COPY_BTN = `<button type="button" class="btn dCopy" title="The other card stays. This one is rejected.">Same person: reject this copy</button>`;
 function xeLine(xe) {
   const x = xe[0],
     w = x.last_ts ? when(x.last_ts) : "";
+  // the same address under another name is not yet the same person
+  if (x.other_name)
+    return `Same email as ${x.card_id ? "#" + x.card_id + " " + (x.name || "") : "somebody"} (exported ${w || "before"}), but another name.`;
   const who_ = x.this_card || x.hidden || !x.card_id ? "" : ` as #${x.card_id}${x.name ? " " + x.name : ""}`;
   return `Exported ${w || "before"}${x.last_file ? " in " + x.last_file : ""}${who_}.`;
 }
@@ -1198,13 +1218,15 @@ function renderDupes(d) {
   $("#rDupQ").hidden = !all.length && !hid;
   if (!all.length && hid) {
     $("#rDupQ").innerHTML =
-      `<b>Looks like ${plural(hid, "card")} in another batch.</b> <div class="btns"><button type="button" class="btn" id="dDiff">Different</button></div>`;
+      `<b>Looks like ${plural(hid, "card")} in another batch.</b> <div class="btns"><button type="button" class="btn" id="dDiff">Different</button> ${d.dupes.hidden_live ? COPY_BTN : ""}</div>`;
     $("#dDiff").onclick = e => act(e.currentTarget, {keep_apart: "all"}, "Marked different.");
   }
   if (all.length) {
     // round 22 (datamanager r21): a STABLE merge target (no #354/#127 flipping): same tiers, then the lowest card number
     // v0.4.1 #2 (skeptic H2): the BEST match: same scanner and batch first, then scanned twice, then the name/email/phone score; the id only breaks ties
+    // a rejected card comes last: nothing can be merged into it, and it must not hide the Same button of a live one
     const rank = x => [
+      x.other_status === "rejected" ? 1 : 0,
       x.same_user && x.same_batch ? 0 : 1,
       x.strong ? 0 : 1,
       x.same_user ? 0 : 1,
@@ -1219,11 +1241,15 @@ function renderDupes(d) {
     };
     const bestQ = [...q].sort(cmp)[0] || [...all].sort(cmp)[0];
     const canSame = !!(bestQ && bestQ.same_user && bestQ.can_same !== false); // the server refuses a merge into another person's card
+    const canCopy = !canSame && q.some(x => x.other_status !== "rejected"); // never the last copy that is left
     // v0.4.2 #11 (skeptic L3) / #8: someone else's look-alike gets no "Same person?" headline (only Different is possible); short text
     let head = "";
     if (bestQ && canSame) head = `<b>Same person?</b> ${cardLink(bestQ.card_id)}`;
+    else if (bestQ && bestQ.other_status === "rejected")
+      head = `<b>Looks like</b> ${cardLink(bestQ.card_id)} <span class="small">(rejected)</span>`;
     else if (bestQ)
       head = `<b>Looks like</b> ${cardLink(bestQ.card_id)} <span class="small">(${bestQ.same_batch ? "someone else's card" : "in another batch"})</span>`; // v0.4.7 #1
+    const twice = x => x.strong && x.other_status !== "rejected"; // of a rejected scan there is nothing left to choose
     let qHtml;
     if (res === "keep_both" && d.status !== "pending" && !d.dup_decided)
       qHtml = `<b>Looks like</b> ${plural(all.length, "other card")}.`;
@@ -1235,23 +1261,19 @@ function renderDupes(d) {
         // round 20 (reviewer r19): ONE 'Seen before' box: the best match, Same / Different person buttons, the rest under More
         // v0.4 #7: side by side, "Same person?", Same / Different; differences highlighted (Same = the existing merge, Different = keep both)
         head +
-        `${bestQ.strong ? ` <span class="small"><b>Scanned twice</b>: keep one.</span>` : ""}` +
+        `${twice(bestQ) ? ` <span class="small"><b>Scanned twice</b>: keep one.</span>` : ""}` +
         `<div class="dupgrid" id="dGrid" data-with="${bestQ.card_id}"><div class="mini"><div class="tag">This card</div></div><div class="mini"><div class="tag">#${bestQ.card_id}</div><p class="small" aria-busy="true"></p></div></div>` +
-        `<div class="btns">${q.some(x => !x.strong) ? `<button type="button" class="btn" id="dDiff">Different</button> ` : ""}${canSame ? `<button type="button" class="btn" id="dSame" aria-label="Same person: merge into #${bestQ.card_id}" title="Merge into #${bestQ.card_id}. You choose what to keep.">Same</button>` : ""}</div>` +
-        `<details class="more small"><summary>Details</summary><ul>${capList(q.map(x => `<li><a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id} ${esc(x.name || "(no name)")}</a>${x.organization ? ", " + esc(x.organization) : ""} (${esc(x.status || "")}): ${esc(x.why_text || x.why.join(", "))}${x.strong ? ` <span class="small"><b>Scanned twice</b> (${x.why.includes("same photo") ? "same photo" : "same email or phone in this batch"}): keep one.</span>` : ""}</li>`))}</ul>` +
+        `<div class="btns">${q.some(x => !x.strong) ? `<button type="button" class="btn" id="dDiff">Different</button> ` : ""}${canSame ? `<button type="button" class="btn" id="dSame" aria-label="Same person: merge into #${bestQ.card_id}" title="Merge into #${bestQ.card_id}. You choose what to keep.">Same</button>` : ""}${canCopy ? COPY_BTN : ""}</div>` +
+        `<details class="more small"><summary>Details</summary><ul>${capList(q.map(x => `<li><a href="#review/${x.card_id}" aria-label="Open card #${x.card_id}">#${x.card_id} ${esc(x.name || "(no name)")}</a>${x.organization ? ", " + esc(x.organization) : ""} (${esc(x.status || "")}): ${esc(x.why_text || x.why.join(", "))}${twice(x) ? ` <span class="small"><b>Scanned twice</b> (${x.why.includes("same photo") ? "same photo" : "same email or phone in this batch"}): keep one.</span>` : ""}</li>`))}</ul>` +
         `<div class="btns"><label for="dDecide" class="small">Decision:</label> <select id="dDecide"><option value="">Choose…</option>` +
         (() => {
-          const opt = x =>
-            `<option value="merge:${x.card_id}">Same as #${x.card_id}${x.name ? " " + esc(x.name) : ""} – ${x.same_batch ? "this batch" : "other batch" + (x.status ? ", " + esc(x.status) : "")}</option>`;
-          // round 12 (coordinator r4 #5): ALWAYS grouped under headings, and every option says which batch it is in
-          const a_ = q.filter(x => x.same_batch && x.same_user),
-            b_ = q.filter(x => !x.same_batch && x.same_user); // v0.4.1 #2: never into another person's card
+          // the server merges only into a live card of the same person's scans in this batch
+          const l = q.filter(x => x.same_user && x.can_same !== false);
           // round 20 (reviewer r19): the best few only (duplicate scans first), not 25-38 options
-          const best = l => [...l.filter(x => x.strong), ...l.filter(x => !x.strong)].slice(0, 4);
-          return (
-            (a_.length ? `<optgroup label="── In this batch ──">${best(a_).map(opt).join("")}</optgroup>` : "") +
-            (b_.length ? `<optgroup label="── Earlier batches ──">${best(b_).map(opt).join("")}</optgroup>` : "")
-          );
+          const best = [...l.filter(x => x.strong), ...l.filter(x => !x.strong)].slice(0, 4);
+          const opt = x =>
+            `<option value="merge:${x.card_id}">Same as #${x.card_id}${x.name ? " " + esc(x.name) : ""}</option>`;
+          return l.length ? `<optgroup label="── In this batch ──">${best.map(opt).join("")}</optgroup>` : "";
         })() +
         (q.some(x => !x.strong)
           ? `<optgroup label="── Not the same person ──"><option value="keep">Different person – keep both${q.filter(x => !x.strong).length > 1 ? ` (${q.filter(x => !x.strong).length} cards${q.some(x => x.strong) ? ", not the ones scanned twice" : ""})` : ""}</option></optgroup>`
@@ -1283,16 +1305,7 @@ function renderDupes(d) {
         toast("Couldn't open #" + tid + ": " + x.message, 5000);
         return;
       }
-      const me = collect(),
-        F = {
-          first_name: "First name",
-          last_name: "Last name",
-          title: "Job title",
-          company: "Company",
-          website: "Website",
-          address: "Address",
-          department: "Department",
-        };
+      const me = collect();
       const str = v => (Array.isArray(v) ? v.map(p => (typeof p === "object" ? p.number : p)).join(", ") : v || "");
       // v0.4.3 #6 (coordinator): where both cards have a value, the person picks which one to keep; the other goes into the note
       const pick = x => {
@@ -1300,13 +1313,18 @@ function renderDupes(d) {
         if (x.why === "fails_check" && x.keep === "src") why = `(#${tid}'s fails a check)`;
         else if (x.why === "fuller" && x.keep === "src") why = "(fuller)";
         return (
-          `<select class="mkeep" data-f="${esc(x.field)}" aria-label="Keep for ${esc(F[x.field] || x.field)}"><option value="tgt"${x.keep === "tgt" ? " selected" : ""}>Keep #${tid}'s</option><option value="src"${x.keep === "src" ? " selected" : ""}>Keep this card's</option></select>` +
+          `<select class="mkeep" data-f="${esc(x.field)}" aria-label="Keep for ${esc(LABEL[x.field] || x.field)}"><option value="tgt"${x.keep === "tgt" ? " selected" : ""}>Keep #${tid}'s</option><option value="src"${x.keep === "src" ? " selected" : ""}>Keep this card's</option></select>` +
           `<span class="small"> ${why}</span>` +
           // v0.4.4 #2 (data-manager/coordinator): a live line says exactly which value goes to the note
           `<div class="small mnote" data-t="${esc(x.target)}" data-s="${esc(x.this)}">Goes to note: ${esc(x.keep === "src" ? x.target : x.this)}</div>`
         );
       };
       const after = x => {
+        // the server never copies a value that fails its checks: say so here instead of "nothing is lost"
+        if (x.why === "not_kept")
+          return x.to_note
+            ? `<b>kept: #${tid}'s value</b> (this card's fails a check: it goes to the note)`
+            : `<b>not copied</b>: it fails a check. If it is right, type it into #${tid}.`;
         if (!x.target) return "added to #" + tid;
         if (x.why === "spacing") return "<b>kept: #" + tid + "'s value</b> (only spacing or capitals differ)";
         return pick(x);
@@ -1315,7 +1333,7 @@ function renderDupes(d) {
         pv.rows
           .map(
             x =>
-              `<tr><th scope="row">${F[x.field] || x.field}</th><td>${esc(x.target) || "<i>empty</i>"}</td><td>${esc(x.this)}</td><td>${after(x)}</td></tr>`,
+              `<tr><th scope="row">${esc(LABEL[x.field] || x.field)}</th><td>${esc(x.target) || "<i>empty</i>"}</td><td>${esc(x.this)}</td><td>${after(x)}</td></tr>`,
           )
           .join("") +
         ["emails", "phones", "social"]
@@ -1325,13 +1343,15 @@ function renderDupes(d) {
                 (typeof x === "object" ? x.number : x).replace(/\D/g, k === "phones" ? "" : "$&").toLowerCase(),
               ),
             );
+            const whole = x =>
+                k !== "phones" ||
+                (x.number || "").replace(/\s*(x|ext\.?)\s*\d+$/i, "").replace(/\D/g, "").length >=
+                  ((x.number || "").trim().startsWith("+") ? 8 : 10),
+              cut = (me[k] || []).filter(
+                x => !whole(x) && ![...have].some(h => h.endsWith((x.number || "").replace(/\D/g, ""))),
+              );
             const add = (me[k] || [])
-              .filter(
-                x =>
-                  k !== "phones" ||
-                  (x.number || "").replace(/\s*(x|ext\.?)\s*\d+$/i, "").replace(/\D/g, "").length >=
-                    ((x.number || "").trim().startsWith("+") ? 8 : 10),
-              )
+              .filter(whole)
               .filter(
                 x =>
                   ![...have].some(h => k === "phones" && h.endsWith((x.number || "").replace(/\D/g, ""))) &&
@@ -1357,6 +1377,9 @@ function renderDupes(d) {
                 )
                 .join("") +
               dropRows +
+              (cut.length
+                ? `<tr><th scope="row">${LABEL[k] || k}</th><td>${esc(str(t[k])) || "<i>empty</i>"}</td><td>${esc(str(cut))}</td><td>not added (the number is too short)</td></tr>`
+                : "") +
               (plain.length
                 ? `<tr><th scope="row">${LABEL[k] || k}</th><td>${esc(str(t[k])) || "<i>empty</i>"}</td><td>${esc(str(plain))}</td><td>${
                     k === "phones" &&
@@ -1418,7 +1441,9 @@ function renderDupes(d) {
         const ids = q.filter(x => !x.strong).map(x => x.card_id);
         // v0.4.4 #4: the exported look-alikes are named HERE, once, so Approve doesn't ask again
         // v0.4.6 #6: a short "Marked different." (the exported-before count is in the box and the Approve dialog)
-        act(e.currentTarget, {keep_apart: ids.length === 1 && !hid ? ids : "all"}, "Marked different.");
+        // "all" also answers for an earlier exported card that is in no list here (its batch may be archived)
+        const xa = ((d.exported_elsewhere || [])[0] || {}).ask;
+        act(e.currentTarget, {keep_apart: ids.length === 1 && !hid && !xa ? ids : "all"}, "Marked different.");
       };
       const ds = $("#dSame"),
         dd = $("#dDiff");
@@ -1536,7 +1561,7 @@ async function act(btn, extra, okMsg, sid = S.cur && S.cur.id) {
     toast(`Not saved: you moved from card #${sid} to another card. Open #${sid} and try again.`, 7000);
     return;
   }
-  $$("#rDupQ button, #rDupC button").forEach(b => {
+  $$("#rExported button, #rDupQ button, #rDupC button").forEach(b => {
     if (b !== btn) b.disabled = true;
   });
   clearTimeout(rPoll);
@@ -1660,8 +1685,11 @@ async function decide_(status, btn) {
     return;
   }
   const sid = S.cur.id; // round 11 (part-timer r4): the card is fixed when the action starts (see act())
-  if (status === "rejected" && S.cur.status === "approved" && S.cur.exported) {
-    // v0.4.4 #7: say why, before asking anything
+  if (
+    status === "rejected" &&
+    ((S.cur.status === "approved" && S.cur.exported) || (S.cur.exported_elsewhere || []).some(x => x.this_card))
+  ) {
+    // v0.4.4 #7: say why, before asking anything (a card moved back to Pending is in that file just the same)
     await ask({
       title: "Can't reject",
       html: `<p>Card #${sid} was already exported, so it can't be rejected here.</p><p class="small">If it shouldn't be in MC Trade, remove it there and add a note on the card.</p>`,
@@ -1792,7 +1820,7 @@ async function decide_(status, btn) {
       bits.push(
         `<p>AI check not finished.${aiWas === "queued" ? " Deciding now <b>cancels</b> it." : " Its suggestions appear later."}</p>`,
       );
-    if (status === "approved" && xe0.length) bits.push(`<p>${esc(xeLine(xe0))} ${LEFT_OUT}</p>`); // round 23 (datamanager/reviewer r22): asked even while the AI is checking
+    if (status === "approved" && xe0.length) bits.push(`<p>${esc(xeLine(xe0))} ${xeNext(xe0)}</p>`); // round 23 (datamanager/reviewer r22): asked even while the AI is checking
     const needWhy = status === "approved" && Object.keys(soft0).length > 0;
     if (needWhy)
       bits.push(
@@ -1805,13 +1833,14 @@ async function decide_(status, btn) {
     if (status === "rejected") t0 = "Reject before the AI check?";
     else if (aiBusy && warn0) t0 = "Approve anyway?";
     else if (aiBusy) t0 = "AI check not finished";
+    else if (xe0[0].other_name) t0 = "Same person?";
     else t0 = "Exported before"; // not rejecting and no AI wait: this dialog is here because of xe0
     if (aiBusy && t0 === "AI check not finished") bits[0] = bits[0].replace("AI check not finished. ", ""); // v0.4.5 UX: the title already says it
     // v0.4.8 #12 (newcomer: stacked AI + Exported-before messages): one short message when both apply
     if (aiBusy && warn0 && status === "approved" && !needWhy) {
       bits.length = 0;
       bits.push(
-        `<p>${esc(xeLine(xe0))} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}. ${LEFT_OUT}</p>`,
+        `<p>${esc(xeLine(xe0))} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}. ${xeNext(xe0)}</p>`,
       );
     }
     const r0 = await ask({
@@ -2292,7 +2321,7 @@ $("#backFile").onchange = async e => {
 $("#bDelete").onclick = async () => {
   const r = await ask({
     title: `Delete card #${S.cur.id} permanently?`,
-    html: '<p>For removal requests. Deletes the photo, details and stored export copies. This can\'t be undone. The audit log keeps who did what and when, with personal details removed. Files already in MC Trade must be removed there.</p><details class="more small"><summary>More</summary>Export files already downloaded to a computer must be deleted there too.</details>',
+    html: '<p>For removal requests. Deletes the photo, details and stored export copies. This can\'t be undone. The audit log keeps who did what and when, with personal details removed. Files already in MC Trade must be removed there.</p><details class="more small"><summary>More</summary>Details it gave to another card in a merge are deleted there too. Export files already downloaded to a computer must be deleted there as well.</details>',
     buttons: [
       {label: "Delete permanently", cls: "danger", value: 1},
       {label: "Cancel", value: null, primary: true},
@@ -2301,8 +2330,14 @@ $("#bDelete").onclick = async () => {
   if (!r.value) return;
   try {
     const x = await post(`/api/admin/cards/${S.cur.id}/delete`, {confirm: S.cur.id});
-    toast(`Card #${x.deleted} deleted.`);
+    const from = (x.merged_into || []).map(i => "#" + i).join(", "),
+      back = (x.moved_to_pending || []).map(i => "#" + i).join(", ");
+    const msg =
+      `Card #${x.deleted} deleted.` +
+      (from ? ` The details it had given to ${from} are deleted there too.` : "") +
+      (back ? ` Back in pending: ${back}. Open and check.` : "");
     location.hash = SS.queueHash || "queue";
+    setTimeout(() => toast(msg, from ? 9000 : 4500), 400); // after the route change (it clears toasts)
     refreshCounts();
   } catch (e) {
     toast("Not deleted: " + e.message, 5000);
@@ -2334,10 +2369,14 @@ function enterOk(e) {
     return false;
   return !e.shiftKey && !e.isComposing;
 }
-const sameOpen = () => {
+const sameBtns = () => {
   const q = $("#rDupQ");
   return !!(q && !q.hidden && q.querySelector("#dSame, #dDiff"));
 };
+// a look-alike nobody has answered yet; a rejected one is a hint and never holds the card up (the server says the same)
+const liveDupes = d =>
+  !!d.dupes.hidden_open || (d.dupes.queue || []).some(x => !x.kept_apart && x.other_status !== "rejected");
+const sameOpen = () => sameBtns() && (!S.cur || liveDupes(S.cur)); // no card yet: the last one is still on screen
 // v0.4.6 #4/#9: ONE message for "why can't I approve yet": a misread on the saved card is named first; "Same or Different"
 // only when there is a Same button; never the same toast twice in a row
 let lastSameT = 0;
@@ -2364,7 +2403,9 @@ function blockedMsg(hard, ov) {
 function sameMsg() {
   const h = (S.cur && S.cur.hard) || {};
   if (Object.keys(h).length) return blockedMsg(h, S.cur.overridable);
-  return $("#rDupQ #dSame") ? "Same person? Answer Same or Different first." : "Pick Different first.";
+  return $("#rDupQ #dSame")
+    ? "Same person? Answer Same or Different first."
+    : "Same person or different? Answer first.";
 }
 function sameToast(ms) {
   if (Date.now() - lastSameT < 2500) return;

@@ -176,7 +176,9 @@ def test_v046_reviewer_confirm_refused_is_audited_and_needs_admin_flag(env):
 # ---- #4 / #9 toast wording
 def test_v046_same_or_different_toast_wording():
     js = _src("app/static/ui/views/review.js")
-    assert 'return $("#rDupQ #dSame") ? "Same person? Answer Same or Different first." : "Pick Different first.";' in js
+    assert "Same person? Answer Same or Different first." in js.split("function sameMsg()")[1][:400]
+    # a look-alike in another batch has two answers now (Different, or reject this copy), so the toast names neither
+    assert "Same person or different? Answer first." in js.split("function sameMsg()")[1][:400]
     assert (
         "function blockedMsg(hard, ov)" in js and js.count('toast("Same person? Answer Same or Different first."') == 0
     )

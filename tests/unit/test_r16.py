@@ -162,7 +162,7 @@ def test_export_refuses_stale_signoff_and_busy_is_audited(env):
     )
     chk = adm.get("/api/export/check?status=approved_new&batch=r16-ex").json()
     vs = chk["versions"]
-    assert set(vs) == {"template", "contacts", "cards"}
+    assert set(vs) == {"template", "contacts", "cards", "settings"}
     view = adm.get("/api/export/xlsx?preview=1&view=1&status=approved_new&batch=r16-ex").json()
     assert view["versions"] == vs
     f = store.get(a)["fields"]
