@@ -288,6 +288,12 @@ def test_the_phone_is_told_that_the_back_was_not_used(env, phone):  # noqa: F811
     assert r["pdf"] and r["back_skipped"] is True
     r = _up(pc, phone, tok, data=_jpg(G.card(6)), back=back).json()
     assert r["cards"] == 1 and "back_skipped" not in r
+    # the photos are read to the end here: a later test puts a stand-in in place of the reader, and this back would get its text
+    for _ in range(600):
+        with env["ui"].JLOCK:
+            if all(j["state"] in ("done", "error", "split", "cancelled") for j in env["ui"].JOBS.values()):
+                break
+        time.sleep(0.2)
 
 
 def test_the_guides_name_the_message_and_the_leftover_card():
