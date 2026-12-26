@@ -660,7 +660,9 @@ async function bulk_(status, btn, ids) {
   }
   const lk0 = pre ? pre.lookalikes || [] : [],
     ai0 = pre ? pre.ai_pending || [] : [],
-    sk0 = pre ? pre.skipped || [] : [];
+    sk0 = pre ? pre.skipped || [] : [],
+    chk0 = pre ? pre.to_check || [] : [],
+    new0 = pre ? pre.crm_new || [] : [];
   // round 16 (reviewer r15 N2, coordinator r15 #6): words instead of raw scores, and long lists are capped
   const why16 = w =>
     String(w || "")
@@ -678,25 +680,57 @@ async function bulk_(status, btn, ids) {
         cap17(sk0, x => `<li>${cardLink(x.id)}: ${esc(why16(x.why))}</li>`),
       )}</li>`,
     );
+  if (chk0.length) {
+    const byAi = chk0.filter(x => x.ai);
+    line.push(
+      `<li><b>${plural(chk0.length, "card")}</b> ${chk0.length === 1 ? "has" : "have"} something to check${byAi.length ? ` (${byAi.length} filled by the AI)` : ""}. ${show(
+        chk0.length,
+        cap17(
+          byAi.concat(chk0.filter(x => !x.ai)),
+          x => `<li>${cardLink(x.id)}: ${esc(x.fields.map(k => LABEL[k] || k).join(", "))}</li>`,
+          50,
+        ),
+      )}</li>`,
+    );
+  }
   if (ai0.length) line.push(`<li>${plural(ai0.length, "card")}: AI check not finished (approving cancels it).</li>`);
   if (lk0.length)
     line.push(
-      `<li>${plural(lk0.length, "card")} may already be in MC Trade. ${show(
+      `<li>${plural(lk0.length, "card")} may be approved in another batch already. ${show(
         lk0.length,
         cap17(lk0, w => `<li>${cardLink(w.id)}: ${esc(why16(w.why))}</li>`),
       )}</li>`,
     );
+  if (new0.length)
+    line.push(
+      `<li>${plural(new0.length, "card")} may already be in MC Trade. Approve adds ${new0.length === 1 ? "it" : "them"} as new. ${show(
+        new0.length,
+        cap17(new0, x => `<li>${cardLink(x.id)}: ${esc(x.name)}${x.sample ? " (practice contacts)" : ""}</li>`),
+      )}</li>`,
+    );
   if (decided.length) line.push(`<li>${plural(decided.length, "card")} already decided.</li>`);
   const preHtml = line.length ? `<ul>${line.join("")}</ul>` : "";
-  const restN = pre ? (pre.would_approve || []).filter(i => !lk0.some(w => w.id === i)).length : 0;
+  const alike = new Set(lk0.map(w => w.id)),
+    open = new Set(chk0.map(x => x.id)),
+    noAlike = pre ? (pre.would_approve || []).filter(i => !alike.has(i)).length : 0,
+    restN = pre ? (pre.would_approve || []).filter(i => !alike.has(i) && !open.has(i)).length : 0;
   const goN = pre ? (pre.would_approve || []).length : ids.length; // round 16 (newcomer r15 #1): the button counts what really happens
   let goBtns = [];
-  if (lk0.length)
+  if (lk0.length || chk0.length)
     goBtns = [
       ...(restN
-        ? [{label: `Approve the other ${restN}, leave the look-alikes pending`, cls: "ok", value: "rest"}]
+        ? [
+            {
+              label: `Approve the other ${restN}` + (chk0.length ? "" : ", leave the look-alikes pending"),
+              cls: "ok",
+              value: "rest",
+            },
+          ]
         : []),
-      {label: allN17(goN), value: "goxb"},
+      ...(lk0.length && noAlike > restN
+        ? [{label: `Approve ${noAlike}, leave the look-alikes pending`, value: "noalike"}]
+        : []),
+      {label: allN17(goN), value: lk0.length ? "goxb" : "go"},
     ];
   else if (goN) goBtns = [{label: `${verb} ${goN}`, cls: status === "approved" ? "ok" : "danger", value: "go"}];
   const r = await ask({
@@ -724,8 +758,10 @@ async function bulk_(status, btn, ids) {
   }
   let res = null,
     xbOk = r.value === "goxb",
-    ids_ = r.value === "rest" ? ids.filter(i => !lk0.some(w => w.id === i)) : ids;
-  if (r.value === "goxb" || r.value === "rest") r.value = "go";
+    ids_ = ids;
+  if (r.value === "rest" || r.value === "noalike")
+    ids_ = ids.filter(i => !alike.has(i) && !(r.value === "rest" && open.has(i)));
+  if (["goxb", "rest", "noalike"].includes(r.value)) r.value = "go";
   for (let round = 0; round < 3; round++) {
     // round 9 (coordinator N7): cross-batch look-alikes are asked about BEFORE approving
     let ask_ = null;
@@ -781,7 +817,7 @@ async function bulk_(status, btn, ids) {
     const msg =
       `Done: ${plural(res.updated.length, "card")} ${status}.` +
       (res.skipped.length ? ` ${res.skipped.length} skipped (still pending: open them from the queue).` : "") +
-      (warn.length ? ` ${plural(warn.length, "card")} may already be in MC Trade.` : ""); // round 21: no second dialog repeating the list
+      (warn.length ? ` ${plural(warn.length, "card")} may be approved in another batch already.` : ""); // round 21: no second dialog repeating the list
     toast(msg, res.skipped.length || warn.length ? 7000 : 4500, res.updated.length > 0);
     refreshUndo();
     refreshCounts(); // round 12 (reviewer r10): nav badge follows a bulk decision
