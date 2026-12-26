@@ -310,6 +310,7 @@ def create_window(title, html):
     if os.environ.get("NO_WEBVIEW"):
         raise RuntimeError("no runtime")
     print("WINDOW " + html, flush=True)
+    return types.SimpleNamespace(events=types.SimpleNamespace(closed=[]), expose=lambda *f: None)
 sys.modules["webview"] = types.SimpleNamespace(create_window=lambda t, html, **kw: create_window(t, html), start=lambda: None)
 webbrowser.open = lambda url: print("BROWSER " + url, flush=True)
 """
