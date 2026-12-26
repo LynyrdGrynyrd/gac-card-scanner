@@ -311,6 +311,30 @@ def test_an_earlier_back_photo_goes_with_the_card(p, how):
     assert not backs & set(os.listdir(ui.UP))
 
 
+@pytest.mark.parametrize("since", ["", "own back photo", "merged into another card"])
+def test_a_back_photo_that_undo_gave_back_stays_with_its_card(p, since):
+    """Merged into the wrong card and undone: that card's history still names the photo, but it is somebody else's."""
+    ui = p["ui"]
+    a = person(p, "prw", first_name="Zebulon", emails=["zebulon@prw.example.com"])
+    e = person(p, "prw", first_name="Elsa", emails=["elsa@prw.example.com"])
+    back = add_back(p, e)
+    merge(p, e, a)
+    assert ui.meta(a)["back_image"] == back
+    ok(p["rev"].post("/api/undo", json={"batch": "prw"}))
+    assert ui.meta(e)["back_image"] == back and ui.meta(a)["back_image"] is None
+    own, holder = None, e
+    if since == "own back photo":
+        own = add_back(p, a)
+    elif since:
+        holder = person(p, "prw", first_name="Orla", emails=["orla@prw.example.com"])
+        merge(p, e, holder)
+    delete(p, a)
+    assert ui.meta(holder)["back_image"] == back and back in os.listdir(ui.UP)
+    assert own not in os.listdir(ui.UP)
+    delete(p, e)
+    assert back not in os.listdir(ui.UP), "it goes with its own person"
+
+
 def test_a_back_photo_that_is_read_while_the_card_is_deleted(p, monkeypatch):
     ui = p["ui"]
     a = person(p, "prk", first_name="Zebulon")

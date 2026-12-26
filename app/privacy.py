@@ -201,7 +201,10 @@ def _hard_delete(cid, user):
         for tid in with_back:
             photos.add(U.meta(tid).get("back_image"))
             U.set_meta(tid, back_image=None)
-        for ph in {os.path.basename(n) for n in photos | {c.get("image"), m.get("back_image")} if n}:
+        photos |= {c.get("image"), m.get("back_image")}
+        # not one that another card shows: after the Undo of a merge the history here still names that card's own photo
+        photos -= {r[0] for r in x.execute("SELECT image FROM cards UNION SELECT back_image FROM card_meta")}
+        for ph in {os.path.basename(n) for n in photos if n}:
             files += [f"uploads/{ph}"] + [f"thumbs/{ph}.{w}.webp" for w in U.THUMB_SIZES]
         files += [f"examples/{tid}" for tid in targets]  # its test example has the merged details in it
         for tid in targets:  # a stored AI suggestion of a target can quote merged values: drop it
