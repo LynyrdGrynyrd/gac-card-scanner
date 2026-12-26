@@ -2,7 +2,7 @@
 Stages: QR/vCard decode -> hybrid OCR (PP-OCR det + Tesseract rec) -> rule parser -> optional local VLM merge."""
 
 import difflib, json, os, re
-from . import email_evidence, formats, ocr, parser, qr, surecheck
+from . import email_evidence, formats, name_retry, ocr, parser, qr, surecheck
 
 FIX_KEYS = ("title", "company", "emails", "phones", "website", "address")
 
@@ -33,7 +33,7 @@ def _closest(val, lines):
     return best if bs >= 0.5 else ""
 
 
-def mark_read_changes(f, text):
+def mark_read_changes(f, text, *, qr_fields=()):
     """v0.4.1 #3 (datamanager H2): EVERY automatic change is marked, not only the post-fix ones. A value that is not
     printed as-is in the OCR text was changed by the clean-up (spacing, a fixed letter in a phone number, a joined word):
     auto_fixed gets what was read. Phones changed this way get a low confidence, so the field shows 'Check'."""
@@ -49,14 +49,14 @@ def mark_read_changes(f, text):
         v = f.get(k)
         if v and k not in af and not present(v) and not all(present(p) for p in re.split(r",\s*", v) if p.strip()):
             af[k] = _closest(_sq(v), lines) or None
-    # 2026-12: also a last name that was taken from the spelling of the email (a QR code's name is no guess)
-    last = f.get("last_name")
-    if (
-        last
-        and _sq(last).lower() not in re.sub(r"\S*@\S*|\b(?:https?:|www)\S*", " ", flat)
-        and "qr" not in (f.get("sources") or {})
-    ):
-        af["last_name"] = _closest(_sq(f"{f.get('first_name')} {last}"), lines) or None
+    # A different spelling from a second reading should be visible, even if the email contains it too.
+    if "name" not in qr_fields:
+        prose = re.sub(r"\S*@\S*|\b(?:https?:|www)\S*", " ", flat)
+        for k in ("first_name", "last_name"):
+            part = _sq(f.get(k)).lower()
+            if part and k not in af and not re.search(rf"(?<!\w){re.escape(part)}(?!\w)", prose):
+                name = _sq(f"{f.get('first_name') or ''} {f.get('last_name') or ''}")
+                af[k] = _closest(name, lines) or None
     addr = f.get("address")
     if addr and "address" not in af and not all(present(p) for p in re.split(r",\s*", addr) if p.strip()):
         af["address"] = _closest(_sq(addr), lines) or None
@@ -126,6 +126,9 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
                 if not f.get(k) and f2.get(k):
                     f[k] = f2[k]
                     filled[k] = (f2.get("confidence") or {}).get(k)
+            from . import address_evidence
+
+            address_evidence.restore_street(f, cropped, lines0 or [], crop_lines)
             seen = {ln.strip().lower() for ln in r["text"].splitlines()}
             # don't show the front twice
             extra = [ln for ln in r2["text"].splitlines() if ln.strip() and ln.strip().lower() not in seen]
@@ -149,6 +152,10 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         del photo["note"]
     if not qr_email:
         email_evidence.apply(f, lines0, crop_lines, r["text"])
+    if "website" not in qr_fields:
+        email_evidence.restore_website(f, lines0, crop_lines)
+    if "name" not in qr_fields and "structured" not in r:
+        name_retry.apply(f, lines0, crop_lines, data)
     cons = os.getenv("CONSISTENCY", "1") == "1"
     if cons:  # first pass: the AI merge below reads these confidences
         from . import consistency, plausibility
@@ -187,7 +194,7 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
                 conf[k] = pre[k]
         consistency.apply(f)
         plausibility.apply(f)
-    mark_read_changes(f, r["text"])
+    mark_read_changes(f, r["text"], qr_fields=qr_fields)
     # v0.4.15: fields the card does not back up are not "sure" (values untouched)
     if os.getenv("SURE_CHECK", "1") == "1":
         surecheck.apply(f, r["text"], skip=qr_fields)

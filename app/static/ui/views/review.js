@@ -1,6 +1,6 @@
 // Review card: the form, drafts, AI suggestions, duplicates, approve/reject/save, prev/next.
 import {S} from "../core/state.js";
-import {$, $$, LABEL, SS, esc, fmtEta, plural, when} from "../core/dom.js";
+import {$, $$, LABEL, SS, aiEstimate, esc, plural, when} from "../core/dom.js";
 import {call, post} from "../core/api.js";
 import {draftKey, dropDraft, keepDraft, onDraftVals, saveDraft} from "../core/store.js";
 import {hideToast, toast} from "../ui/toast.js";
@@ -348,6 +348,7 @@ async function openCard(id, opts = {}) {
   {
     const af = f.auto_fixed || {},
       AFID = {
+        first_name: "first_name",
         last_name: "last_name",
         title: "title",
         company: "company",
@@ -785,16 +786,13 @@ function renderAI(d) {
   const canAsk = d.status === "pending" && !d.image_deleted && s !== "checking"; // reviewer r7: also while waiting in line (moves it up)
   let h = "";
   if ((s === "queued" || s === "checking") && d.status === "pending") {
-    const p = d.ai_progress || {},
-      t0 = s === "checking" ? x.started : x.queued_at,
-      secs = t0 ? Math.max(0, Math.round(Date.now() / 1000 - t0)) : 0;
-    let lead = "AI check soon";
-    if (p.eta_seconds) lead = `AI check in ~${fmtEta(p.eta_seconds)}`;
-    else if (s === "checking") lead = "AI check running…";
-    // round 21 (all r20 bots): ONE plain sentence
-    h =
-      `<b>${lead}.</b> Keep working.` +
-      `<div class="progress mini" aria-hidden="true"><div style="width:${s === "queued" ? 5 : Math.min(95, Math.round((100 * secs) / (p.typical_seconds || 60)))}%"></div></div>`;
+    const p = d.ai_progress || {};
+    const state = s === "checking" ? "AI check running" : "AI check queued";
+    h = `<b>${state}.</b> ${aiEstimate(p)} Keep working.`;
+    if (s === "checking" && p.eta_seconds && p.typical_seconds) {
+      const percent = Math.min(95, Math.round((100 * p.current_running_seconds) / p.typical_seconds));
+      h += `<div class="progress mini" aria-hidden="true"><div style="width:${percent}%"></div></div>`;
+    }
   }
   const ruleHints = (d.attention || []).filter(a => ["hint", "consistency"].includes(a.code));
   if (s === "checked" && x.not_applied === "bad_answer")
@@ -957,7 +955,7 @@ function renderAI(d) {
         toast(e.message, 5000);
       }
     };
-  if (s === "queued" || s === "checking")
+  if ((s === "queued" || s === "checking") && S.WAIT_AI !== d.id)
     rPoll = setTimeout(async () => {
       if (document.hidden) {
         renderAI(d);
@@ -969,22 +967,14 @@ function renderAI(d) {
       } // round 15 (part-timer r14): never reload the card under an open question (the merge dialog vanished); try again later
       if ($("#v-review").hidden || !S.cur || S.cur.id !== d.id || S.SAVING) return; // round 10: root cause of the ghost "unsaved" badge: this
       const n = await call("/api/cards/" + d.id); // poll re-opened the card with the TYPED values while a save was in flight
-      if (S.SAVING || !S.cur || S.cur.id !== d.id) return;
+      if (S.SAVING || !S.cur || S.cur.id !== d.id || S.WAIT_AI === d.id) return;
       if ($("#dlg").open || DECIDING) {
         renderAI(d);
         return;
       } // round 17 (part-timer r16 #1): a question opened while this poll waited stays open; try again later
       if (n.ai_status === s) return renderAI(n);
-      const kept = S.dirty,
-        waited = S.WAIT_AI === d.id;
+      const kept = S.dirty;
       await openCard(d.id, {keep: true});
-      if (waited) {
-        S.WAIT_AI = null;
-        $("#aiWait")?.remove();
-        toast("AI check finished. Check it, then Approve.", 6000, true);
-        $("#bApprove").focus();
-        return;
-      }
       const rh = (n.attention || []).some(a => ["hint", "consistency"].includes(a.code)) || (n.low || []).length;
       const ad_ = n.ai_detail || {},
         filled_ = ad_.applied && n.ai_status === "checked" ? (ad_.changed || []).map(k => LABEL[k] || k) : null; // AIFILL
@@ -1677,12 +1667,13 @@ function waitForAI(sid) {
   // v0.4.8 #12 (newcomer: the line vanished after ~1 min with no word): the line stays (put back after a re-render), shows the
   // minutes waited, and every way out says what happened.
   S.WAIT_AI = sid;
+  clearTimeout(rPoll); // Only this timer follows a check while we wait. Queued → checking is not completion.
   $("#aiWait")?.remove();
   clearTimeout(waitForAI.t);
   const t0 = Date.now(),
     line = () => {
       const m = Math.floor((Date.now() - t0) / 60000),
-        t = `Waiting for the AI check…${m ? " " + m + " min" : ""}`;
+        t = `Waiting for the AI check… ${m} of 15 min`;
       if (!$("#aiWait") && $("#bApprove"))
         $("#bApprove").insertAdjacentHTML("beforebegin", `<span id="aiWait" class="small" role="status"></span> `);
       if ($("#aiWait")) $("#aiWait").textContent = t;
@@ -1710,6 +1701,7 @@ function waitForAI(sid) {
       done = n && !["queued", "checking"].includes(st_),
       late = Date.now() - t0 > 15 * 60000;
     if (!done && !late) {
+      if (n && !$("#dlg").open && !DECIDING && !S.SAVING) renderAI(n);
       line();
       waitForAI.t = setTimeout(tick, 4000);
       return;
@@ -1722,8 +1714,9 @@ function waitForAI(sid) {
     $("#aiWait")?.remove();
     await openCard(sid, {keep: true});
     let msg = "AI check finished. Check it, then Approve.";
-    if (!done) msg = "The AI check is taking too long (15 min). You can approve without it.";
-    else if (/fail|error|off/.test(String(st_ || "")))
+    if (!done) msg = "Stopped waiting after 15 min. You can approve without the AI check.";
+    else if (st_ === "skipped") msg = "The AI check was skipped. Check the photo, then Approve.";
+    else if (!["checked", "suggested"].includes(st_) || n.ai_detail?.not_applied === "bad_answer")
       msg = "The AI check could not run on this card. Check it yourself, then Approve.";
     toast(msg, 8000, true);
     $("#bApprove")?.focus();
@@ -1966,6 +1959,7 @@ async function decide_(status, btn) {
         `<p>${esc(xeLine(xe0))} The AI check isn't finished${aiWas === "queued" ? "; approving cancels it" : ""}. ${xeNext(xe0)}</p>`,
       );
     }
+    if (aiBusy) bits.push("<p>You can wait here for up to 15 minutes. The AI can keep working after that.</p>");
     const r0 = await ask({
       title: t0,
       html: bits.join(""),

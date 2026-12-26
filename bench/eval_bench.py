@@ -129,7 +129,19 @@ def main(argv=None):
     ap.add_argument("--min-overall", type=float, metavar="PCT", help="fail when overall accuracy is below PCT percent")
     ap.add_argument("--min-printed", type=int, metavar="COUNT", help="fail when fewer printed values are right")
     ap.add_argument("--min-cards", type=int, metavar="COUNT", help="fail when fewer whole cards are right")
+    ap.add_argument(
+        "--min-contacts",
+        type=int,
+        metavar="COUNT",
+        help="minimum cards with correct name, emails, phones and phone types together",
+    )
     ap.add_argument("--max-unmarked", type=int, metavar="COUNT", help="fail when more wrong values carry no Check")
+    ap.add_argument(
+        "--max-checked-right",
+        type=int,
+        metavar="COUNT",
+        help="limit the number of correct printed values flagged for review",
+    )
     ap.add_argument("--totals", action="store_true", help="print only the totals: no card contents, no file names")
     ap.add_argument(
         "--details", metavar="FILE", help="with --totals: write the rest here (it holds the cards' contents)"
@@ -168,7 +180,7 @@ def run(a, mins, details):
     t0 = time.time()
     missing, no_cache, no_ai = [], [], []
     durations, peaks = [], []
-    complete_cards = complete_contacts = 0
+    complete_cards = contact_matches = checked_right = 0
     for fn, g in gt.items():
         if a.only and fn not in a.only:
             continue
@@ -205,11 +217,12 @@ def run(a, mins, details):
         for k, v in judge(f, g).items():
             count[k][v] += 1
             count[k]["unmarked"] += v in ("wrong", "extra") and k not in marks
+            checked_right += v == "right" and k in marks
         fp = f.get("phones") or []
         cf = f.get("confidence", {})
         ck = {"first_name": "name", "last_name": "name", "phone_types": "phones"}
         complete_cards += all(r.values())
-        complete_contacts += all(r[k] for k in ("first_name", "last_name", "emails", "phones"))
+        contact_matches += all(r[k] for k in ("first_name", "last_name", "emails", "phone_types"))
         for k, v in r.items():
             c = cf.get(ck.get(k, k))
             if c is not None or not v:
@@ -248,13 +261,14 @@ def run(a, mins, details):
     say(
         f"Calibration: wrong non-empty fields flagged <0.6: {calib['wrong_flagged']}/{calib['wrong']}; correct fields falsely flagged: {calib['right_flagged']}/{calib['right']}"
     )
-    say(f"Complete name/email/phone {complete_contacts}/{len(rows)}")
+    # These aggregates are useful on the office laptop, even when card details stay private.
+    print(f"Name, email and phone match (including blanks and phone types): {contact_matches}/{len(rows)}")
     if durations:
-        say(
+        print(
             f"Elapsed per card: median {median(durations):.2f}s, p95 {sorted(durations)[ceil(0.95 * len(durations)) - 1]:.2f}s"
         )
     if peaks:
-        say(f"Highest sampled reader RSS: {max(peaks):.1f} MiB")
+        print(f"Highest sampled reader RSS: {max(peaks):.1f} MiB")
     say("\nPer-category:")
     for c, (x, y) in sorted(cats.items(), key=lambda kv: kv[1][0] / kv[1][1]):
         say(f"  {c:22s} {x}/{y} = {x / y:.0%}")
@@ -281,6 +295,7 @@ def run(a, mins, details):
     print(f"Printed values right: {pct(all_['right'], printed)}")
     print(f"Whole cards right: {pct(complete_cards, len(rows))}")
     print(f"Wrong or extra values without a Check: {all_['unmarked']}")
+    print(f"Correct printed values with a Check: {pct(checked_right, all_['right'])}")
     print(f"Old score, for comparison (a blank read as blank counts as right): {pct(A, B)}")
     if missing or no_cache:
         print(f"Cards left out, photo or saved AI answer missing: {len(missing) + len(no_cache)}")
@@ -290,11 +305,14 @@ def run(a, mins, details):
     for name, got, least in (
         ("printed values right", all_["right"], a.min_printed),
         ("whole cards right", complete_cards, a.min_cards),
+        ("contact matches", contact_matches, a.min_contacts),
     ):
         if least is not None and got < least:
             fails.append(f"{name} {got} < {least}")
     if a.max_unmarked is not None and all_["unmarked"] > a.max_unmarked:
         fails.append(f"wrong without a Check {all_['unmarked']} > {a.max_unmarked}")
+    if a.max_checked_right is not None and checked_right > a.max_checked_right:
+        fails.append(f"correct with a Check {checked_right} > {a.max_checked_right}")
     if a.min_overall is not None and 100 * A / max(B, 1) < a.min_overall:
         fails.append(f"overall {100 * A / max(B, 1):.1f}% < {a.min_overall}%")
     if a.require_complete and (missing or no_cache or set(a.only) - gt.keys()):

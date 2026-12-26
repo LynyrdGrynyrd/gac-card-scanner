@@ -101,6 +101,23 @@ def test_limits_on_printed_values_and_whole_cards(run):
     assert rc == 1 and "printed values right 15 < 16" in out and "whole cards right 1 < 2" in out
 
 
+def test_totals_include_contact_accuracy_timing_and_check_workload(run):
+    ok = _sure(ANN, emails=0.4)
+    error = _sure(ANN | {"emails": ["ann@other.example"]}, emails=0.4)
+    rc, out = run([(ANN, ok), (ANN, error)], "--totals")
+    assert rc == 0 and "Name, email and phone match (including blanks and phone types): 1/2" in out
+    assert "Correct printed values with a Check: 1 of 15" in out
+    assert "Elapsed per card: median" in out and "p95" in out
+    assert "@" not in out and "Corwin" not in out
+
+
+def test_phone_type_counts_in_the_contact_match(run):
+    fax = ANN | {"phones": [{"type": "fax", "number": "330-555-0142"}]}
+    name = {"first_name": "Ada", "last_name": "Hill"}
+    rc, out = run([(ANN, _sure(fax)), (name, _sure(name))], "--totals")
+    assert rc == 0 and "including blanks and phone types): 1/2" in out
+
+
 def test_totals_hold_no_card_details(run, tmp_path, capsys):
     read = _sure(ANN | {"title": "Owmer", "address": "12 Kiln Rd"}) | {"sources": {"vlm_error": "Corwin"}}
     run([(ANN, read), ({"first_name": "Zelda", "last_name": "Absalom"}, {})])
@@ -240,6 +257,34 @@ def test_only_the_chosen_batch_is_scored(env, mine):
     assert "Whole cards right: 0 of 3" in score(old)[1]
 
 
+def test_scoring_counts_only_this_runs_approved_cards_and_timing(env, mine):
+    copy, score, _ = mine
+    b = "timed " + uuid.uuid4().hex[:6]
+    ids = [_card(env["ui"], env["store"], b) for _ in range(2)]
+    for cid, duration in zip(ids, [2000, 8000], strict=True):
+        decision = {"status": "approved", "crm_action": "create_new", "review_ms": duration}
+        assert env["rev"].post(f"/api/cards/{cid}", json=decision).status_code == 200
+    copy(b)
+    said = score(b)[1]
+    assert "Visible time on final approval visit" in said and "median 5.0s on 2 timed cards, p95 8.0s" in said
+    reopen = {"status": "pending", "confirm_redecide": True}
+    assert env["rev"].post(f"/api/cards/{ids[1]}", json=reopen).status_code == 200
+    copy(b)
+    said = score(b)[1]
+    assert "Whole cards right: 0 of 1" in said and "median 2.0s" in said
+
+
+def test_scoring_does_not_copy_a_different_batch_whose_id_matches_the_label(env, mine):
+    copy, score, out = mine
+    label, other = ("set " + uuid.uuid4().hex[:6] for _ in range(2))
+    _approve(env, 1, label)
+    (cid,), _ = _approve(env, 1, other)
+    env["ui"].set_meta(cid, batch=label)
+    copy(label, other)
+    assert "Whole cards right: 0 of 1" in score(label)[1]
+    assert len(_photos(out)) == 1
+
+
 def test_copies_stay_while_any_scanner_on_the_computer_has_the_card(env, mine, tmp_path):
     copy, score, out = mine
     old, new = ("set " + uuid.uuid4().hex[:6] for _ in range(2))
@@ -279,3 +324,45 @@ def test_own_cards_are_never_written_where_git_would_track_them(monkeypatch, tmp
     assert X.inside_repo_unignored(str(tmp_path / "bench"))
     (tmp_path / ".git").rmdir()  # a downloaded copy: there is nothing to commit to
     assert not X.inside_repo_unignored(str(tmp_path / "bench" / "real"))
+
+
+def test_paired_ai_mode_compares_eligible_photos_without_retaining_new_copies(env, mine, monkeypatch):
+    from app import vlm
+    import score_my_cards as scorer
+
+    copy, score, out = mine
+    b = "paired cards " + uuid.uuid4().hex[:6]
+    ids, names = _approve(env, 2, b)
+    _card(env["ui"], env["store"], b)
+    copy(b)
+    monkeypatch.setattr(vlm, "available", lambda: True)
+    monkeypatch.setattr(vlm, "_local", lambda: True)
+    seen = []
+    monkeypatch.setattr(
+        scorer, "compare_ai", lambda folder, records, **kw: seen.extend(r["gt"]["card_id"] for r in records) or 0
+    )
+    rc, text = score(b, "--compare-ai")
+    assert rc == 0 and sorted(seen) == sorted(ids)
+    assert not out.exists() and not any(name in text for name in names)
+    monkeypatch.setattr(vlm, "_local", lambda: False)
+    assert score(b, "--compare-ai")[0] == 2
+    assert len(seen) == 2
+
+
+def test_paired_ai_mode_reports_missing_files_even_before_extraction(env, mine, monkeypatch, tmp_path):
+    from app import pipeline, vlm
+
+    copy, score, out = mine
+    b = "partial " + uuid.uuid4().hex[:6]
+    ids, names = _approve(env, 2, b)
+    copy(b)
+    monkeypatch.setattr(vlm, "available", lambda: True)
+    monkeypatch.setattr(vlm, "_local", lambda: True)
+    monkeypatch.setattr(vlm, "extract", lambda *args: ANN)
+    monkeypatch.setattr(pipeline, "scan", lambda *args, **kw: {"fields": _sure(ANN), "text": "example"})
+    for i, cid in enumerate(ids):
+        (tmp_path / "data" / "uploads" / env["store"].get(cid)["image"]).unlink()
+        rc, text = score(b, "--compare-ai")
+        assert rc == i + 1
+        assert f"Comparable photos {1 - i}" in text and f"Missing photos {i + 1}" in text
+        assert not out.exists() and not any(name in text for name in names)

@@ -52,6 +52,10 @@ async function call(u, o = {}) {
       `<div id="swapWarn" class="alert bad" role="alert">Someone else signed in on this browser in another tab, so your actions would be saved under <b>their name</b>. <a href="/ui">Reload</a> or sign in again.</div>`,
     );
   }
+  if (r.status === 304 && o.meta && o.headers?.["If-None-Match"]) {
+    o.meta.unchanged = true;
+    return null;
+  }
   if (!r.ok) throw httpError(handleAuth(r.status, j) || "Server error " + r.status, r.status, j || {});
   if (o.meta) o.meta.headers = r.headers; // audit 2026-10: paged lists read X-Total
   const sm = o.method === "POST" && u.match(/^\/api\/cards\/(\d+)$/);

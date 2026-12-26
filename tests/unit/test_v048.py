@@ -110,7 +110,7 @@ def test_v048_ready_line_and_totals_plain():
         == "Nothing new to import. Not in the file: 1 edited after export."
     )
     assert E.ready_line({"rows": 2, "clean": 2, "to_check": 0, "repeat": 1, "waiting": 1}).startswith(
-        "Ready to import: 2 rows (2 clean, 0 to check). Not in the file: "
+        "In the file: 2 rows (2 without flags, 0 to check). Not in the file: "
     )
     from app import mctrade_export as MX
 

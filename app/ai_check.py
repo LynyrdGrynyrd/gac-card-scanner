@@ -76,10 +76,11 @@ def _ai_worker_step():
     t0 = time.time()
     U.AI_RUNNING.update(cid=cid, since=t0)
     try:
-        U._ai_run(cid, why)
+        # Missing photos and failed connections can return almost immediately.
+        if U._ai_run(cid, why):
+            U.AI_TIMES.append(time.time() - t0)
+            del U.AI_TIMES[:-10]
     finally:
-        U.AI_TIMES.append(time.time() - t0)
-        del U.AI_TIMES[:-10]
         U.AI_RUNNING.clear()
 
 
@@ -133,58 +134,73 @@ def _ai_thread():
     U._ai_worker()
 
 
-# started by start_workers() from the served app's lifespan, never on import (mctrade-r3 incident)
-def ai_progress(cid):
+def _ai_timing(waiting, since, checks):
+    """Estimate from completed checks on this computer. An overdue check has no reliable countdown."""
+    times = U.AI_TIMES.copy()
+    typical = max(1, round(sum(times) / len(times))) if times else None
+    now = time.time()
+    elapsed = max(0, round(now - since)) if since else 0
+    remaining = 0
+    eta = None
+    if typical and elapsed < typical:
+        remaining = typical - elapsed if since else 0
+        eta = waiting * typical + remaining
+    timing = {"typical_seconds": typical, "eta_seconds": eta}
+    # The worker checks the wait at START, including time already spent in line.
+    for position, detail in checks:
+        if detail.get("manual"):
+            continue
+        waited = now - (detail.get("queued_at") or now)
+        until_start = (position - 1) * typical + remaining if eta else 0
+        if waited + until_start > U.AI_MAX_WAIT:
+            timing.update(eta_seconds=None, wait_limit_seconds=U.AI_MAX_WAIT)
+            break
+    return timing, elapsed
+
+
+def ai_progress(cid, detail=None):
     """Where a card is in the AI line and how long a check usually takes."""
     w = U.AI_WAIT.get(cid)
-    typical = round(sum(U.AI_TIMES) / len(U.AI_TIMES)) if U.AI_TIMES else None
     ahead = sum(1 for v in list(U.AI_WAIT.values()) if v < w) if w else 0
-    run_for = round(time.time() - U.AI_RUNNING["since"]) if U.AI_RUNNING.get("since") else 0
-    busy = run_for > max(2 * (typical or 45), 120)  # the model is slow right now (e.g. shared with other jobs)
-    t = typical or 60  # round 14: same default as the header (measured ~1 card/min on the pilot box)
-    if w:
-        # waiting: line ahead + the running one + itself
-        eta = ahead * t + (max(5, t - run_for) if U.AI_RUNNING.get("since") else 0) + t
-        position = ahead + 1
-    elif U.AI_RUNNING.get("cid") == cid:
-        eta = max(5, t - run_for)
+    running = U.AI_RUNNING.copy()
+    position = ahead + 1 if w else None
+    if running.get("cid") == cid:
         position = 0
-    else:
-        eta = None
-        position = None
+    checks = [(position, detail or {})] if position else []
+    timing, run_for = U._ai_timing(position or 0, running.get("since"), checks)
+    if position is None:
+        timing["eta_seconds"] = None
     return {
         "ahead": ahead,
         "position": position,
-        "typical_seconds": typical,
-        "eta_seconds": round(eta) if eta is not None else None,
-        "busy": busy,
+        **timing,
+        "busy": run_for > max(2 * (timing["typical_seconds"] or 0), 120),
         "current_running_seconds": run_for,
     }
 
 
 def ai_queue():
     """Whole AI line for the header indicator: how many cards wait, and when the last one should be done."""
-    typical = round(sum(U.AI_TIMES) / len(U.AI_TIMES)) if U.AI_TIMES else None
-    t = typical or 45
-    run_for = round(time.time() - U.AI_RUNNING["since"]) if U.AI_RUNNING.get("since") else 0
-
-    # round 14 (coordinator r6 #4): count only cards that will really be checked (still pending, not archived; decided or
-    # merged ones are skipped in a second), and with no timing history use the measured ~1 card/min, not a guess per card
-    def _live(i):
-        c_ = store.get(i)
-        return bool(c_ and c_["status"] == "pending" and not U.meta(i).get("archived"))
-
-    waiting = sum(1 for i in list(U.AI_WAIT) if _live(i))
-    running = 1 if U.AI_RUNNING.get("since") else 0
-    if typical is None:
-        t = 60
-    eta = waiting * t + (max(5, t - run_for) if running else 0)
-    return {
-        "waiting": waiting,
-        "running": running,
-        "typical_seconds": typical,
-        "eta_seconds": round(eta) if (waiting or running) else 0,
-    }
+    # Snapshot the worker's line before reading SQLite. Older cards may have no metadata yet.
+    line = U.AI_WAIT.copy()
+    since = U.AI_RUNNING.get("since")
+    rows = []
+    for chunk in _it.batched(line, 500):  # below SQLite's parameter limit even on older builds
+        marks = ",".join("?" * len(chunk))
+        rows.extend(
+            U.db().execute(
+                f"""SELECT c.id,m.ai_detail FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id
+                WHERE c.id IN ({marks}) AND c.status='pending' AND COALESCE(m.archived,0)=0""",
+                chunk,
+            )
+        )
+    rows.sort(key=lambda row: line[row[0]])  # same priority and sequence as the worker
+    checks = enumerate((json.loads(raw) if raw else {} for _, raw in rows), start=1)
+    waiting = len(rows)
+    timing, _ = U._ai_timing(waiting, since, checks)
+    if not (waiting or since):
+        timing["eta_seconds"] = 0
+    return {"waiting": waiting, "running": int(bool(since)), **timing}
 
 
 KEY_FIELDS = ("name", "company", "title", "emails", "phones")
@@ -441,7 +457,8 @@ def _ai_apply(cid, c, r, why, secs, read=None):
 def _ai_run(cid, why):
     """Runs the vision model on the whole card (AIFILL: all fields, no hints, so one answer serves both outcomes). If the card
     is still untouched the reading is APPLIED (_ai_blocker); otherwise the differences are stored as SUGGESTIONS only: the
-    reviewer accepts or keeps each value in the review screen (so typed, unsaved edits can never be overwritten)."""
+    reviewer accepts or keeps each value in the review screen (so typed, unsaved edits can never be overwritten).
+    Returns True for a completed reading that can inform the next time estimate."""
     from . import vlm, merge
 
     try:
@@ -488,7 +505,7 @@ def _ai_run(cid, why):
                     why_not = "touched_during:" + blocker
                 elif U._ai_apply(cid, c, r, why, secs, read):
                     U.AI_RETRIES.pop(cid, None)
-                    return
+                    return True
                 else:
                     why_not = "bad_value"
             if why_not:
@@ -596,6 +613,7 @@ def _ai_run(cid, why):
             )
         return
     U.AI_RETRIES.pop(cid, None)
+    return why_not != "bad_answer"
 
 
 AI_MANUAL = {}  # user id -> recent manual-check times (round 13 rate limit)
@@ -639,7 +657,7 @@ def ai_check_now(cid: U.CardId, request: Request):
         )
     if r == "skip":
         return JSONResponse({"error": "Only pending cards with a photo can be AI-checked."}, 409)
-    return {"status": r} | U.ai_progress(cid)
+    return {"status": r} | U.ai_progress(cid, {"manual": True})
 
 
 @U.router.post("/api/cards/{cid}/ai-decide")

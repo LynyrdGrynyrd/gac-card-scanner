@@ -154,5 +154,5 @@ const nextUrl = () => {
       b.textContent = bt;
     }
   };
-  $("#username").focus();
+  $(s.needs_setup ? "#display" : "#username").focus();
 })();

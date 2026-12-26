@@ -211,6 +211,8 @@ async function loadQueue(force) {
     return;
   } // round 20: a forced reload runs after the one in flight
   const seq = ++qSeq;
+  clearTimeout(qPoll);
+  $("#qStale").hidden = true;
   Q.loading = true;
   Q.loadingFor = target;
   Q.loadingQs = ask0;
@@ -286,15 +288,16 @@ async function loadQueue(force) {
       $("#qBody").innerHTML = "";
     } // never show another batch's counts under this name
     // audit 2026-10: All batches is paged (a reload keeps the cards already loaded with "Load more")
-    const pg = want
-      ? null
+    const list = want
+      ? await batchCards(qs)
       : await cardsUpTo(qs, Q.cardsFor === want && Q.qsKey === key ? Math.max(QPAGE, Q.cards.length) : QPAGE);
-    const cards = pg ? pg.cs : await call("/api/cards?" + qs);
+    const cards = list.cs;
     if (seq !== qSeq || $("#v-queue").hidden || want !== Q.batch) return;
     Q.cards = want ? cards.filter(c => inBatch(c, want)) : cards;
+    Q.etag = list.etag;
     Q.cardsFor = want;
     Q.qsKey = key;
-    Q.total = pg ? pg.total : null;
+    Q.total = want ? null : list.total;
     $("#fBatch").disabled = false;
     renderQueue();
     refreshCounts();
@@ -311,8 +314,13 @@ async function loadQueue(force) {
     } else if (Q.cards.length) Q.retryFor = null;
   } catch (e) {
     if (seq === qSeq) {
-      $("#qEmpty").hidden = false;
-      $("#qEmpty").textContent = "Couldn't load cards: " + e.message + ". Is the scanner window still open?";
+      if (e.status !== 401 && e.status !== 403 && Q.cardsFor === target && Q.qsKey === ask0 && hasWaitingCards()) {
+        $("#qStale").hidden = false;
+        scheduleQueuePoll();
+      } else {
+        $("#qEmpty").hidden = false;
+        $("#qEmpty").textContent = "Couldn't load cards: " + e.message + ". Is the scanner window still open?";
+      }
     }
   } finally {
     if (seq === qSeq) {
@@ -328,6 +336,15 @@ async function loadQueue(force) {
 // audit 2026-10: "All batches" asked for every card (limit=0: ~9 s at 2,000 cards, each enriched by the server). It is
 // paged now (the server's 200-card page; X-Total/X-Offset/X-Limit) with "Load more"; one-batch views stay unpaged.
 const QPAGE = 200;
+async function batchCards(qs, etag) {
+  const meta = {},
+    headers = {"X-GAC-Queue": "1"};
+  if (etag) headers["If-None-Match"] = etag;
+  const cs = await call("/api/cards?" + qs, {headers, meta});
+  if (meta.unchanged) return null;
+  if (!Array.isArray(cs)) throw new Error("The scanner didn't return a list of cards.");
+  return {cs, etag: meta.headers?.get("ETag")};
+}
 async function cardsPage(qs, off, lim) {
   const m = {},
     p = new URLSearchParams(qs);
@@ -449,35 +466,56 @@ function aiBadge(c) {
   return "";
 }
 let qPoll = null;
-function scheduleQueuePoll() {
+const hasWaitingCards = () =>
+  Q.cards.some(
+    c =>
+      c.ai_status === "queued" ||
+      c.ai_status === "checking" ||
+      (c.status === "pending" && c.ai_status === "failed" && c.ai_detail?.retrying),
+  );
+function scheduleQueuePoll(delay = 5000) {
   clearTimeout(qPoll);
-  if (Q.cards.some(c => c.ai_status === "queued" || c.ai_status === "checking"))
-    qPoll = setTimeout(async () => {
-      if ($("#v-queue").hidden) return;
-      if (document.hidden) {
-        scheduleQueuePoll();
-        return;
-      }
-      const want = Q.batch,
-        s0 = qSeq; // audit 2026-10: no work while hidden
-      try {
-        const qs = queueQs(want),
-          key = qs.toString(); // round 16 (skeptic r15 M1): never the 200-card default page; audit 2026-10: All batches: the pages already loaded
-        const pg = want ? null : await cardsUpTo(qs, Math.max(QPAGE, Q.cards.length)),
-          cs = pg ? pg.cs : await call("/api/cards?" + qs);
-        if (want !== Q.batch || s0 !== qSeq || $("#v-queue").hidden || (Q.qsKey && Q.qsKey !== key)) return;
-        const fresh = cs.filter(c => inBatch(c, want)),
-          total = pg ? pg.total : null;
-        if (Q.cardsFor === want && total === Q.total && JSON.stringify(fresh) === JSON.stringify(Q.cards)) {
-          scheduleQueuePoll();
-          return;
-        } // audit 2026-10: nothing changed
-        Q.cards = fresh;
-        Q.cardsFor = want;
-        Q.total = total;
-        renderQueue();
-      } catch {}
-    }, 5000);
+  if (!hasWaitingCards()) return;
+  const want = Q.batch,
+    qs = queueQs(want),
+    key = qs.toString(),
+    seq = qSeq,
+    user = S.ME?.id;
+  // A newer load or render can supersede a request even after its timer fired.
+  const current = () =>
+    timer === qPoll &&
+    seq === qSeq &&
+    want === Q.batch &&
+    key === Q.qsKey &&
+    !$("#v-queue").hidden &&
+    user === S.ME?.id &&
+    !$("#swapWarn");
+  const timer = setTimeout(async () => {
+    if (!current()) return;
+    if (document.hidden) return scheduleQueuePoll(delay);
+    let list;
+    try {
+      // Preserve all the pages already loaded in All batches.
+      list = want ? await batchCards(qs, Q.etag) : await cardsUpTo(qs, Math.max(QPAGE, Q.cards.length));
+    } catch (e) {
+      if (!current() || e.status === 401 || e.status === 403) return;
+      $("#qStale").hidden = false;
+      return scheduleQueuePoll(Math.min(delay * 2, 30000));
+    }
+    if (!current()) return;
+    $("#qStale").hidden = true;
+    if (!list) return scheduleQueuePoll(); // 304: the rows already on screen are current
+    Q.etag = list.etag;
+    const fresh = list.cs.filter(c => inBatch(c, want)),
+      total = want ? null : list.total;
+    if (Q.cardsFor === want && total === Q.total && JSON.stringify(fresh) === JSON.stringify(Q.cards))
+      return scheduleQueuePoll();
+    Q.cards = fresh;
+    Q.cardsFor = want;
+    Q.total = total;
+    renderQueue();
+  }, delay);
+  qPoll = timer;
 }
 function renderQueue() {
   const ae = document.activeElement,

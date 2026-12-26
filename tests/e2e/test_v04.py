@@ -128,7 +128,7 @@ def test_disputed_email_displays_original_crop(new_page):
     _open_first(page)
     panel = page.locator("#emailEvidence")
     expect(panel).to_contain_text("jane@example.org / jane@example.com")
-    expect(panel.locator("canvas")).to_be_visible()
+    expect(panel.get_by_role("img", name="Email line on the original card")).to_be_visible()
     assert panel.locator("canvas").evaluate(
         "el => el.getContext('2d').getImageData(0,0,el.width,el.height).data.some(v => v > 0)"
     )

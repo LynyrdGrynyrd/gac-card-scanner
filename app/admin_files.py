@@ -576,7 +576,7 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
     def tr(c):
         d = dec[str(c["id"])]
         if str(c["id"]) in tc_ and d in ("new", "update"):
-            label = "TO CHECK (in the new-profiles file)"
+            label = "TO CHECK (in the UPDATES file)" if d == "update" else "TO CHECK (in the new-profiles file)"
         else:
             label = LBL[d]
         note = why.get(c["id"], "") or ""

@@ -172,6 +172,53 @@ def test_updates_on_asks_at_approval_and_keeps_the_contact(admin, server):
     expect(_open(page, bob)).to_contain_text("Decision: add as a new contact")
 
 
+def test_update_only_export_recovers_a_cancelled_save_without_a_second_export(admin, server):
+    page = admin
+    page.updates("1")
+    (cid,) = _add(
+        server,
+        ADMIN["username"],
+        "mct-updates",
+        1,
+        "Mct",
+        c0={"person": ANN, "crm_action": "update_existing", "crm_seen": '["503"]'},
+    )
+    db = _db(server)
+    with db:
+        db.execute("UPDATE cards SET status='approved' WHERE id=?", (cid,))
+    db.close()
+    # The desktop user cancels the UPDATES file, then picks another name on retry.
+    page.evaluate("""() => {
+        let first = true;
+        window.gacSaveBlob = async (_, name) => {
+            if (name.startsWith("IMPORT-ME-UPDATES_")) {
+                if (first) { first = false; return {name, cancelled: true}; }
+                return {name, saved: "/saved/corrected.xlsx"};
+            }
+            return {name, saved: "/saved/" + name};
+        };
+    }""")
+    page.goto("/ui#export")
+    expect(page.locator("#exBatch")).to_have_value("mct-updates")
+    expect(page.locator("#exSources")).to_contain_text("3 people in the contacts file")
+    page.locator("#exGo").click()
+    dlg = page.locator("#dlg[open]")
+    expect(dlg).to_contain_text("3 people in the contacts file")
+    expect(dlg).to_contain_text("In the file: 1 row")
+    before = page.request.get("/api/exports").json()
+    dlg.get_by_role("button", name="Save", exact=True).click()
+    result = page.locator("#exDone")
+    expect(result).to_contain_text("cancelled")
+    expect(result).to_contain_text("Nothing was sent to MC Trade")
+    expect(result.locator("#exNext")).to_have_count(0)
+    result.get_by_role("button", name="Retry Updates").click()
+    expect(result.locator("#exNext")).to_contain_text("Skip the empty new contacts file")
+    expect(result.locator("#exNext li b")).to_have_text(["/saved/corrected.xlsx"])
+    expect(result).to_contain_text("without flags")
+    expect(result).to_contain_text("3 people in the contacts file")
+    assert len(page.request.get("/api/exports").json()) == len(before) + 1
+
+
 def test_a_damaged_list_stops_only_the_mc_trade_file(admin, server):
     page = admin
     (cid,) = _add(server, ADMIN["username"], "mct-d", 1, "Mct")

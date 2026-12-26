@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Reading business cards
+- When a stylized name is hard to read, the scanner can try the name line again at two sizes. A different spelling needs support from the card and its email. The form marks recovered names for review. A clear name confirmed by both readers takes priority over a conflicting mailbox.
+- The scanner separates more job titles from departments and recognizes additional cases where a space cuts an email or a web address in two. A second reading can also help recover a street, phone extension or phone label. Check these fields against the original photo.
+- A warning asks for a wider photo when contact text appears to run off the edge. Differences between the full photo and the cropped card can now flag job titles, website endings, phone types and extensions.
+- The local score tool can compare the same approved photos with and without the AI helper. It reports how many readings improved and how many got worse. See [the accuracy guide](bench/README.md).
+
+### Review, phone recovery and MC Trade
+- Export shows the selected format, **Preview**, the template used and whether the scanner could compare with a contacts file. The row count says how many have flags. Reviewers can see the same checks before saving and in the saved instructions.
+- **Next steps** puts the two-profile trial first and names only workbooks with rows. For an updates-only export, skip the empty new contacts workbook. If a save stops, retry the missing files from the same export. The offline lookup now points flagged updates to the updates workbook.
+- A standalone social handle no longer lowers email confidence or shows up as the email crop. Conflicting readings of an address still appear for comparison. Older scans keep their stored confidence.
+- If the scanner restarts while reading the first phone photo, reconnecting under the same account and batch name finds that photo. A retry after a lost reply can no longer start a second batch for it. Other reviewers' batches with the same name stay separate.
+- If a queue refresh fails, the page shows that progress may be stale and retries automatically. The selection, filter and keyboard focus stay in place. The browser skips downloading the rows again when a batch is unchanged. On first setup the cursor starts in the full name field.
+- AI wait estimates use completed checks on this computer. While the scanner measures, it shows queue progress. It warns when an automatic check may hit the wait limit and distinguishes a skipped check from a completed one. Counting waiting cards now uses one database query for up to 500 cards.
+
+### Checking the pilot
+- Scoring reports show median and p95 reading times, time on the final approval visit when recorded, contact matches and correct printed values marked for review. Reopened cards and old copies outside the named batch no longer count in that batch's score.
+- The memory test starts with 100 visible synthetic cards by default. It checks that requests succeed and refuses a passing verdict with too few samples. A separate phone exercise covers interrupted sends, restart, deletion and restore with 20 synthetic photos. See [the benchmark guide](bench/README.md).
+
 ### The AI reads every card and fills in the review form
 - **The AI double-check now reads every card in full**, not only the cards the scanner was unsure about (cards read from a QR code are still skipped). On a card nobody has worked on, **its reading fills in the review form**. Fields where the scanner and the AI disagree show **Check**, and so does every field the AI changed, until you edit it. The review screen lists what the AI changed (earlier value and AI value). To change a filled-in value, just edit it. A person still approves every card.
 - If someone already edited, confirmed or started typing into the card, or the card was decided, exported, archived, merged or changed while the AI was reading, nothing on the card changes: the AI's values appear as suggestions, as before.

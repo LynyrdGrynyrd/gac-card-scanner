@@ -150,6 +150,92 @@ def test_update_goes_only_to_the_contact_that_was_shown(env, crm):
     assert c.updates() == ["777"]
 
 
+@pytest.mark.parametrize("new, update", [(True, False), (False, True), (True, True)])
+def test_readme_names_only_populated_workbooks_after_the_trial_instructions(env, crm, new, update):
+    from openpyxl import load_workbook
+
+    crm.updates(True)
+    crm(ANN)
+    cards = []
+    if new:
+        cards.append(Card(env, "Pia", "Mint", "Mint Co", "pia@mint.example").by_page())
+    if update:
+        cards.append(Card(env, "Ann", "Vale", "Vale Co", "ann@valeco.example").by_person("update_existing"))
+    ui = env["ui"]
+    sel = [env["store"].get(c.id) for c in cards]
+    main, _, name, extras, summary = ui.build_export("xlsx", sel, ui.all_metas(), "approved_new", "RR", "Test")
+    expected = []
+    for filename, data in [(name, main), (ui.comp_name(name, "-UPDATES.xlsx"), extras.get("updates.xlsx"))]:
+        if data:
+            workbook = load_workbook(io.BytesIO(data))
+            if workbook.active.max_row > 1:
+                expected.append(filename)
+            workbook.close()
+    assert len(expected) == new + update == summary["ready"]["rows"]
+    note = extras["readme.txt"].decode()
+    assert summary["ready"]["text"] in note and "without flags" in note
+    assert f"New contacts: {int(new)}. Updates: {int(update)}." in note
+    assert (
+        note.index("Before the first full import")
+        < note.index("approved test environment")
+        < note.index("Import only:")
+    )
+    instruction = next(line for line in note.splitlines() if line.startswith("Import only:"))
+    assert all(f in instruction for f in expected)
+    assert (name in instruction) == new
+    assert ("Skip the empty new contacts file" in instruction) == (not new)
+
+
+def test_sources_match_the_template_and_contacts_used_for_the_export(env, crm, tmp_path, monkeypatch):
+    from app import mctrade_export
+    from test_r15ui import _tpl_bytes
+
+    crm(ANN)
+    template = tmp_path / "template.xlsx"
+    monkeypatch.setattr(mctrade_export, "TEMPLATE_XLSX", str(template))
+    card = Card(env, "Sal", "Fields", "Field Co", "sal@field.example").by_page()
+    assert "Default columns" in card.view()["ready"]["sources"]
+    template.write_bytes(_tpl_bytes("Private category"))
+    expected = card.view()["ready"]["sources"]
+    assert "Uploaded MC Trade template" in expected and "leaves 1 template column blank" in expected
+    assert "1 person in the contacts file" in expected
+    for route in ("check", "summary"):
+        assert env["adm"].get(f"/api/export/{route}?batch={card.tag}").json()["ready"]["sources"] == expected
+
+
+def test_two_profile_rehearsal_preserves_the_uploaded_column_order_and_target(env, crm, tmp_path, monkeypatch):
+    """Inspect both workbooks as a recipient would. Only MC Trade can confirm the stored date and link."""
+    from openpyxl import Workbook, load_workbook
+    from app import mctrade_export
+
+    template = tmp_path / "trial.xlsx"
+    headers = ("IndEmail", "OrgName", "IndLastName", "ProfileID", "MemberSince", "IndFirstName", "AffCode1")
+    book = Workbook()
+    book.active.append(headers)
+    book.save(template)
+    book.close()
+    monkeypatch.setattr(mctrade_export, "TEMPLATE_XLSX", str(template))
+    crm(ANN)
+    crm.updates(True)
+    new = Card(env, "Pia", "Mint", "Mint Co", "pia@mint.example").by_page()
+    existing = Card(env, "Ann", "Vale", "Vale Co", "ann@valeco.example").by_person("update_existing")
+    ui = env["ui"]
+    selected = [env["store"].get(c.id) for c in (new, existing)]
+    main, _, _, extras, summary = ui.build_export("xlsx", selected, ui.all_metas(), "approved_new", "RR", "Trial")
+    crm.updates(False)
+    assert summary["ready"]["rows"] == 2 and "Uploaded MC Trade template" in summary["ready"]["sources"]
+    affiliation = auth.get_setting("mctrade_affcode")
+    assert affiliation
+    for data, expected in (
+        (main, ("pia@mint.example", "Mint Co", "Mint", None, None, "Pia", affiliation)),
+        (extras["updates.xlsx"], ("ann@valeco.example", "Vale Co", "Vale", "503", None, "Ann", affiliation)),
+    ):
+        workbook = load_workbook(io.BytesIO(data))
+        assert len(workbook.worksheets) == 1
+        assert list(workbook.active.values) == [headers, expected]
+        workbook.close()
+
+
 def test_update_without_a_shown_contact_is_held(env, crm):
     """Chosen in an older version, or by a page that was still open: nobody can say which contact it was."""
     crm.updates(True)
@@ -350,6 +436,9 @@ def test_an_inactive_profile_is_to_check(env, crm):
     c.by_person("update_existing")
     assert c.updates() == ["506"] and "MC Trade profile 506 is marked Inactive" in c.check()
     assert c.view()["ready"]["to_check"] == 1
+    report = env["adm"].get(f"/api/export/dryrun?status=approved&batch={c.tag}").text
+    assert "TO CHECK (in the UPDATES file)" in report
+    assert "TO CHECK (in the new-profiles file)" not in report
 
 
 # ---- 7. the READ-ME

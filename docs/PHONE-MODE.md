@@ -12,6 +12,8 @@ with another batch name is scanned.
 was shown. When it has ended, the phone keeps the photo and says so: show a new code, scan it, go back to the first page
 on the phone and tap **Send card to computer** again. If the phone opens the new code in another browser than the first page, take the photo again there.
 
+**If the computer restarts during a send**, reopen the scanner and show a new code under the same account and batch name. Check the batch on the computer before resending. The new phone page only shows photos sent through that pairing. If a retry says the photo is already there, check the original in the batch. Finish by counting the cards against the stack and checking both sides where applicable.
+
 ## Security model
 - The main app keeps listening on `127.0.0.1` only. Clicking "Scan with phone" starts a **second, upload-only server**
   on this computer's LAN address, port **8766** (`PHONE_PORT`). It stops at once when you click **Stop** or when an admin

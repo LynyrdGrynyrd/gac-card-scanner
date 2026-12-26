@@ -101,6 +101,114 @@ def _tables(store):
 
 
 # ---------------------------------------------------------------- one read per request, whatever the number of cards
+def test_ai_queue_counts_only_live_cards_in_bounded_queries(fresh, monkeypatch):
+    """Every visible tab polls this count every five seconds. A pending card can predate card_meta."""
+    ui, store = fresh.ui, fresh.store
+    monkeypatch.setattr(ui, "AI_WAIT", {})
+    monkeypatch.setattr(ui, "AI_RUNNING", {})
+    ui.db()
+    fresh.sql.clear()
+    assert ui.ai_queue()["waiting"] == 0 and not fresh.sql
+    with store.tx():
+        ids = [store.add("test", "", {}, "") for _ in range(501)]
+        ui.set_meta(ids[1], archived=1)
+        ui.set_meta(ids[2], archived=0)
+        store.update(ids[3], status="approved")
+        store.update(ids[4], status="rejected")
+    for n in (10, 100, 500, 501):
+        ui.AI_WAIT.update({i: (i, i) for i in ids[:n]})
+        fresh.sql.clear()
+        assert ui.ai_queue()["waiting"] == n - 3
+        assert len(fresh.sql.of("SELECT")) == (n + 499) // 500
+    ui.AI_WAIT[ids[-1] + 1] = (2, 3)  # deleted while waiting
+    assert ui.ai_queue()["waiting"] == 498
+
+
+def test_ai_estimate_waits_for_measurements_and_stops_counting_down_on_overrun(fresh, monkeypatch):
+    from app import ai_check
+
+    monkeypatch.setattr(ai_check, "time", types.SimpleNamespace(time=lambda: 1000))
+    ui = fresh.ui
+    cid = fresh.card("cold")
+    monkeypatch.setattr(ui, "AI_WAIT", {cid: (1, 1)})
+    monkeypatch.setattr(ui, "AI_RUNNING", {})
+    monkeypatch.setattr(ui, "AI_TIMES", [])
+    assert ui.ai_progress(cid)["position"] == 1
+    assert ui.ai_progress(cid)["eta_seconds"] is None and ui.ai_queue()["eta_seconds"] is None
+    ui.AI_WAIT.clear()
+    ui.AI_RUNNING.update(cid=cid, since=990)
+    assert ui.ai_progress(cid)["eta_seconds"] is None and ui.ai_queue()["eta_seconds"] is None
+    ui.AI_TIMES.extend([170, 190])
+    assert ui.ai_progress(cid)["eta_seconds"] == ui.ai_queue()["eta_seconds"] == 170
+    ui.AI_RUNNING["since"] = 780
+    assert ui.ai_progress(cid)["eta_seconds"] is None and ui.ai_queue()["eta_seconds"] is None
+    ui.AI_RUNNING.clear()
+    assert ui.ai_queue()["eta_seconds"] == 0 and ui.ai_progress(cid)["eta_seconds"] is None
+
+
+def test_estimate_respects_the_automatic_wait_limit_but_manual_checks_can_wait_longer(fresh, monkeypatch):
+    from app import ai_check
+
+    ui = fresh.ui
+    a, b, c = (fresh.card("event") for _ in range(3))
+    monkeypatch.setattr(ai_check, "time", types.SimpleNamespace(time=lambda: 1000))
+    monkeypatch.setattr(ui, "AI_MAX_WAIT", 180)
+    monkeypatch.setattr(ui, "AI_WAIT", {cid: (1, cid) for cid in (a, b, c)})
+    monkeypatch.setattr(ui, "AI_RUNNING", {})
+    monkeypatch.setattr(ui, "AI_TIMES", [180])
+    # The worker checks the time it takes to start a card, not to finish it.
+    assert ui.ai_progress(b)["eta_seconds"] == 360
+    assert ui.ai_progress(c, {"manual": True})["eta_seconds"] == 540
+    ui.set_meta(b, ai_status="queued", ai_detail=json.dumps({"queued_at": 990}))
+    for result in (ui.ai_queue(), ui.ai_progress(c), ui.card(b)["ai_progress"]):
+        assert result["eta_seconds"] is None and result["wait_limit_seconds"] == 180
+    # The oldest card is behind a newer one despite its lower ID. Its
+    # existing wait matters even when the backlog alone would fit.
+    ui.AI_WAIT.clear()
+    ui.AI_WAIT.update({a: (3, 1), b: (2, 2)})
+    ui.AI_TIMES[:] = [60]
+    ui.set_meta(a, ai_status="queued", ai_detail=json.dumps({"queued_at": 830}))
+    assert ui.ai_queue()["wait_limit_seconds"] == ui.card(a)["ai_progress"]["wait_limit_seconds"] == 180
+    for cid in (a, b, c):
+        ui.set_meta(cid, ai_status="queued", ai_detail=json.dumps({"queued_at": 830, "manual": True}))
+    ui.AI_WAIT[c] = (4, 3)
+    ui.AI_TIMES[:] = [180]
+    assert ui.ai_queue()["eta_seconds"] == 540
+
+
+def test_an_immediate_skip_does_not_calibrate_the_ai_clock(fresh, monkeypatch):
+    from queue import PriorityQueue
+
+    from app import ai_check
+
+    ui = fresh.ui
+    monkeypatch.setattr(ui, "AI_WAIT", {})
+    monkeypatch.setattr(ui, "AI_Q", PriorityQueue())
+    monkeypatch.setattr(ui, "AI_RUNNING", {})
+    monkeypatch.setattr(ui, "AI_TIMES", [])
+    monkeypatch.setattr(ui, "_ai_ready", lambda: True)
+    cid = fresh.store.add("test", "", {}, "missing-fixture.jpg")
+
+    def run():
+        ui.AI_WAIT[cid] = (1, 1)
+        ui.AI_Q.put((1, 1, cid, ["requested"]))
+        ui._ai_worker_step()
+
+    run()
+    assert ui.meta(cid)["ai_status"] == "skipped" and not ui.AI_TIMES
+    now = 1000
+    monkeypatch.setattr(ai_check, "time", types.SimpleNamespace(time=lambda: now))
+
+    def completed(*args):
+        nonlocal now
+        now += 180
+        return True
+
+    monkeypatch.setattr(ui, "_ai_run", completed)
+    run()
+    assert ui.AI_TIMES == [180] and not ui.AI_RUNNING
+
+
 def test_bulk_approve_reads_the_cards_once(fresh):
     """Bulk approve read and decoded every card again for each card it approved, twice each with the dry run: 45 s for 200
     of 2,000 cards, with everybody else's save waiting."""

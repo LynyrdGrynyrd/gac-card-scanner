@@ -10,7 +10,18 @@ const HK = {xlsx: "Excel", csv: "CSV", vcf: "vCard"}; // v0.3.2: short export hi
 /* ---------- export ---------- */
 async function exportInfo() {
   const st = $("#exStatus").value,
-    eb = $("#exBatch").value;
+    eb = $("#exBatch").value,
+    kind = $("input[name=exKind]:checked").value,
+    isX = kind === "xlsx";
+  $("#exFormat").textContent = KIND[kind];
+  $("#exPreview").disabled = true;
+  $("#exPreview").hidden = $("#exContents").hidden = $("#exDryrun").hidden = !isX;
+  $("#exSources").hidden = true;
+  $("#exMarks").textContent = $("#demoBanner")
+    ? "Demo exports are previews only."
+    : isX
+      ? "Export marks these cards as exported. Preview doesn't. Nothing is sent to MC Trade."
+      : "This download does not count as an MC Trade export.";
   $("#exInfo").textContent = "Checking…";
   // v0.4.4 #6 (reviewer: another batch's "2 ready" / "0 cards ready" for 2-3 s): a newer check wins; until then, "Loading…"
   const seq = (exportInfo.seq = (exportInfo.seq || 0) + 1);
@@ -160,7 +171,11 @@ async function exportInfo() {
         "beforebegin",
         `<p class="alert bad" id="exOwner" role="status"><b>${eb === "" ? "All batches: this includes other people's cards." : `Not your batch: ${esc(bo_.owner || "someone else")} scanned it.`}</b> You will be asked before export.</p>`,
       );
-    const isX = (($("input[name=exKind]:checked") || {}).value || "xlsx") === "xlsx";
+    $("#exPreview").disabled = !r.count || r.xlsx_only;
+    if (isX && r.ready?.sources) {
+      $("#exSources").textContent = r.ready.sources;
+      $("#exSources").hidden = false;
+    }
     // v0.4.9 #1 (data-manager): one plain line saying why nothing (or not everything) goes in the file, and what to do
     $("#exInfo").innerHTML =
       (r.why && (isX || !r.xlsx_only) ? `<span id="exWhy">${esc(r.why)}</span> ` : "") +
@@ -275,17 +290,22 @@ async function saveBlob(blob, name) {
 }
 const lostFiles = outs => outs.filter(o => !o.saved && !o.started);
 function savedText(outs) {
-  if (outs.every(o => o.started)) return `Your browser is downloading ${plural(outs.length, "file")}.`;
-  const ok = outs.filter(o => o.saved),
-    no = lostFiles(outs);
-  return (
-    (ok.length
-      ? `Saved ${ok.length === 1 ? ok[0].saved : plural(ok.length, "file") + " to " + ok[0].saved.replace(/[\\/][^\\/]*$/, "")}.`
-      : "") +
-    (no.length
-      ? ` Not saved: ${no.map(o => `${o.name} (${o.cancelled ? "cancelled" : o.error || "failed"})`).join(", ")}.`
-      : "")
-  ).trim();
+  const saved = outs.filter(o => o.saved),
+    started = outs.filter(o => o.started),
+    missing = lostFiles(outs),
+    messages = [];
+  if (started.length) messages.push(`Your browser is downloading ${plural(started.length, "file")}.`);
+  if (saved.length === 1) messages.push(`Saved ${saved[0].saved}.`);
+  if (saved.length > 1) {
+    const folders = new Set(saved.map(o => o.saved.replace(/[\\/][^\\/]*$/, "")));
+    const location = folders.size === 1 ? "to " + [...folders][0] : "in different folders";
+    messages.push(`Saved ${plural(saved.length, "file")} ${location}.`);
+  }
+  if (missing.length) {
+    const reasons = missing.map(o => `${o.name} (${o.cancelled ? "cancelled" : o.error || "failed"})`);
+    messages.push(`Not saved: ${reasons.join(", ")}.`);
+  }
+  return messages.join(" ");
 }
 async function dl(url) {
   // fetch + save, so several files can be downloaded from one click
@@ -359,9 +379,12 @@ $("#exDryrun").onclick = () => {
     "noopener",
   );
 };
-$("#exShowAll") && ($("#exShowAll").onchange = () => exportInfo());
-$("#exStatus").onchange = exportInfo;
-$$("input[name=exKind]").forEach(x => (x.onchange = () => exportInfo())); // v0.4.8 #1: rows for Excel, cards for CSV/vCard
+$$('#exShowAll, #exStatus, input[name="exKind"]').forEach(x => {
+  x.onchange = () => {
+    $("#exDone").hidden = true;
+    exportInfo();
+  };
+});
 $("#exBatch").onchange = () => {
   if ($("#exDone").dataset.batch !== $("#exBatch").value) $("#exDone").hidden = true; // round 23 (newcomer r22): no stale success box for another batch
   if ($("#exBatch").value === "__more__") {
@@ -432,10 +455,13 @@ $$(".tile").forEach(
       t.setAttribute("aria-busy", "true");
       const lbl0 = t.style.cursor;
       t.style.cursor = "progress";
+      // Keep the preview, confirmation, save and receipt on the same selection, even on a slow connection.
+      $("#exOptions").disabled = true;
       toast("Preparing the export…", 1500);
       try {
         await tileExport(t);
       } finally {
+        $("#exOptions").disabled = false;
         t.removeAttribute("aria-busy");
         t.style.cursor = lbl0;
       }
@@ -476,6 +502,92 @@ async function checkFailed(t, e) {
   });
   if (a.value) await tileExport(t);
 }
+function importSteps(summary, files) {
+  if (!summary?.ready?.rows) return "<p>Check the READ-ME for the files to use.</p>";
+  const steps = [
+    "Before the first full import, have an admin test 2 rows in an approved test environment (one fictional new contact and one fictional member update). Leave out any rows already imported.",
+  ];
+  if (summary.ready.to_check || summary.left_ids.length || summary.changed_ids.length || summary.repeat_ids.length)
+    steps.unshift("Review the notes in the READ-ME.");
+  const workbooks = [];
+  if (summary.new_rows) workbooks.push(files[0]);
+  if (summary.update_rows) workbooks.push(files.find(f => f.key === "updates.xlsx"));
+  if (!summary.new_rows) steps.push("Skip the empty new contacts file.");
+  for (const file of workbooks) {
+    if (!file) return "<p>Check the READ-ME and Export history for the files to use.</p>";
+    const action =
+      workbooks.length === 1
+        ? "Import this one file into MC Trade"
+        : file.key === "updates.xlsx"
+          ? "Import updates separately"
+          : "Import new contacts";
+    steps.push(`${action}: <b>${esc(file.saved || file.name)}</b>.`);
+  }
+  return `<div class="next" id="exNext"><b>Next steps</b><ol class="small">${steps.map(s => `<li>${s}</li>`).join("")}</ol></div>`;
+}
+
+// Recover a missing download from the same stored export. Another export would mark cards a second time.
+async function saveExportFile(file, response) {
+  try {
+    const result = response ? await saveBlob(await response.blob(), file.name) : (await dl(file.url)).out;
+    return {key: file.key, url: file.url, ...result};
+  } catch (e) {
+    if (e.status === 401) throw e;
+    return {key: file.key, url: file.url, name: file.name, error: e.message};
+  }
+}
+
+function showExportResult(files, summary, kind, count) {
+  const done = $("#exDone"),
+    missing = lostFiles(files),
+    excel = kind === "xlsx";
+  done.className = missing.length ? "alert bad" : "alert ok";
+  done.innerHTML =
+    (missing.length
+      ? "<b>Export created. Some files still need saving.</b>"
+      : `<b>✓ ${plural(count, "card")} exported.</b>`) +
+    (excel ? " Nothing was sent to MC Trade." : "") +
+    (summary
+      ? (summary.update_rows
+          ? ` (${plural(summary.new_rows, "new contact")}, ${plural(summary.update_rows, "update")})`
+          : "") +
+        (summary.ready && !missing.length
+          ? `<p>${esc(summary.ready.text.replace(/ Test 2 rows first\.$/, ""))}</p>`
+          : "") +
+        (summary.left_ids.length
+          ? ` <span class="flag bad">Left out: ${summary.left_ids.map(cardLink).join(", ")}.</span>`
+          : "") +
+        (summary.possible.length
+          ? ` <span class="flag low">May already be in MC Trade: ${summary.possible.map(cardLink).join(", ")}.</span>`
+          : "") +
+        `<p class="small">${esc(summary.ready?.sources || "")}</p>`
+      : "");
+  if (!missing.length) {
+    done.insertAdjacentHTML("beforeend", `<p class="small" id="exSaved">${esc(savedText(files))}</p>`);
+    if (excel) done.insertAdjacentHTML("beforeend", importSteps(summary, files));
+    return;
+  }
+  done.insertAdjacentHTML(
+    "beforeend",
+    `<p>${esc(savedText(files))}</p><p>Retry here or download from Export history.</p>`,
+  );
+  for (const file of missing) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn small";
+    retry.textContent = "Retry " + (file.key ? compLabel(file.key) : KIND[kind]);
+    retry.onclick = async () => {
+      done.querySelectorAll("button").forEach(b => (b.disabled = true));
+      const result = await saveExportFile(file).catch(e => ({...file, cancelled: false, error: e.message}));
+      if (!retry.isConnected) return; // a newer export replaced this one
+      files[files.indexOf(file)] = result;
+      showExportResult(files, summary, kind, count);
+      (done.querySelector("button") || done).focus();
+    };
+    done.append(retry);
+  }
+}
+
 async function tileExport(t) {
   incChg = false;
   exportInfo.err = null;
@@ -583,7 +695,9 @@ async function tileExport(t) {
       (sum.to_check === undefined
         ? ""
         : stat(kind === "xlsx" ? "Of these, to check" : "To check", sum.to_check, true)) +
-      (kind === "xlsx" && sum.ready ? `<p class="small" id="exReady">${esc(sum.ready.text)}</p>` : "") +
+      (kind === "xlsx" && sum.ready
+        ? `<p class="small" id="exReady">${esc(sum.ready.text)}</p><p class="small">${esc(sum.ready.sources || "")}</p>`
+        : "") +
       // v0.4.8 #1-3: cards already in an earlier import file are not in this one (MC Trade would add them twice); one plain line each
       (kind === "xlsx" && ((sum.changed_ids || []).length || (sum.repeat_ids || []).length)
         ? `<div class="small" id="exChanged">` +
@@ -614,16 +728,19 @@ async function tileExport(t) {
   let files = "You'll get one file.";
   if (kind === "xlsx" && sum && !sum.new && !sum.updated)
     files = `<b>Nothing new to import: no file is made${S.ME && S.ME.role === "admin" && ((sum.changed_ids || []).length || (sum.repeat_ids || []).length) ? " unless you tick Include anyway" : ""}.</b>`;
-  else if (kind === "xlsx")
-    files = `<b>You'll get ${(sum && sum.ready && sum.ready.files) || (nUpd ? 5 : 4)} files. Import only IMPORT-ME${nUpd ? " (updates separately)" : ""}.</b> NOT-FOR-IMPORT files are for reading.`;
+  else if (kind === "xlsx") {
+    files = `You'll get ${(sum && sum.ready && sum.ready.files) || (nUpd ? 5 : 4)} files. The READ-ME lists the workbooks with rows.`;
+    if (sum && !sum.new && sum.updated) files += " Skip the empty new contacts file.";
+  }
   const r = await ask({
     title: "Ready to save",
     html:
       `<p>Batch: <b>${esc(bl_ ? bl_.batch_label || bl_.batch : "All batches")}</b></p>` +
+      `<p>Format: <b>${KIND[kind]}</b></p>` +
       sheet +
       `<details class="more small"><summary>More</summary>` +
       so +
-      `<p>Format: <b>${KIND[kind]}</b></p><p>Cards: <b>${esc($("#exStatus").selectedOptions[0].textContent)}</b></p><p class="small">${files}</p></details>`,
+      `<p>Cards: <b>${esc($("#exStatus").selectedOptions[0].textContent)}</b></p><p class="small">${files}</p></details>`,
     buttons: [
       {label: "Cancel", value: null},
       {label: "Save", cls: "primary", value: 1, primary: true},
@@ -660,59 +777,30 @@ async function tileExport(t) {
       return;
     } // v0.4.8 #12: one message (the box), no toast
     const name = (res.headers.get("Content-Disposition") || "").match(/filename="?([^"]+)"?/)?.[1] || "export." + kind,
-      n = res.headers.get("X-Card-Count");
-    const outs = [await saveBlob(await res.blob(), name)];
-    $("#exDone").hidden = false;
-    const eid = res.headers.get("X-Export-Id"),
-      comp = (res.headers.get("X-Companions") || "").split(",").filter(Boolean);
-    for (const c of comp) {
-      let r2;
-      try {
-        r2 = await fetchOk(`/api/exports/${eid}/companion/${c}`);
-      } catch (x) {
-        if (x.status === 401) throw x;
-        outs.push({name: c, error: x.message});
-        continue;
-      }
-      const nm = (r2.headers.get("Content-Disposition") || "").match(/filename="?([^"]+)"?/)?.[1] || c;
-      outs.push(await saveBlob(await r2.blob(), decodeURIComponent(nm)));
+      eid = res.headers.get("X-Export-Id"),
+      comp = (res.headers.get("X-Companions") || "").split(",").filter(Boolean),
+      done = $("#exDone");
+    done.dataset.batch = $("#exBatch").value;
+    done.hidden = false;
+    done.className = "alert info";
+    done.textContent = "Saving…";
+    if (res.headers.get("X-Preview")) {
+      // In demo mode even a POST returns preview files. No export was recorded.
+      const outs = [await saveBlob(await res.blob(), name)];
+      for (const c of comp) outs.push((await dl(`${res.url}&preview=1&companion=${c}`)).out);
+      done.textContent = savedText(outs) + " Preview only. Nothing was marked as exported. Do not import these files.";
+      return;
     }
-    $("#exDone").className = "alert ok";
-    $("#exDone").hidden = false;
-    let sm = null;
+    const base = `/api/exports/${eid}`;
+    const files = [await saveExportFile({name, url: `${base}/download`}, res)];
+    for (const key of comp) {
+      files.push(await saveExportFile({name: compLabel(key), key, url: `${base}/companion/${key}`}));
+    }
+    let summary = null;
     try {
-      sm = JSON.parse(res.headers.get("X-Summary") || "null");
+      summary = JSON.parse(res.headers.get("X-Summary") || "null");
     } catch {}
-    // round 23 (coordinator/newcomer r22): one short line, plus only what needs action
-    $("#exDone").innerHTML =
-      (sm
-        ? `<b>✓ ${plural(sm.cards, "card")} exported` +
-          (sm.update_rows ? ` (${plural(sm.new_rows, "new contact")}, ${plural(sm.update_rows, "update")})` : "") +
-          `.</b>` +
-          (sm.left_ids.length
-            ? ` <span class="flag bad">Not imported: ${sm.left_ids.map(cardLink).join(", ")}.</span>`
-            : "") +
-          (sm.possible.length
-            ? ` <span class="flag low">May already be in MC Trade: ${sm.possible.map(cardLink).join(", ")}.</span>`
-            : "")
-        : `<b>✓ Exported ${plural(n, "card")}</b>.`) +
-      (kind === "xlsx"
-        ? (sm && sm.ready ? `<br>${esc(sm.ready.text.replace(/ Test 2 rows first\.$/, ""))}` : "") +
-          // v0.4.7 #11: a short import checklist after a real export
-          // v0.4.9 #10: a plain 'Next steps' box: which ONE file to import and where it is
-          `<div class="next" id="exNext"><b>Next steps</b><ol class="small"><li>Import this one file into MC Trade: <b>${esc(name)}</b>, ${outs[0] && outs[0].saved ? "saved to " + esc(String(outs[0].saved).replace(/[\\/][^\\/]*$/, "")) : "in your Downloads"}.</li><li>Test 2 rows first.</li>${sm && (sm.left_ids || []).length + (sm.changed_ids || []).length + (sm.repeat_ids || []).length ? "<li>Read the Left-out list in the READ-ME.</li>" : ""}${comp.includes("updates.xlsx") ? "<li>Import the UPDATES file separately.</li>" : ""}</ol></div>`
-        : "");
-    const lost = lostFiles(outs); // audit 2026-10: a cancelled Save dialog (desktop app) is said, never claimed as saved
-    if (lost.length)
-      $("#exDone").insertAdjacentHTML(
-        "beforeend",
-        `<br><span class="flag bad">Not saved: ${esc(lost.map(o => o.name).join(", "))}.</span> Download ${lost.length === 1 ? "it" : "them"} again from Export history below.`,
-      );
-    $("#exDone").dataset.batch = $("#exBatch").value;
-    // v0.4.8 #12 (newcomer: two messages per export): the download line goes in the same box; a toast only when a file was not saved
-    if (!lost.length)
-      $("#exDone").insertAdjacentHTML("beforeend", `<p class="small" id="exSaved">${esc(savedText(outs))}</p>`);
-    else toast(savedText(outs), 9000);
+    showExportResult(files, summary, kind, Number(res.headers.get("X-Card-Count")));
     exportInfo.picked = true;
     exportInfo();
     refreshCounts(); // round 24 (newcomer r23): stay on the exported batch   // round 20 (newcomer r19)
@@ -736,6 +824,11 @@ async function tileExport(t) {
     $("#exDone").dataset.batch = $("#exBatch").value;
   } finally {
     t.removeAttribute("aria-busy");
+    const receipt = $("#exDone");
+    if (!receipt.hidden && !$("#v-export").hidden && [t, document.body].includes(document.activeElement)) {
+      receipt.focus({preventScroll: true});
+      receipt.scrollIntoView({block: "center"});
+    }
   }
 }
 export {exportInfo};

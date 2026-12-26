@@ -338,6 +338,25 @@ def _photo_note(lines, scale):
     return "small" if median(l["hm"] for l in lines) / scale < TEXT_MIN_PX else None
 
 
+def _clipped(lines):
+    """Contact text trails off near the edge of the original photo. Right alignment alone is normal."""
+    right = []
+    for line in lines:
+        box = line.get("box")
+        if not box or box[0] + box[2] < 0.965:
+            continue
+        text = line["text"].strip().lower()
+        right.append(text)
+        # A valid short ending can be the start of a longer one. Never guess which was intended.
+        if box[0] + box[2] >= 0.99 and (mail := re.fullmatch(r"[^@\s]+@([\w.-]+\.[a-z]{2,})", text)):
+            domain = re.escape(mail[1])
+            if any(re.fullmatch(rf"(?:https?://)?(?:www\.)?{domain}[a-z]+/?", l["text"].strip(), re.I) for l in lines):
+                return True
+    return len(right) >= 3 and any(
+        re.search(r"\w@[^.\s]*$|^www\.?$|^(?:tel|phone|cell|mobile|direct|fax)[:. ]+[+()0-9 -]{2,7}$", t) for t in right
+    )
+
+
 def _agree(lines):
     """Do the two readers read about the same? PP-OCR reads a turned line all the same, Tesseract doesn't."""
     return median(l["sim"] for l in lines) >= 0.5
@@ -536,6 +555,8 @@ def hybrid_ocr(data: bytes, crop=False):
         arrange(lines, img, reocr=False),
         "ppocr-v6+tesseract" if _model() == "v6" else "ppocr+tesseract",
     )
+    if not crop and not note and _clipped(r["lines"]):
+        note = "clipped"
     return r | {"photo": {k: v for k, v in (("turn", turn), ("note", note)) if v}}
 
 

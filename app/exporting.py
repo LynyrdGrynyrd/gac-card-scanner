@@ -1116,14 +1116,25 @@ def build_export(
             if c["id"] in _flagged and c["id"] not in _why:
                 _why[c["id"]] = [str(aud(c)[-1]).rstrip(".")]
         _has_web = any(mx.canonical(h) in ("Website", "IndWebsite") for h in hdr if h)
-        # v0.4.6 #7: ONE 'Ready to import' line (screen, READ-ME, summary sheet, CSV)
+        # One row count for the screen, READ-ME, summary sheet and dry run.
         # v0.4.7 #3: rows = clean + to_check (in the file); cards to check that are NOT in the file are counted apart
         _merged_in = {x for t_, ids_ in (res.get("merged") or {}).items() if t_ in _imp_ids for x in ids_}
         # v0.4.8 #1: only these are marked exported (and listed in the export's card_ids)
         _in_file = _imp_ids | _merged_in
         _fix = {c["id"] for c, w_ in left if str(w_).startswith("FIX FIRST")}
         _waiting = [i for i in (waiting or []) if i not in _in_file]
+        # The same source information travels with the counts on the page, at sign-off and after Save.
+        sources = (
+            "Uploaded MC Trade template." if tpl_real else "Default columns. Check them against MC Trade's template."
+        )
+        if res["unknown_cols"]:
+            sources += f" The scanner leaves {plural(len(res['unknown_cols']), 'template column')} blank."
+        if cinfo["real"]:
+            sources += f" Compared with {plural(cinfo['people'], 'person', 'people')} in the contacts file."
+        else:
+            sources += " No MC Trade contacts file. Check for existing members before importing."
         _ready = {
+            "sources": sources,
             "rows": len(rows) + len(upd),
             "clean": len(_imp_ids - _tc),
             "to_check": len(_imp_ids & _tc),
@@ -1144,11 +1155,22 @@ def build_export(
         if res["unknown_cols"]:
             _tpl_note = f"Template columns the scanner leaves blank: {', '.join(res['unknown_cols'])}."
         elif tpl_real:
-            _tpl_note = ""
+            _tpl_note = "Columns from the uploaded MC Trade template."
         else:
-            _tpl_note = (
-                "The column names have not been checked against MC Trade's own import template: test 2 rows first."
-            )
+            _tpl_note = "The column names have not been checked against MC Trade's own import template."
+        # Keep the primary workbook for existing clients even on update-only exports. Only name files with rows.
+        if preview:
+            import_note = "These are preview copies: import none of them."
+        elif rows:
+            import_note = f"Import only: {rfn}"
+            if upd:
+                import_note += f" and, separately, {comp_name(rfn, '-UPDATES.xlsx')}"
+        elif upd:
+            import_note = f"Import only: {comp_name(rfn, '-UPDATES.xlsx')}. Skip the empty new contacts file"
+        else:
+            import_note = ""
+        if not preview and import_note:
+            import_note += ". The NOT-FOR-IMPORT files are for reading."
         # v0.4.7 #9 (data-manager L5): no summary row at the end of the CSV (it read as a blank row); the Ready line is in the READ-ME and summary
         readme = "\n".join(
             [
@@ -1163,7 +1185,9 @@ def build_export(
                 if not preview
                 else "GAC Card Scanner: MC Trade preview (not for import)",
                 ready_line(_ready) if not preview else "",
-                readme_totals(cnt_, len(_imp_ids & _tc), 0, notin=[] if not preview else notin_parts(_ready)),
+                readme_totals(cnt_, len(_imp_ids & _tc), notin=notin_parts(_ready))
+                if preview
+                else f"New contacts: {len(rows)}. Updates: {len(upd)}.",
                 *(
                     [
                         f"{ids3(sorted(_chg_ids))}: "
@@ -1191,34 +1215,34 @@ def build_export(
                     ""
                     if preview
                     else ("Before importing: read the “Check” lines. " if _tc else "")
-                    + "An import can't be undone."
-                    + (" Import new contacts and updates separately." if upd else "")
+                    + "An import can't be undone. The scanner only creates files."
                 ),
                 f"Made by GAC Card Scanner {_ver()} on {_when(time.time())} by {who}"
                 + (f" · batch {batch_label}" if batch_label else "")
                 + f" · {plural(len(sel), 'card')}.",
                 # v0.4.6 #7 (READ-ME said "DO NOT IMPORT" and "Import this file only"): a preview names no file to import
-                (
-                    f"Import only: {rfn}"
-                    + (f" (and {comp_name(rfn, '-UPDATES.xlsx')} for updates)" if upd else "")
-                    + ". The NOT-FOR-IMPORT files are for reading."
-                    if not preview
-                    else "These are preview copies: import none of them."
-                ),
-                *[f"Check: #{i} {ln}" for i, ln in conf_[:20]],
-                (f"… and {len(conf_) - 20} more confirmed values in the CSV." if len(conf_) > 20 else ""),
-                (f"Check: {plural(len(ovr_), 'card')} approved anyway (see the CSV)." if ovr_ else ""),
+                _tpl_note,
                 (
                     "Compared with MC Trade contacts: " + cinfo["source"] + "."
                     if cinfo["real"]
                     else "No list of MC Trade contacts is loaded, so the scanner could not check who is already in MC Trade."
                 ),
                 (
+                    "Before the first full import, have an admin test 2 rows in an approved test environment: "
+                    "one fictional new contact and one update to a fictional member. "
+                    "Check the employer links, affiliation and member-since date. Leave out any rows already imported."
+                    if not preview and (rows or upd)
+                    else ""
+                ),
+                import_note,
+                *[f"Check: #{i} {ln}" for i, ln in conf_[:20]],
+                (f"… and {len(conf_) - 20} more confirmed values in the CSV." if len(conf_) > 20 else ""),
+                (f"Check: {plural(len(ovr_), 'card')} approved anyway (see the CSV)." if ovr_ else ""),
+                (
                     f"Updates: {comp_name(rfn, '-UPDATES.xlsx')} ({plural(len(upd), 'row')}). MemberSince is left blank: after the 2-row test, check that MC Trade kept the member's date."
                     if upd
                     else ""
                 ),
-                _tpl_note,
                 (f"Not in this template (CSV only): {', '.join(res['unfilled'])}." if res["unfilled"] else ""),
                 (f"Every row gets the group code '{aff}'. It must already exist in MC Trade." if aff else ""),
                 ("" if _has_web else "Websites: this template has no website column, so websites are only in the CSV."),
@@ -1448,10 +1472,9 @@ def notin_parts(r):
 
 
 def ready_line(r):
-    """v0.4.6 #7 / v0.4.7 #3 / v0.4.8 #1: 'Ready to import: 3 rows (2 clean, 1 to check). Not in the file: 1 edited after export.
-    Test 2 rows first.' clean + to check = rows, always; with no rows: 'Nothing new to import.' plus the reason."""
+    """The API's 'clean' count means rows without flags. Only MC Trade can confirm an import."""
     t = (
-        f"Ready to import: {plural(r['rows'], 'row')} ({r['clean']} clean, {r['to_check']} to check)."
+        f"In the file: {plural(r['rows'], 'row')} ({r['clean']} without flags, {r['to_check']} to check)."
         if r["rows"]
         else "Nothing new to import."
     )

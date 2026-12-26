@@ -77,6 +77,21 @@ def test_cards_the_ai_did_not_read_say_so(new_page, server):
         page.reload()
         expect(page.locator(f'#qBody tr[data-id="{cid}"]')).to_be_visible()
 
+    ai["queue"] = {"waiting": 100, "running": 0, "eta_seconds": None}
+    card("queued")
+    expect(page.locator("#aiQueue")).to_have_attribute(
+        "title", "100 AI checks left. Estimating time. You can review the cards now."
+    )
+    page.goto(f"/ui#review/{cid}")
+    expect(page.locator("#rAI")).to_contain_text("AI check queued. Estimating time.")
+    expect(page.locator("#rAI .progress")).to_have_count(0)
+    ai["queue"]["wait_limit_seconds"] = 14400
+    page.reload()
+    expect(page.locator("#aiQueue")).to_have_attribute(
+        "title",
+        "100 AI checks left. Automatic checks may be skipped after 4 hours in line. You can review the cards now.",
+    )
+    ai["queue"] = {}
     for status, detail, text in (
         ("failed", {"error": "The AI check hit a problem."}, "AI check failed: it didn't finish"),
         ("busy", {"error": "The AI was too busy to answer."}, "AI check failed: The AI was too busy"),
@@ -108,3 +123,24 @@ def test_cards_the_ai_did_not_read_say_so(new_page, server):
     page.reload()
     expect(page.locator("#rForm.loading")).to_have_count(0)
     expect(page.locator("#rAI")).to_have_attribute("hidden", "")  # not only under the closed "More"
+
+
+def test_waiting_for_a_check_does_not_finish_when_it_starts(new_page, server):
+    from test_v045 import _open, _set
+    from test_while_working import _cards, _person
+
+    page = signed_in_admin(new_page)
+    (cid,) = _cards(page, server, "wait-ai", _person("Gina", "Maple", 72), show=False)
+    _set(server, cid, ai="queued")
+    _open(page, cid)
+    page.locator("#bApprove").click()
+    expect(page.locator("#dlg")).to_contain_text("up to 15 minutes")
+    page.get_by_role("button", name="Wait for the AI").click()
+    expect(page.locator("#aiWait")).to_contain_text("Waiting")
+    _set(server, cid, ai="checking")
+    expect(page.locator("#rAI")).to_contain_text("AI check running", timeout=12000)
+    expect(page.locator("#aiWait")).to_contain_text("Waiting")
+    _set(server, cid, ai="skipped")
+    expect(page.locator("#toast")).to_contain_text("AI check was skipped", timeout=12000)
+    expect(page.locator("#aiWait")).to_have_count(0)
+    assert page.request.get(f"/api/cards/{cid}").json()["status"] == "pending"

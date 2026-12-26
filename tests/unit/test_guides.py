@@ -186,10 +186,19 @@ def test_a_match_with_mc_trade_is_left_out_of_the_import_file():
     assert "left out of the import file" in flat("DATA-TEAM-GUIDE.md") and "to decide" in flat("DATA-TEAM-GUIDE.md")
 
 
-def test_no_promise_that_undo_brings_every_batch_back():
-    """Undo works in one batch. When it also takes back 'Archive all test data', change the two guides with it."""
+def test_the_archive_guides_cover_recovery_and_older_builds():
+    """test_archive_undo covers immediate multi-batch Undo and later recovery by batch."""
     for p in ("DATA-TEAM-GUIDE.md", "docs/GO-LIVE-CHECKLIST.md"):
-        assert re.search(r"Archive all test data….{0,90}Don't count on Undo", flat(p)), p
+        text = flat(p)
+        assert "Show archived → Bring back" in text and "two-batch" in text, p
+        assert re.search(r"Archive all test data….{0,180}Undo.{0,100}older builds", text, re.I), p
+
+
+def test_guides_tell_staff_to_skip_empty_workbooks():
+    for p in STAFF:
+        text = flat(p)
+        assert "IMPORT-ME-UPDATES_" in text and "Skip" in text, p
+        assert "names the ONE file" not in text and "Ready to import:" not in text, p
 
 
 @pytest.mark.parametrize(

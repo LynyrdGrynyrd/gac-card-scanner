@@ -27,6 +27,7 @@ script refuses to write inside the git repository unless the folder is git-ignor
 
 import argparse, json, os, pathlib, shutil, sqlite3, subprocess, sys, time
 from collections import Counter, defaultdict
+from math import ceil
 from statistics import median
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -194,6 +195,11 @@ def _low_conf(xs):
     )
 
 
+def review_timing(seconds):
+    p95 = sorted(seconds)[ceil(0.95 * len(seconds)) - 1]
+    return f"median {median(seconds):.1f}s on {len(seconds)} timed cards, p95 {p95:.1f}s"
+
+
 def report(recs, skipped, out=None):
     def pr(*a):
         print(*a, file=out or sys.stdout)
@@ -211,9 +217,7 @@ def report(recs, skipped, out=None):
         if "review_ms" in rec:
             times[rec["engine"]].append(rec["review_ms"] / 1000)
     for engine, seconds in sorted(times.items()):
-        pr(
-            f"Visible time on final approval visit ({engine}): median {median(seconds):.1f}s on {len(seconds)} timed cards"
-        )
+        pr(f"Visible time on final approval visit ({engine}): {review_timing(seconds)}")
     if not n:
         return {}
     pr(
@@ -249,7 +253,10 @@ def report(recs, skipped, out=None):
     return out_
 
 
-def main(argv=None, keep=()):
+MISSING_PHOTO = "photo file missing"
+
+
+def main(argv=None, keep=(), extracted=None, *, label_only=False, skipped_counts=None):
     """keep: names (without ending) of copies that stay although a card with the same number is written: another scanner's"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
@@ -285,11 +292,13 @@ def main(argv=None, keep=()):
     recs, skipped = [], Counter()
     for c in cards:
         m = meta.get(c["id"]) or {}
+        if label_only and m.get("batch_label") != a.batch:
+            continue
         why, rec = card_record(c, m, hist.get(c["id"], []))
-        if not why and not os.path.isfile(os.path.join(up, os.path.basename(c["image"]))):
-            why = "photo file missing"
         if not why and a.reviewed_only and "bulk" in rec["gt"]["cat"]:
             why = "bulk-approved only (--reviewed-only)"
+        if not why and not os.path.isfile(os.path.join(up, os.path.basename(c["image"]))):
+            why = MISSING_PHOTO
         if why:
             skipped[why] += 1
             continue
@@ -297,6 +306,10 @@ def main(argv=None, keep=()):
         rec["name"] = copy_name(c["id"], m.get("sha256")) + (os.path.splitext(c["image"])[1] or ".jpg")
         recs.append(rec)
     stats = report(recs, skipped)
+    if skipped_counts is not None:
+        skipped_counts.update(skipped)
+    if extracted is not None:
+        extracted.extend(recs)
     if a.dry_run or not recs:
         return 0
     os.makedirs(out, exist_ok=True)

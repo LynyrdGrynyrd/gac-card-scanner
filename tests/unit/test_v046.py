@@ -274,7 +274,7 @@ def test_v046_export_names_readme_and_ready_line(env):
     out = ui.build_export("xlsx", sel, metas, "approved_new", "RR", "Ready")
     rd = out[3]["readme.txt"].decode()
     rdy = out[4]["ready"]
-    assert rdy["text"] in rd and rdy["text"].startswith("Ready to import: ") and "Test 2 rows first." in rdy["text"]
+    assert rdy["text"] in rd and rdy["text"].startswith("In the file: 3 rows") and "Test 2 rows first." in rdy["text"]
     assert (
         "Import only: IMPORT-ME_" in rd and "DO NOT IMPORT" not in rd and rdy["files"] == 4 + ("updates.xlsx" in out[3])
     )

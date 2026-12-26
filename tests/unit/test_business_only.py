@@ -249,7 +249,8 @@ def test_a_business_only_card_is_left_out_whatever_was_chosen_before(env):
     v = rev.get(f"/api/export/xlsx?preview=1&view=1&{q}").json()
     assert sorted(v["left"]) == sorted([i, WHY] for i in (cid, csv_, upd))
     s = rev.get(f"/api/export/summary?{q}").json()
-    assert {k: v for k, v in s["ready"].items() if v and k not in ("text", "files")} == {
+    assert s["ready"]["sources"] == v["ready"]["sources"]
+    assert {k: v for k, v in s["ready"].items() if v and k not in ("text", "files", "sources")} == {
         "rows": 1,
         "clean": 1,
         "business": 3,

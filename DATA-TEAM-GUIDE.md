@@ -89,19 +89,20 @@ If the person was approved or exported before in another batch, **Approve** asks
 
 ## 7. Exporting to MC Trade
 1. Open **Export**. Your batch is chosen, and **Cards** says **Ready to export**.
-2. Click **Preview** to see the rows and which cards are left out, and why. Nothing is marked as exported.
-3. Click the big **Export** button, read the summary, then **Save**. The files go to **Downloads**. The **Next steps** box names the one to import:
+2. Check the format and click **Preview** to see which rows are included and why others are left out. Preview keeps the cards available for export. Check which template and contacts file were used. A row without flags can still have an error or match someone missing from the contacts file.
+3. Click **Export**, read the summary, then **Save**. Check **Downloads** or the folder you chose. Read the READ-ME first. If a save stops partway through, use the retry link or **Export history** to recover the files from that export.
 
 | File | What it is for |
 |---|---|
-| `IMPORT-ME_GAC-MCTrade-new-….xlsx` | **Import this one in MC Trade.** One row per person, only the columns of MC Trade's template |
+| `IMPORT-ME_GAC-MCTrade-new-….xlsx` | New contacts. Skip it if it contains only headings |
 | `IMPORT-ME-UPDATES_GAC-MCTrade-…-UPDATES.xlsx` | Only when some cards update existing MC Trade contacts. A **separate** import |
 | `NOT-FOR-IMPORT_…-READ-ME.txt` | What to check before importing |
 | `NOT-FOR-IMPORT_…-SUMMARY.xlsx` | The same, as a table |
 | `NOT-FOR-IMPORT_…-extra-columns.csv` | Everything the template has no column for (second email, note, reviewer, batch …) and the cards that were left out, with the reason |
 
 4. **Look up in MC Trade** (under the Export button) shows for each card what the import would do: update, create or needs review. It works offline and sends nothing.
-5. Import the file in MC Trade (Admin → Import Profiles). **Try two rows first:** an import can't be undone. Then **delete the files from Downloads**.
+5. **Try two rows first** with the admin in an approved test environment. Check the results in MC Trade and leave out any rows already imported. Imports can't be undone.
+6. Follow **Next steps** for the files that have rows. In **Admin → Import Profiles**, import new contacts and updates separately. Check the results email and the profiles, then **delete the files from Downloads** and any other folders where you saved copies.
 
 - People who were in an earlier import file are left out, so nobody is sent twice. A card edited after its export is left out too, unless an admin ticks **Include anyway**.
 - Under **Format** there are also **Spreadsheet (CSV)** and **Contacts (vCard)** for Outlook or phones. These don't count as sent to MC Trade.
@@ -112,7 +113,7 @@ If the person was approved or exported before in another batch, **Approve** asks
 ## 8. Privacy, photo deletion and the audit log
 - Read the **Privacy** note (link at the bottom of every page).
 - **Admin → Settings → Photos & privacy:** card photos and the copies of exported files are deleted automatically after **30 days** (an admin can change each number). Photos of cards still pending are never deleted. The contact details stay. **Delete old photos now** does it at once.
-- **Archive batch** (admins: Review queue → choose the batch) hides test or finished batches. Archived cards are not deleted: tick **Show archived** to look at them. They can't be changed or exported while they are archived. **Undo** puts the batch back for up to 2 hours. **Admin → Settings → Archive all test data…** hides every card at once. Don't count on **Undo** for that one: it doesn't work reliably when the cards are in more than one batch.
+- **Archive batch** hides a batch from review and export. Admins can use **Undo** for up to 2 hours in the same session, or **Show archived → Bring back** later. **Admin → Settings → Archive all test data…** hides every card at once. Use it only for test data and only after the installed build passes the [two-batch Undo check](docs/GO-LIVE-CHECKLIST.md). Older builds can fail to undo this action.
 - **Admin → Audit log:** every sign-in, decision, edit, merge, export, download, undo, setting change and deletion, with who and when. Search it (for example `#17` for card 17), or **Download as CSV**. After a removal request the card's lines stay, without the personal details.
 - **Keep corrected cards as test examples** (Settings → Advanced) is **off** by default. Turned on, it keeps a copy of corrected card photos in the `corrections` folder of the scanner's data; they are deleted on the same schedule as photos. To measure accuracy on your own cards, see *Your own cards, with one command* in `bench/README.md`.
 
@@ -142,6 +143,6 @@ If the person was approved or exported before in another batch, **Approve** asks
 - **If nobody has worked on the card yet, the AI's reading fills in the form.** The review screen lists what it changed, with the earlier value. Those fields show **Check** until you edit them. To change a value, just edit it.
 - **If you already worked on the card, nothing changes.** Differences appear as suggestions: use the AI's value or keep yours.
 - A card with a QR code is not sent to the AI. A card with a photo of its back only gets suggestions.
-- It takes about **3 minutes per card** on the office laptop, one card at a time. A card that would have to wait more than 4 hours is skipped and keeps what was scanned.
+- The AI checks one card at a time. The scanner estimates the remaining time from completed checks on this computer. **Wait for the AI** waits on the page for up to 15 minutes. The AI can continue in the background. An automatic check still waiting after 4 hours is skipped by default and the original scan stays available.
 - The AI can be wrong too, so compare with the photo. You still approve every card.
 - Use one browser per person. If someone else signs in in the same browser, open tabs show a red warning.

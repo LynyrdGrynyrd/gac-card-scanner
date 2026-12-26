@@ -453,3 +453,27 @@ def test_two_emails_from_a_qr_code_are_exact(scan):
     card = "BEGIN:VCARD\nFN:Courtney Joseph\nEMAIL:cjoseph@northfield.example.com\nEMAIL:courtney@joseph.example.org\nEND:VCARD"
     f = scan(lines(), codes=[card])
     assert len(f["emails"]) == 2 and "emails" not in ui.low_fields(f)
+
+
+def test_different_complete_phone_labels_and_extensions_need_review():
+    common = {"number": "216-555-0135", "type": "work"}
+    lines = [{"text": "T 216-555-0135", "second": ["T 216-555-0135"]}]
+    f = {"phones": [common]}
+    for alt in [dict(common, type="fax"), dict(common, number="216-555-0135 ext 449")]:
+        assert "phones" in readcheck.doubts(f, [lines, lines], dict(phones=[alt]))
+    for alt in [[], [dict(common, number="+1 216 555 0135")]]:
+        assert not readcheck.doubts(f, [lines, lines], dict(phones=alt))
+
+
+def test_domain_shortened_at_either_end_still_disagrees():
+    lines = [{"text": "river.co", "second": ["river.co"]}]
+    f = {"website": "river.co"}
+    assert "website" in readcheck.doubts(f, [lines, lines], {"website": "river.com"})
+    assert not readcheck.doubts(f, [lines, lines], {"website": "https://www.river.co/"})
+
+
+def test_the_crop_adding_a_whole_word_to_the_role_is_a_real_disagreement():
+    lines = [{"text": "Account Manager", "second": ["Account Manager"]}]
+    f = {"title": "Account Manager"}
+    assert "title" in readcheck.doubts(f, [lines, lines], {"title": "Senior Account Manager"})
+    assert not readcheck.doubts(f, [lines, lines], {"title": "ACCOUNT MANAGER."})
