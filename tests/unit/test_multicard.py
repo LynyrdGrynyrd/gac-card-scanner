@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "r18"))
 import gen_r18 as G
 from app import formats as F
 from app.consistency import several_cards
+from test_r6_features import phone, _pair, _up  # noqa: F401  (phone-mode fixtures)
 
 WHITE = (252, 252, 250)
 
@@ -227,3 +228,25 @@ def test_cards_without_an_email_are_settled_by_the_website_or_the_address(env):
     )
     ui.set_meta(cid, field_sources='{"website": "edited:RR"}')
     assert not _several(rc.get(f"/api/cards/{cid}").json())
+
+
+# ---------------------------------------------------------------- the phone
+def test_the_phone_is_told_that_the_back_was_not_used(env, phone):  # noqa: F811
+    _, tok, pc = _pair(env, phone)
+    pc.get("/m?t=" + tok)
+    back = _jpg(G.back_side(1))
+    r = _up(pc, phone, tok, data=_jpg(_page([G.card(4), G.card(5)])), back=back).json()
+    assert r["cards"] == 2 and r["back_skipped"] is True
+    r = _up(pc, phone, tok, data=G.single_card_pdf(), back=back).json()
+    assert r["pdf"] and r["back_skipped"] is True
+    r = _up(pc, phone, tok, data=_jpg(G.card(6)), back=back).json()
+    assert r["cards"] == 1 and "back_skipped" not in r
+
+
+def test_the_guides_name_the_message_and_the_leftover_card():
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    for p in ("DATA-TEAM-GUIDE.md", "app/static/ui/help.html"):
+        with open(os.path.join(root, *p.split("/")), encoding="utf-8") as fh:
+            text = fh.read()
+        assert "This photo seems to hold more than one card" in text and "rest of the photo" in text, p
+        assert "One card per photo is safest" in text, p

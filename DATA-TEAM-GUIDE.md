@@ -31,7 +31,9 @@ This guide covers what the data team does day to day. For first-time installatio
 ![Reviewers](app/static/ui/help-img/23_admin_reviewers.webp)
 
 ## 2. Scanning cards
-- **One card per photo.** Lay the card flat on a dark, plain surface, fill the frame, and avoid glare.
+- **One card per photo is safest.** Lay the card flat on a dark, plain surface, fill the frame, and avoid glare.
+- **Several cards on one photo or scanned page:** the scanner makes one card of each, but only if every card stands out clearly from a plain background: a plain dark table works; wood grain, or white cards on a white page, often doesn't. What is printed outside the cards it found becomes one more card, named **rest of the photo** or **rest of the page**. Count the cards afterwards.
+- **This photo seems to hold more than one card** means the scanner could not cut the photo up, and the details of several people may be mixed. **Approve selected** skips such a card. Scan each card on its own, then reject the mixed one. If it really is one card (some cards name two people), check it against the photo and approve it as usual.
 - Name each **batch** after the event. Batches let you review, export and archive one event at a time.
 - Click **Scan** to choose photos (JPG, PNG, HEIC or PDF), or drag photos or a whole folder onto the box. **More** has **Choose a folder** and **Scan with phone**.
 - Cards are read one after another. The screen shows how long your batch still needs. You can review earlier cards while later ones are being read.
