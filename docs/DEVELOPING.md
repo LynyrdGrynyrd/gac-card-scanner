@@ -104,7 +104,7 @@ $env:GAC_DEMO=1; $env:GAC_DATA_DIR="$env:TEMP\gac-demo"; .venv\Scripts\python -m
 flowchart TD
   B["Browser or desktop window<br>app/static/ui"] -->|cookie session| M["app/main.py + app/auth.py<br>FastAPI app, sign-in, CSRF"]
   PH["Phone (paired)<br>app/phone.py, own port"] --> J
-  M --> U["app/ui.py<br>JSON API: cards, checks, duplicates, undo"]
+  M --> U["app/ui.py<br>JSON API: cards, checks, duplicates"]
   U -->|"POST /api/jobs"| J["Upload queue (app/ui.py), app/reader.py<br>PDF, HEIC and sheets to card photos, in child processes"]
   J --> P
   subgraph P["app/pipeline.py: one card photo in, fields and confidence out"]
@@ -122,8 +122,8 @@ There is no live connection to MC Trade: the scanner writes an import file, and 
 | File | What it does |
 |---|---|
 | `app/main.py` | The FastAPI app, `POST /api/scan`, `/health` |
-| `app/ui.py` | Most of the server: scan jobs, cards, validation, duplicates, merge, undo, the AI queue |
-| `app/pages.py`, `privacy.py`, `exporting.py`, `audit_log.py`, `admin_files.py` | Parts split out of `ui.py`: pages and photos, delete and retention, exports, audit log, MC Trade files |
+| `app/ui.py` | Most of the server: scan jobs, cards, validation, duplicates, merge |
+| `app/pages.py`, `privacy.py`, `exporting.py`, `audit_log.py`, `admin_files.py`, `undoing.py`, `back_photo.py`, `ai_check.py` | Parts split out of `ui.py`: pages and photos, delete and retention, exports, audit log, MC Trade files, undo and kept corrections, the back of a card, the AI queue |
 | `app/auth.py`, `app/admin.py` | Accounts, sessions, roles, settings; the same from the command line |
 | `app/pipeline.py` | The one entry point for reading a card photo |
 | `app/ocr.py`, `parser.py`, `qr.py`, `merge.py`, `postfix.py`, `consistency.py`, `plausibility.py`, `email_evidence.py`, `surecheck.py`, `readcheck.py`, `boxes.py` | The reading steps: engines, rules, QR contact codes, merging the AI's reading, clean-ups and the "Check" marks, where each field is on the photo |

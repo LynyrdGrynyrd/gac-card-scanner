@@ -37,9 +37,12 @@ In Claude Code cloud sessions `.claude/hooks/session-start.sh` installs Tesserac
   `store.STEPS` (never edit a released one): each runs once per database, in order, in one transaction after a safety copy,
   and their number is the database version, so an older app refuses the changed database.
 - **Background threads** (AI worker, phone reaper, retention) catch and log per iteration; one failure must not kill the loop.
-- **Module layout:** `app/ui.py` re-exports names from `pages`, `privacy`, `exporting`, `audit_log`, `admin_files`. Those
-  modules do `from . import ui as U` and call `U.<name>` at call time, so tests that monkeypatch `ui.<name>` still take
-  effect and there are no import cycles. Follow the same pattern; don't import ui names directly into those modules.
+- **Module layout:** `app/ui.py` re-exports names from `pages`, `privacy`, `exporting`, `audit_log`, `admin_files`, `undoing`,
+  `back_photo`, `ai_check`. Those modules do `from . import ui as U` and call `U.<name>` at call time, so tests that
+  monkeypatch `ui.<name>` still take effect and there are no import cycles. Follow the same pattern; don't import ui names
+  directly into those modules. The last three also call their own names as `U.<name>` (`tests/unit/test_ui_split.py`); a test
+  that replaces a whole library there (`time`) replaces it in the module, not on `ui`. `ai_check` and `back_photo` are
+  imported in the middle of `ui.py`, so that the web addresses keep their order.
 - **Importing `app.main` has no side effects** (no AI helper start, no demo wipe); start-up work belongs to serving.
   `tests/unit/test_audit_p2.py` checks this.
 - **Server enforces, UI mirrors:** reviewer identity comes from the session (never from the request body); approve needs
