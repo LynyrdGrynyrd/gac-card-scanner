@@ -13,6 +13,11 @@ __pycache__/
 data/*
 # fake CRM sample (fictional people, 555 numbers): needed by tests/unit
 !data/existing_contacts.csv
+# data moved aside by a restore (data.before-restore-<time>/) or by hand, and backups
+/data.*/
+/data*Backups/
+*.tgz
+mctrade_contacts.*
 *.db
 *.db-*
 *.sqlite*

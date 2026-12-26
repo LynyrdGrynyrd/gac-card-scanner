@@ -310,7 +310,24 @@ async function updateCheck() {
     }
   } catch {}
 }
-export {aiHeader, aiQueueTick, aiWord, doUndo, loadMe, refreshCounts, refreshUndo, updateCheck, who};
+// audit 2026-12: backup problems were only shown in Admin → Settings, where nobody looks. The server decides what is a
+// problem; a dismissed one comes back the next day (its key changes) for as long as it lasts.
+async function backupCheck() {
+  if (!S.ME || S.ME.role !== "admin") return;
+  try {
+    const p = (await call("/api/admin/backup-status")).problem,
+      b = $("#backupBar");
+    b.hidden = !p || localStorage.getItem("gacBackupDismiss") === p.key;
+    if (b.hidden || b.dataset.key === p.key) return; // unchanged: a screen reader doesn't hear it again
+    b.dataset.key = p.key;
+    b.innerHTML = `<b>Backups:</b> ${esc(p.text)} <button type="button" class="link" id="backupX">Dismiss</button>`;
+    $("#backupX").onclick = () => {
+      localStorage.setItem("gacBackupDismiss", p.key);
+      b.hidden = true;
+    };
+  } catch {}
+}
+export {aiHeader, aiQueueTick, aiWord, backupCheck, doUndo, loadMe, refreshCounts, refreshUndo, updateCheck, who};
 // v0.4 #8: light/dark. Follows the system unless the person picked one with the light/dark button (kept on this computer).
 {
   const r = document.documentElement,

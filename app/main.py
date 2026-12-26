@@ -4,12 +4,16 @@ from fastapi.responses import JSONResponse, FileResponse, Response
 from . import store
 from fastapi.staticfiles import StaticFiles
 from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, reader as _reader
+from . import restore as _restore
 
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app):
     # Everything with side effects runs here, when uvicorn SERVES the app, never on import (round 6; audit 2026-10 P2: the
     # AI-helper autostart and the public demo's wipe + re-seed used to run at import too, e.g. in any script importing app.main)
+    # First, before anything opens the database: a restore that a crash or power cut interrupted is finished
+    if r := _restore.finish_interrupted(paths.DATA):
+        print("!! " + r["message"], flush=True)
     _reader.STOPPING.clear()  # serving (again): set by the last shutdown if this process served before
     _startup_checks()
     _ai_banner()

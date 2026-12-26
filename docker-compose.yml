@@ -1,4 +1,10 @@
 # docker compose up -d   ->  open http://localhost:8765 and create the admin account.
+# Restore a backup (checked first; the current data is kept in the data volume as before-restore-<time>):
+#   docker compose stop scanner
+#   docker compose run --rm scanner python -m app.backup --list
+#   docker compose run --rm scanner python -m app.backup --restore gac-backup-<date>-<time>.tgz
+#   docker compose start scanner
+#   docker compose exec scanner sh -c 'rm -r data/before-restore-*'     # once the cards are checked: it holds contact details
 services:
   scanner:
     build: .

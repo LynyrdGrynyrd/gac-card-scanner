@@ -97,6 +97,18 @@ jobs:
       - name: Browser tests
         run: python -m pytest -q -p no:cacheprovider tests/e2e
 
+  docker:
+    # The container starts, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose build
+      - name: Restore a backup in the container
+        run: tests/docker_restore.sh
+
   lint:
     # Strict-but-passing start: syntax errors, undefined names, mutable/called defaults. FastAPI's Body()/File()/Form()
     # defaults are the framework idiom, not bugs. app/vlm.py:80 (os.getenv in a default) is a known exception (tracked).

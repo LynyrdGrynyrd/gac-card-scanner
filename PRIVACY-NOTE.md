@@ -38,7 +38,7 @@ Exported spreadsheets go to the staff member's **Downloads** folder. Treat them 
 3. Note the request in your usual records.
 
 ## Backups
-If the scanner's `data` folder is backed up, the backup contains card photos and details too. Keep backups for no longer than the photo retention period (30 days), and store them as securely as the office computer.
+If the scanner's `data` folder is backed up, the backup contains card photos and details too. Keep backups for no longer than the photo retention period (30 days), and store them as securely as the office computer. If you empty the scanner on purpose, delete its older backups yourself: the scanner keeps the last ones that have cards in them, in case the cards were lost by accident. Restoring a backup keeps the data from before in a `before-restore` folder: delete it once the cards are checked.
 
 ## Good practice
 - Turn on disk encryption on the scanner computer (BitLocker on Windows, FileVault on Mac).
