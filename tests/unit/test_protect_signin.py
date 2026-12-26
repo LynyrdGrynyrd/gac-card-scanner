@@ -149,6 +149,8 @@ def test_a_reset_by_an_admin_signs_the_person_out(env, person):
 
 def test_a_change_of_role_counts_from_the_next_click(env, person):
     c, _, uid = person
+    # their own password first: with the one the admin gave them, an account may be held back for another reason
+    assert c.post("/api/me/password", json={"old": PW, "new": "my-own-pass-4"}).status_code == 200
     seen = []
     for role in ("reviewer", "admin", "reviewer"):
         _set(env, uid, role=role)

@@ -226,6 +226,19 @@ def test_a_file_holds_the_chosen_batch_and_no_other(env):
     assert not [k for k in ("csv", "vcf", "xlsx") if "X-Export-Id" in export(adm, "px-this", k).headers]
 
 
+def test_two_people_marked_different_are_both_in_the_import_file(env):
+    """Same name and company, and nothing that says they are one: the reviewer's word counts."""
+    f = person(phones=[])
+    a = card(env, "px-diff", **f)
+    b = card(env, "px-diff", **f | {"emails": [], "phones": [{"type": "work", "number": "330-555-0199"}]})
+    for i in (a, b):
+        r = save(env["rev"], i, status="approved", crm_action="create_new", keep_apart="all")
+        assert r.status_code == 200, r.text
+    rec = record(env, export(env["rev"], "px-diff"))
+    # the file itself: the list of the export's cards also names those that were left out of it
+    assert [c.value for c in files(env, rec)[rec["stored"]]].count(f["last_name"]) == 2
+
+
 def test_downloading_a_file_again_is_written_to_the_cards(env):
     a = card(env, "px-redo", status="approved")
     rec = record(env, export(env["rev"], "px-redo"))
