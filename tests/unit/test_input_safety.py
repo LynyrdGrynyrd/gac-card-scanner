@@ -1,13 +1,16 @@
 """2026-12: odd input and the trust boundaries. Characters that can't be stored or exported, text patterns that must stay fast,
 limits on lists and notes, what the desktop page can reach, who counts as "this computer", the audit download, file rights."""
 
-import csv, io, json, os, re, sqlite3, stat, subprocess, sys, threading, time, types, urllib.error, urllib.request
+import csv, io, json, os, re, shutil, sqlite3, stat, subprocess, sys, tempfile, threading, time, types
+import urllib.error, urllib.request
 import pytest
+from conftest import Client
 from fastapi.testclient import TestClient
 from test_app import mk
 from test_frontend_desktop import _launcher
 from test_r6_features import IMG, _pair, _up, phone  # noqa: F401 (phone is a fixture)
 
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 HALF = "\ud83d"  # half of an emoji
 posix_only = pytest.mark.skipif(os.name != "posix", reason="Windows has no such file rights")
 
@@ -538,7 +541,74 @@ def test_a_phone_upload_without_pairing_is_refused_before_it_is_read(env, phone,
     phone._BAD.clear()
 
 
+def test_who_may_open_a_page_goes_by_the_path_the_routes_use(env, monkeypatch):
+    """The web address of a request is put together by the library. The routes go by the path alone, so the checks do too:
+    whatever the address says, the page that opens is the page that was checked."""
+    from starlette.datastructures import URL
+    from starlette.requests import Request
+    from app import demo, main
+
+    ui, store = env["ui"], env["store"]
+    cid = store.add("t", "", {"first_name": "Not", "last_name": "Hers"}, "")
+    ui.set_meta(cid, batch="path-check", batch_label="path-check")
+    anon = Client(main.app)
+    monkeypatch.setattr(Request, "url", property(lambda self: URL("http://testserver/static/x")))
+    assert anon.get(f"/api/cards/{cid}").status_code == 401
+    assert env["rev"].get("/api/admin/users").status_code == 403
+    assert env["rev"].get(f"/api/cards/{cid}").status_code == 404
+    assert (
+        env["rev"].post(f"/api/cards/{cid}/needs-admin", json={}).status_code == 404
+    )  # only the check before the route
+    assert env["adm"].get(f"/api/cards/{cid}").status_code == 200
+    monkeypatch.setenv("GAC_DEMO", "1")
+    assert env["adm"].post("/api/admin/users", json={}).json()["error"] == "Disabled in the public demo."
+
+
 # ---------------------------------------------------------------- file rights, command line
+@posix_only
+def test_docker_says_what_to_do_when_the_https_key_cannot_be_read(tmp_path):
+    """mkcert makes a key for its owner only, and the container runs as someone else: it stopped with a Python error, again
+    and again. It must not go on with plain http either."""
+    # root reads everything, so there the script runs as another account, which needs a folder it can enter
+    other = {"user": 65534} if os.geteuid() == 0 else {}
+    here = tempfile.mkdtemp(prefix="gac-entry-") if other else str(tmp_path)
+    try:
+        os.chmod(here, 0o755)
+        for d in ("certs", "bin"):
+            os.mkdir(os.path.join(here, d))
+        shutil.copy(os.path.join(ROOT, "docker-entrypoint.sh"), here)
+        os.chmod(os.path.join(here, "docker-entrypoint.sh"), 0o644)
+        py = os.path.join(here, "bin", "python")
+        with open(py, "w") as fh:
+            fh.write('#!/bin/sh\necho "started: $*"\n')
+        os.chmod(py, 0o755)
+
+        def start():
+            env = dict(os.environ, PATH=os.path.join(here, "bin") + os.pathsep + os.environ["PATH"])
+            r = subprocess.run(
+                ["sh", "docker-entrypoint.sh"], cwd=here, env=env, capture_output=True, text=True, timeout=30, **other
+            )
+            return r.returncode, r.stdout, r.stderr
+
+        assert "started" in start()[1] and "--ssl" not in start()[1]  # no certificate: plain http, as before
+        for name in ("cert.pem", "key.pem"):
+            with open(os.path.join(here, "certs", name), "w"):
+                pass
+            os.chmod(os.path.join(here, "certs", name), 0o644)
+        assert "--ssl-keyfile certs/key.pem" in start()[1]
+        for shut in ("certs/key.pem", "certs/cert.pem", "certs"):
+            p = os.path.join(here, shut)
+            was = stat.S_IMODE(os.stat(p).st_mode)
+            os.chmod(p, 0)
+            rc, out, err = start()
+            os.chmod(p, was)
+            assert rc == 1 and "started" not in out, shut
+            assert f"sudo chown 10001 {shut}\n" in err and "HTTPS" in err, (shut, err)
+    finally:
+        if other:
+            shutil.rmtree(here)
+
+
 @posix_only
 def test_the_https_key_is_for_this_account_only(tmp_path, capsys):
     from app import make_cert

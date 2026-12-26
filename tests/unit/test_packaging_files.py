@@ -132,30 +132,20 @@ def test_release_waits_for_green_ci():
         assert wf["jobs"][name]["needs"] == "check"
 
 
-def test_docker_images_use_the_lock_and_ship_what_the_app_reads():
-    for df in ("Dockerfile", "Dockerfile.space"):
-        t = code(read(df))
-        assert "pip install -r requirements.lock.txt" in t and "requirements.txt" not in t.replace(
-            "requirements.lock.txt", ""
-        )
-        assert re.search(r"^COPY .*VERSION", t, re.M) and re.search(r"^COPY .*mctrade-dryrun", t, re.M), df
-        assert re.search(r"^FROM python:3\.12-slim@sha256:[0-9a-f]{64}$", t, re.M), df
+def test_docker_image_uses_the_lock_and_ships_what_the_app_reads():
+    t = code(read("Dockerfile"))
+    assert "pip install -r requirements.lock.txt" in t and "requirements.txt" not in t.replace(
+        "requirements.lock.txt", ""
+    )
+    assert re.search(r"^COPY .*VERSION", t, re.M) and re.search(r"^COPY .*mctrade-dryrun", t, re.M)
+    assert re.search(r"^FROM python:3\.12-slim@sha256:[0-9a-f]{64}$", t, re.M)
     ign = [l.strip() for l in read(".dockerignore").splitlines() if l.strip() and not l.startswith("#")]
-    assert (
-        "tests" not in ign and "!tests/synth2" in ign and "!tests/synth2_gt.json" in ign
-    )  # Dockerfile.space COPYs them
     for p in ("VERSION", "mctrade-dryrun", "app", "requirements.lock.txt"):
         assert p not in ign
 
 
-def test_space_downloads_are_pinned_and_verified_like_the_desktop_helper():
-    df, sh = read("Dockerfile.space"), read("space", "start.sh")
-    assert f"ARG LLAMA_TAG={AH.LLAMA_BUILD}" in df and "sha256sum -c" in df
-    assert re.search(r"^ARG LLAMA_SHA256=[0-9a-f]{64}$", df, re.M)
-    assert AH.HF_REVISION in sh and "resolve/main" not in sh and "resolve/main" not in AH._HF
-    for name, sha, _size in (AH.MODEL, AH.MMPROJ):
-        assert name in sh and sha in sh
-    assert "--api-key-file" in sh and "--no-slots" in sh and "--cache-ram 0" in sh
+def test_the_ai_model_comes_from_a_pinned_revision():
+    assert re.search(r"/resolve/[0-9a-f]{40}/$", AH._HF)
 
 
 def test_installer_and_signing_scripts():

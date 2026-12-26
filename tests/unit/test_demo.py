@@ -1,19 +1,30 @@
 """Public demo mode (GAC_DEMO=1): banner, shared login, caps, preview-only exports, wipe + re-seed, no visitor audit.
 Runs against its own temporary DB and data folders so it never touches the other tests' state or data/."""
 
-import io, os, time, pytest
+import asyncio, io, os, time, pytest
 from conftest import Client
 
 
 @pytest.fixture()
-def demo(tmp_path, monkeypatch):
-    from app import store, ui, demo as D, main
+def folder(tmp_path, monkeypatch):
+    """An empty data folder of its own, demo off."""
+    from app import store, ui, demo as D
+
+    monkeypatch.delenv("GAC_DEMO", raising=False)
+    monkeypatch.setattr(D, "_loop", lambda: None)
 
     monkeypatch.setattr(store, "DB", str(tmp_path / "demo.db"))
     for k in ("UP", "EXP", "THUMBS", "INBOX", "DONE"):
         d = tmp_path / k
         d.mkdir()
         monkeypatch.setattr(ui, k, str(d))
+    return tmp_path
+
+
+@pytest.fixture()
+def demo(folder, monkeypatch):
+    from app import store, ui, demo as D, main
+
     monkeypatch.setenv("GAC_DEMO", "1")
     monkeypatch.setenv("GAC_DEMO_MAX_MB", "1")
     monkeypatch.setenv("GAC_DEMO_MAX_CARDS", "14")
@@ -26,7 +37,7 @@ def demo(tmp_path, monkeypatch):
     c = Client(main.app)
     r = c.post("/api/auth/login", json={"username": D.user(), "password": D.password()})
     assert r.status_code == 200, r.text
-    return {"c": c, "D": D, "n": n, "ui": ui, "store": store, "tmp": tmp_path, "main": main}
+    return {"c": c, "D": D, "n": n, "ui": ui, "store": store, "tmp": folder, "main": main}
 
 
 def test_seeded_synthetic_cards_only(demo):
@@ -133,3 +144,118 @@ def test_cap_counts_every_card_of_one_photo(demo, monkeypatch):
         assert got[-1].status_code == 429 and D.capacity_left() == 0
     finally:
         ui.JOBS.clear()
+
+
+# ---------------------------------------------------------------- the demo and a folder in use
+def _users():
+    from app import auth
+
+    return {u["username"]: (u["role"], u["active"], u["must_change"]) for u in auth.list_users()}
+
+
+def _sign_in(username, password):
+    from app import main
+
+    return (
+        Client(main.app).post("/api/auth/login", json={"username": username, "password": password}).status_code == 200
+    )
+
+
+def _start_serving(monkeypatch):
+    """What serving does first (main._lifespan), up to the start of the AI helper. True: it got that far."""
+    from app import main
+
+    class Reached(Exception):
+        pass
+
+    def stop():
+        raise Reached
+
+    monkeypatch.setattr(main, "_ai_banner", lambda: None)
+    monkeypatch.setattr(main._aih, "autostart", stop)
+    try:
+        asyncio.run(main._lifespan(main.app).__aenter__())
+    except Reached:
+        return True
+
+
+def test_the_demo_leaves_a_scanner_in_use_alone(folder, monkeypatch):
+    """Trying the demo in the normal data folder deleted every card, photo and export at once."""
+    from app import auth, store, ui, demo as D
+
+    auth.create_user("erin", "Erin Example", "her-own-password", "admin")
+    auth.set_setting("corrections_enabled", "1")
+    cid = store.add("t", "", {"first_name": "Riley"}, "card.jpg")
+    for d in (ui.UP, ui.EXP):
+        with open(os.path.join(d, "card.jpg"), "w") as fh:
+            fh.write("x")
+    monkeypatch.setenv("GAC_DEMO", "1")
+    with pytest.raises(D.FolderInUse, match="GAC_DATA_DIR"):
+        _start_serving(monkeypatch)
+    assert [c["id"] for c in store.all_()] == [cid]
+    assert os.listdir(ui.UP) == os.listdir(ui.EXP) == ["card.jpg"]
+    assert list(_users()) == ["erin"] and auth.get_setting("corrections_enabled") == "1"
+
+
+def test_an_own_account_with_the_name_of_the_demo_login_counts_as_in_use(folder, monkeypatch):
+    from app import auth, demo as D
+
+    auth.create_user("demo", "Dana Emory", "her-own-password", "admin")
+    monkeypatch.setenv("GAC_DEMO", "1")
+    with pytest.raises(D.FolderInUse):
+        D.start()
+    assert _sign_in("demo", "her-own-password")
+
+
+def test_the_demo_starts_in_an_empty_folder_and_again_in_its_own(folder, monkeypatch):
+    from app import store, demo as D
+
+    monkeypatch.setenv("GAC_DEMO", "1")
+    for _ in range(2):
+        assert _start_serving(monkeypatch)
+        assert len(store.all_()) == 12 and _sign_in(D.user(), D.password())
+
+
+def test_a_normal_start_switches_the_published_login_off(folder, monkeypatch):
+    """A folder in which the demo once ran kept the login that stands in the guide, for as long as it was used."""
+    from app import auth, demo as D
+
+    auth.create_user("erin", "Erin Example", "her-own-password", "admin")
+    D.ensure_user()
+    assert _sign_in("demo", D.password())
+    assert _start_serving(monkeypatch)
+    assert not _sign_in("demo", D.password()) and _sign_in("erin", "her-own-password")
+    assert _users()["demo"][1] == 0
+    c = auth.db()
+    uid = c.execute("SELECT id FROM users WHERE username='demo'").fetchone()[0]
+    assert not c.execute("SELECT 1 FROM sessions WHERE user_id=?", (uid,)).fetchone(), "and whoever used it is out"
+    assert c.execute("SELECT 1 FROM auth_log WHERE username='demo' AND event LIKE '%demo password%'").fetchone()
+
+
+def test_a_folder_only_the_demo_used_starts_with_the_first_setup(folder, monkeypatch):
+    """Switched off as the only account, it would leave a sign-in page and nobody who can sign in."""
+    from app import auth, demo as D
+
+    D.ensure_user()
+    assert _start_serving(monkeypatch)
+    assert auth.user_count() == 0
+
+
+def test_a_normal_start_leaves_other_accounts_alone(folder, monkeypatch):
+    from app import auth, demo as D
+
+    auth.create_user("demo", "Dana Emory", "her-own-password", "reviewer")  # the name alone is no reason
+    auth.create_user("erin", "Erin Example", D.password(), "admin")
+    before = _users()
+    assert _start_serving(monkeypatch)
+    assert _users() == before and _sign_in("demo", "her-own-password")
+
+
+def test_the_only_admin_is_not_locked_out(folder, monkeypatch):
+    """Somebody typed the login from the guide into the first setup: they are asked for a new password instead."""
+    from app import auth, demo as D
+
+    auth.create_user("demo", "Dana Emory", D.password(), "admin")
+    auth.create_user("rae", "Rae Example", "her-own-password", "reviewer")
+    assert _start_serving(monkeypatch)
+    assert _users()["demo"] == ("admin", 1, 1) and _sign_in("demo", D.password())

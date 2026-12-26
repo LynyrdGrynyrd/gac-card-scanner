@@ -1,6 +1,5 @@
-# Build context for BOTH images, built from the repo root:
-#   docker build .                        (Dockerfile: app, VERSION, mctrade-dryrun/, data/existing_contacts.csv)
-#   docker build -f Dockerfile.space .    (also tests/synth2 + tests/synth2_gt.json for the demo cards)
+# Build context for the image, built from the repo root: docker build .
+# (Dockerfile: app, VERSION, mctrade-dryrun/, data/existing_contacts.csv)
 .git
 .github
 .claude
@@ -18,10 +17,7 @@ qa
 bench
 audits
 docs
-# tests: only the demo's synthetic cards are needed (Dockerfile.space)
-tests/*
-!tests/synth2
-!tests/synth2_gt.json
+tests
 # runtime data: only data/existing_contacts.csv is copied (also not: data moved aside by a restore, backups)
 data/*
 !data/existing_contacts.csv

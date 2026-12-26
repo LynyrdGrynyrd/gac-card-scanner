@@ -203,7 +203,7 @@ def _active_request(request):
     does not; a write, a page load, or a GET the page marks as user-initiated (X-User-Active: 1) does."""
     if request.method not in ("GET", "HEAD"):
         return True
-    return request.url.path in ("/ui", "/ui/") or request.headers.get("X-User-Active") == "1"
+    return request.scope["path"] in ("/ui", "/ui/") or request.headers.get("X-User-Active") == "1"
 
 
 def current_user(request: Request):
@@ -348,7 +348,9 @@ def _cross_origin(request):
 
 
 async def middleware(request: Request, call_next):
-    p = request.url.path
+    # 2026-12: the path the routes go by, here and wherever a rule depends on it. request.url is an address the library puts
+    # together for display
+    p = request.scope["path"]
     if demo.enabled():
         r = demo.refuse(request)
         if r is not None:
@@ -391,7 +393,7 @@ async def middleware(request: Request, call_next):
 
 
 async def _route(request: Request, call_next):
-    p = request.url.path
+    p = request.scope["path"]
     if p in PUBLIC or p.startswith(PUBLIC_PREFIX):
         return await call_next(request)
     # machine API kept open on loopback only (benchmarks / scripts on the same computer)

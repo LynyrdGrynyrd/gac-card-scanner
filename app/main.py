@@ -18,10 +18,12 @@ async def _lifespan(_app):
     _reader.STOPPING.clear()  # serving (again): set by the last shutdown if this process served before
     _startup_checks()
     store.db()  # upgraded before anything uses it; a database from a newer version ends the start here
+    if _demo.enabled():
+        _demo.start()  # before the AI helper: when it refuses the folder, nothing is left running
+    else:
+        _demo.switch_off_login()
     _ai_banner()
     _aih.autostart()
-    if _demo.enabled():
-        _demo.start()
     _ui.na_sweep()  # v0.4.8 #6: old 'Needs admin' flags with nothing left to confirm come off
     if not _ui.start_workers():
         _ui.workers_when_free()

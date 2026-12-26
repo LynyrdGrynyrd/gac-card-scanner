@@ -27,7 +27,7 @@ The scanner is made for **one office**: one computer, a handful of people with t
   active; use it on a Wi-Fi network you trust.
 - Card photos and contact details are stored unencrypted in the data folder, and so are the backups. Anyone who can open those folders can
   read them: use disk encryption (BitLocker or FileVault) and a computer account with a password.
-- The [public demo mode](docs/DEVELOPING.md#public-demo) is for made-up cards only.
+- [Demo mode](docs/DEVELOPING.md#demo-mode) is for made-up cards on your own computer, not for a public website.
 - The installers are not code-signed yet. Each release lists the checksums of its files in `SHA256SUMS.txt`.
 
 What the scanner stores, who can see it and for how long: [PRIVACY-NOTE.md](PRIVACY-NOTE.md).
