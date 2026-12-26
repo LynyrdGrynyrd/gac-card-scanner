@@ -1561,13 +1561,17 @@ def parse(text: str, meta=None) -> dict:
             for lp in locals_
         )
     )
-    # unless another line is a firm ('Rose Garden / Whitman Homes'): that may be a person with a shop's word for a last name
-    if (
-        names_nobody
-        and SHOP.search(f"{f['first_name']} {f['last_name']}")
-        and (is_shop(bi) or not COMPANY.search(f["company"]))
-    ):
-        f["company"] = _tc(name_line)
+    # unless another line is a firm, by its words ('Rose Garden / Whitman Homes') or by the card's own website or email
+    # ('Goodyear / Tom Kitchen' with goodyear.com): that may be a person with a shop's word for a last name
+    if names_nobody and SHOP.search(f"{f['first_name']} {f['last_name']}"):
+        near = lambda s: max((SequenceMatcher(None, _letters(s), d).ratio() for d in shop - {""}), default=0)
+        whole = " ".join(lines[bi : name_i + 1])  # a name can be set on two lines, 'VIRGINIA / BAKERY'
+        firm = COMPANY.search(f["company"]) or near(f["company"]) >= 0.8
+        names_shop = near(whole) == 1 or not firm
+    else:
+        names_shop = False
+    if names_shop:
+        f["company"] = _tc(whole)
         f["first_name"] = f["last_name"] = f["title"] = ""
         conf["company"] = 0.5
     elif names_nobody:

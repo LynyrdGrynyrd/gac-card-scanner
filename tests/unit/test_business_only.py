@@ -259,6 +259,11 @@ def _read(*lines):
         (["Highland Books", *A, "books@gmail.com"], "Highland Books"),
         (["Rosie's Diner", *A], "Rosie's Diner"),
         (["THE KETTLE GRILL", *A, "www.kettlegrill.example"], "The Kettle Grill"),
+        # a slogan with a firm's word in it, below the name the website has too
+        (["Jade Palace", "Chinese Restaurant", *A, "www.jadepalace.example"], "Jade Palace"),
+        # a name set on two lines
+        (["VIRGINIA", "BAKERY", *A], "Virginia Bakery"),
+        (["Florence", "Flowers", *A, "www.florenceflowers.example"], "Florence Flowers"),
     ],
 )
 def test_a_shop_card_gives_no_person_and_the_right_company(lines, company):
@@ -289,6 +294,22 @@ def test_a_person_keeps_the_name(lines, name, marked):
     f = _read(*lines)
     assert f"{f['first_name']} {f['last_name']}" == name
     assert ("name" in f["needs_review"]) is marked and (f["confidence"]["name"] < 0.6) is marked
+
+
+@pytest.mark.parametrize(
+    "lines, want",
+    [
+        (["Hartwell & Sons", "Tom Kitchen", "Fleet Buyer", *A, "office@hartwellsons.example"], "Fleet Buyer"),
+        (["Hartwell and Sons", "Tom Kitchen", "Fleet Buyer", *A, "www.hartwellsons.example"], "Fleet Buyer"),
+        (["Blooming Buds", "Grace Flowers", "Proprietor", *A, "www.bloomingbuds.example"], "Proprietor"),
+        (["Goodyear", "Tom Kitchen", *A, "www.goodyear.example"], ""),
+    ],
+)
+def test_the_company_of_the_website_is_not_replaced_by_a_person(lines, want):
+    """The name is a guess (marked), but the card's own website or email says which line is the company."""
+    f = _read(*lines)
+    assert (f"{f['first_name']} {f['last_name']}", f["title"], f["company"]) == (lines[1], want, lines[0])
+    assert "name" in f["needs_review"]
 
 
 def test_a_shop_card_with_a_person_on_it_reads_the_person():
