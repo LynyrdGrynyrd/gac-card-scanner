@@ -410,6 +410,9 @@ function aiBadge(c) {
     return ` <span class="pill ai" title="${title}">AI-checked${d.changed && d.changed.length ? " ✎" + d.changed.length : ""}</span>`;
   }
   if (s === "suggested") return ' <span class="pill ai">AI suggestions</span>';
+  // "Looks good" next to "AI check: on" sounded as if the AI had read the card
+  if (S.AI_ON && c.status === "pending" && ["failed", "busy", "unavailable", "skipped"].includes(s))
+    return ' <span class="sub" title="Open the card and press “Check with AI” to try again.">Not read by AI</span>';
   return "";
 }
 let qPoll = null;
@@ -470,6 +473,26 @@ function renderQueue() {
       el = tr && (tr.querySelector(fSel) || tr.querySelector("a"));
     if (el) el.focus({preventScroll: true});
   }
+  // cards waiting in the person's other batches: the queue opens on the newest one only, and nothing else named the others
+  const more =
+    Q.s === "pending"
+      ? S.BATCHES.filter(
+          b => b.pending && b.batch !== Q.batch && (b.own || (b.batch === "__none__" && S.ME && S.ME.role !== "admin")),
+        )
+      : [];
+  $("#qOther").hidden = !Q.batch || !more.length;
+  if (more.length)
+    $("#qOther").innerHTML =
+      `${more.reduce((n, b) => n + b.pending, 0)} more to review in your other batches: ` +
+      more
+        .slice(0, 5)
+        .map(
+          b =>
+            `<a href="#queue?s=pending&batch=${esc(encodeURIComponent(b.batch))}">${esc(b.batch_label || b.batch)}</a> (${b.pending})`,
+        )
+        .join(", ") +
+      (more.length > 5 ? ` and ${more.length - 5} more under “More batches…”` : "") +
+      ".";
   const anyFilter = Q.na || Q.att || Q.nx || Q.dup || Q.text || Q.batch;
   $("#qEmpty").hidden = rows.length > 0;
   if (!Q.cards.length) $("#qEmpty").textContent = "No cards yet. Go to “Scan cards” to add some.";
@@ -491,7 +514,7 @@ function renderQueue() {
     !(Q.reading && Q.batch === Q.reading)
   )
     $("#qEmpty").innerHTML =
-      `<b>✓ All done:</b> no pending cards in ${esc(($("#fBatch").selectedOptions[0] || {}).textContent || "this batch")}.` +
+      `<b>✓ ${more.length ? "This batch is done" : "All done"}:</b> no pending cards in ${esc(($("#fBatch").selectedOptions[0] || {}).textContent || "this batch")}.` +
       (Q.cards.some(c => c.status === "approved")
         ? ` <a href="#export" data-export-from="${esc(Q.batch || "")}">Export it</a>`
         : " Nothing to export: no card was approved."); // round 20   // round 15 (part-timer r14)
@@ -891,4 +914,4 @@ $("#archiveAll").onclick = async e => {
     await loadQueue();
   });
 };
-export {Q, STATUS, applyQueueState, confBar, loadQueue};
+export {Q, STATUS, applyQueueState, confBar, loadQueue, renderQueue};

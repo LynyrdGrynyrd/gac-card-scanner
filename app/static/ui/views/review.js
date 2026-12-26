@@ -1983,7 +1983,7 @@ async function decide_(status, btn) {
           if (S.cur && S.cur.id === sid) clearTimeout(keepDraft.t);
           delete SS.draft;
           markSaved(sid, sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
-          await refreshCounts();
+          const cnt = await refreshCounts();
           STATUS[sid] = saved.status;
           if (status === "approved" || status === "rejected") {
             let aiNote = ""; // v0.4.9 #10: ONE toast, below
@@ -2061,7 +2061,10 @@ async function decide_(status, btn) {
               location.hash = "review/" + nx2;
               setTimeout(() => toast(msgU, 8000, true), 400);
             } else if (pl) {
-              const msg_ = `All done: no pending cards are left in ${cur.batch_label || "this batch"}.`;
+              const more = (cnt && (cnt.own_pending ?? cnt.mine_pending)) || 0,
+                msg_ =
+                  `${more ? "This batch is done" : "All done"}: no pending cards are left in ${cur.batch_label || "this batch"}.` +
+                  (more ? ` ${more} more to review in your other batches.` : "");
               location.hash = bq;
               setTimeout(
                 () =>
