@@ -1,5 +1,5 @@
 # The build tools of the desktop apps and what they bring along that requirements.lock.txt does not have, for all systems,
-# with checksums. packaging/install_packages.sh installs both. Don't edit: change requirements-desktop.in and run in the main
+# with checksums. packaging/install_packages.py installs both. Don't edit: change requirements-desktop.in and run in the main
 # folder (then put these lines back):
 #   grep -v '^onnxruntime==' requirements.lock.txt > /tmp/lock.txt
 #   uv pip compile packaging/requirements-desktop.in -c /tmp/lock.txt --universal --python-version 3.12 --generate-hashes \

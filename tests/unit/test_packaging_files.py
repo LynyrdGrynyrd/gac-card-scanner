@@ -279,6 +279,9 @@ def test_dependabot_splits_python_updates_and_leaves_the_held_ones_alone():
     for n in ("pydantic", "pydantic-core", "schemathesis", "jsonschema-rs", "graphql-core", "pyee"):
         assert n in ignored and ignored[n] is None, n
     assert pip["versioning-strategy"] == "increase-if-necessary"  # the ranges in requirements.txt stay as written
+    # Its folder is read too unless it is left out. Dependabot would make that list again for Linux only, without the parts
+    # for Windows and Mac, and every pull request with it would fail.
+    assert pip["exclude-paths"] == ["packaging/**"]
 
 
 def test_the_certificate_for_phones_is_accepted(tmp_path, capsys):
