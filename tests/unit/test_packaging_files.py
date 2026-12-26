@@ -301,3 +301,16 @@ def test_the_certificate_for_phones_is_accepted(tmp_path, capsys):
                 except ssl.SSLWantReadError:
                     pass
         assert not ends, host
+
+
+def test_the_readme_says_how_to_remove_the_app_and_its_data_from_a_mac():
+    """2026-12: dragging the app to the Trash leaves every card, photo and backup on the Mac."""
+    t = " ".join(read("README.md").split())
+    steps = t[t.index("Removing it from a Mac") : t.index("**File → Backups and passwords** puts")]
+    name = re.search(r'^APP = "(.+)"', read("packaging", "launcher.py"), re.M).group(1)
+    assert 'os.path.expanduser("~/Library/Application Support")' in read("packaging", "launcher.py")
+    assert "`~/Library/Application Support`" in steps
+    assert f"`{name}`" in steps and f"`{name} Backups`" in steps
+    bundle = re.search(r'bundle_identifier="([^"]+)"', read("packaging", "gac.spec")).group(1)
+    ours = re.findall(r"org\.gac\.\w+", steps)
+    assert len(ours) == 5 and set(ours) == {bundle}

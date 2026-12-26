@@ -86,7 +86,15 @@ The installers are not code-signed yet, so Windows and macOS warn you the first 
   6.4 GB of memory in a test: use it on a computer with 16 GB (at least 12 GB) and 5 GB of free disk space.
 - **Your data** is in `%LOCALAPPDATA%\GAC Card Scanner` (Windows) or `~/Library/Application Support/GAC Card Scanner` (Mac);
   **File → Open data folder** shows it. Uninstalling the app keeps it: delete that folder and the `GAC Card Scanner Backups` folder next to it to
-  remove the cards too.
+  remove the cards too. This can't be undone.
+- **Removing it from a Mac**, with all cards:
+  1. Quit the scanner (after a crash, restart the Mac first). Drag **GAC Card Scanner** from Applications to the Trash.
+  2. In the Finder choose **Go → Go to Folder…**, enter `~/Library/Application Support`, and move `GAC Card Scanner` (cards, photos, AI helper)
+     and `GAC Card Scanner Backups` to the Trash.
+  3. Do the same with what macOS kept for the app's window, such as the sign-in. Not every Mac has all of these: `~/Library/WebKit/org.gac.cardscanner`,
+     `~/Library/Caches/org.gac.cardscanner`, everything in `~/Library/HTTPStorages` that starts with `org.gac.cardscanner`,
+     `~/Library/Preferences/org.gac.cardscanner.plist` and `~/Library/Saved Application State/org.gac.cardscanner.savedState`.
+  4. Empty the Trash. Exports you saved, and copies of the backups on another drive or in Time Machine, stay until you delete them there.
 - **File → Backups and passwords** puts a backup back, and gives an admin a new password when no admin can sign in.
 - **File → Open in browser** opens the same scanner in your normal browser, for printing or if the window misbehaves.
 - Guides for the people who use it: [QUICKSTART.md](QUICKSTART.md) and [DATA-TEAM-GUIDE.md](DATA-TEAM-GUIDE.md).
