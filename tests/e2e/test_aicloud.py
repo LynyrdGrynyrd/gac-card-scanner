@@ -1,7 +1,7 @@
 """AICLOUD (2026-11-20): the Settings page. "Where cards are read" is "On this computer" until an admin picks the cloud service,
 reads the notice, ticks the box and enters a key. A stand-in HTTP server plays the provider; nothing real is called."""
 
-import json, re, threading
+import json, os, re, sqlite3, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from playwright.sync_api import expect
@@ -41,6 +41,10 @@ def admin(new_page):
         page.get_by_label(re.compile(r"^Password")).fill(ADMIN["password"])
         page.get_by_label("Repeat password").fill(ADMIN["password"])
         page.get_by_role("button", name="Create admin and sign in").click()
+    elif "/login" in page.url:
+        page.get_by_label("Username").fill(ADMIN["username"])
+        page.get_by_label(re.compile(r"^Password")).fill(ADMIN["password"])
+        page.get_by_role("button", name="Sign in").click()
     expect(page.get_by_role("heading", name="Scan business cards")).to_be_visible()
     return page
 
@@ -102,3 +106,57 @@ def test_settings_page_cloud_flow(admin, server):
         ).click()  # (shown with the cloud fields) expect(page.locator("#toast")).to_contain_text("Saved key removed")
     finally:
         srv.shutdown()
+
+
+def switch(server, source, base="http://127.0.0.1:9/v1"):
+    """Cloud reading on or off as an admin left it. Nothing listens on that address, and no card is scanned here."""
+    with sqlite3.connect(os.path.join(server["data"], "cards.db")) as c:
+        for k, v in (("read_source", source), ("cloud_base_url", base)):
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+    c.close()
+    os.makedirs(os.path.join(server["data"], "cloud"), exist_ok=True)
+    with open(os.path.join(server["data"], "cloud", "api-key"), "w") as f:
+        f.write(KEY)
+
+
+OPEN_PAGES = ("/privacy", "/static/ui/help.html", "/static/ui/help-admin.html")
+
+
+def test_every_page_says_what_is_sent_and_to_whom(admin, new_page, server):
+    out = new_page()  # the privacy note and the guides are read without signing in too
+    for on in (False, True, False):
+        switch(server, "cloud" if on else "local")
+        for path in ("/ui",) + OPEN_PAGES:
+            p = admin if path == "/ui" else out
+            with p.expect_response(re.compile("/api/(ai/status|auth/policy)$")):
+                p.goto(path)
+                p.reload()
+            foot = p.locator("body" if path == "/privacy" else "footer")
+            if on:
+                expect(foot).to_contain_text(
+                    re.compile("its photo and the text read from it are sent .*to 127.0.0.1"), use_inner_text=True
+                )
+                expect(foot).not_to_contain_text("Data stays on this computer", use_inner_text=True)
+            else:
+                if path != "/privacy":
+                    expect(foot).to_contain_text("Data stays on this computer · Privacy", use_inner_text=True)
+                expect(p.locator("main").last).not_to_contain_text("loud reading is", use_inner_text=True)
+        badge = admin.locator("#aiQueue")
+        expect(badge).to_have_text("AI check: cloud" if on else "AI check paused")
+        if on:
+            expect(badge).to_have_attribute("title", re.compile("are sent to 127.0.0.1"))
+        out.goto("/privacy")
+        note = out.locator("main")
+        denies = "does not send card photos or contact details to any cloud service"
+        says = "its photo and the text read from it are sent over the internet to 127.0.0.1"
+        expect(note).to_contain_text(says if on else denies, use_inner_text=True)
+        expect(note).not_to_contain_text(denies if on else "sent over the internet", use_inner_text=True)
+        asked = expect(note.locator("b", has_text="The cloud service has to be asked too"))
+        asked.to_be_visible() if on else asked.to_be_hidden()
+
+
+def test_a_page_that_gets_no_answer_does_not_promise_that_nothing_is_sent(new_page):
+    page = new_page()
+    page.route("**/api/auth/policy", lambda r: r.fulfill(status=409, body="{}"))
+    page.goto("/privacy")
+    expect(page.locator("main")).to_contain_text("Unless an admin has switched on cloud reading", use_inner_text=True)

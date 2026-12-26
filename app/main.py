@@ -209,8 +209,10 @@ def _ai_banner():
     """Say at startup whether the optional AI double-check is reachable, so a missing checker is noticed at once."""
 
     def run():
+        from . import cloud
+
         up = _ai_up()
-        url = os.getenv("VLM_URL", "http://127.0.0.1:8090")
+        url = cloud.service() or os.getenv("VLM_URL", "http://127.0.0.1:8090")
         line = (
             f"AI checker online at {url}"
             if up

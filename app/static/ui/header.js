@@ -277,14 +277,17 @@ async function refreshCounts() {
 // round 20 (datamanager/newcomer r19): ONE wording for the AI state, used by the header AND Admin → Settings
 function aiWord(a) {
   if (!a.enabled) return "AI check: off";
+  if (a.available && a.cloud_service) return "AI check: cloud";
   return a.available ? "AI check: on" : "AI check paused";
 }
+const sentTo = a => `Card photos and the text read from them are sent to ${a.cloud_service}, which reads the cards.`;
 function aiHeader(a) {
   const el = $("#aiQueue");
   if (!el) return;
   el.hidden = false;
   el.textContent = aiWord(a);
   if (!a.enabled) el.title = "AI check is off (Admin → Settings).";
+  else if (a.available && a.cloud_service) el.title = `${sentTo(a)} Compare with the photo.`;
   else if (a.available) el.title = "The AI reads every card and fills in the form. Compare with the photo.";
   else el.title = "The AI isn't answering right now. Scanning still works. See Help.";
 }
@@ -298,14 +301,18 @@ async function aiQueueTick() {
       q = a.queue || {},
       n = (q.waiting || 0) + (q.running || 0);
     document.body.classList.toggle("ai-on", a.enabled && a.available);
+    $$("[data-local]").forEach(e => (e.hidden = !!a.cloud_service));
+    $$("[data-cloud]").forEach(e => (e.hidden = !a.cloud_service));
+    $$("[data-service]").forEach(e => (e.textContent = a.cloud_service || ""));
     // round 16 (coordinator r15 #2): everyone sees whether the AI double-check is on (read-only; an admin changes it in Settings)
     $("#aiQueue").hidden = false;
     if (!n) aiHeader(a);
     else {
-      $("#aiQueue").textContent = "AI check: busy";
+      $("#aiQueue").textContent = a.cloud_service ? "AI check: cloud, busy" : "AI check: busy";
       $("#aiQueue").classList.remove("warn");
       $("#aiQueue").title =
-        `AI check: ${plural(n, "card")} ahead, about ${fmtEta(q.eta_seconds || 0)}. You can review them now.`;
+        `AI check: ${plural(n, "card")} ahead, about ${fmtEta(q.eta_seconds || 0)}. You can review them now.` +
+        (a.cloud_service ? " " + sentTo(a) : "");
     }
     setTimeout(aiQueueTick, n ? 5000 : 20000);
   } catch {

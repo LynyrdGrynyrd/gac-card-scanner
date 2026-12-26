@@ -5,6 +5,7 @@ provider: no test ever calls a real service. Cards are the generated test cards.
 import json, os, stat, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
+from fastapi.testclient import TestClient
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CARD1 = os.path.join(ROOT, "tests", "cards", "card1_left.jpg")
@@ -659,3 +660,25 @@ def test_k6_ok_only_for_a_reply_with_a_choices_list(env, provider, raw):
     )  # saved anyway
     Stub.raw = None
     assert save(env["adm"], cloud_model="gemini-4-hydrogen").json()["cloud_check"]["ok"] is True
+
+
+# ---- before real use (2026-12): say what is sent and to whom
+def test_everyone_is_told_which_service_reads_the_cards_and_nothing_else(env, provider):
+    from app import auth, cloud
+
+    nobody = TestClient(env["adm"].app)  # the privacy page is open without signing in
+
+    def told():
+        policy = nobody.get("/api/auth/policy").json()
+        status = env["rev"].get("/api/ai/status").json()
+        assert policy["cloud_service"] == status["cloud_service"]
+        assert KEY not in json.dumps([policy, status]) and "PATHMARK" not in json.dumps([policy, status])
+        return policy["cloud_service"]
+
+    assert told() is None
+    turn_on(provider + "/PATHMARK")
+    assert told() == "127.0.0.1"
+    auth.set_setting("cloud_base_url", cloud.DEFAULT_BASE)
+    assert told() == "Google Gemini (generativelanguage.googleapis.com)"
+    cloud.clear_key()
+    assert told() is None  # nothing can be sent

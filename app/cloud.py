@@ -150,6 +150,16 @@ def active():
     return config() is not None
 
 
+NAMES = {"generativelanguage.googleapis.com": "Google Gemini"}  # an address nobody recognises
+
+
+def service():
+    """Who gets the cards right now, for the pages and the history of a card; None while nothing can be sent."""
+    cfg = config()
+    host = cfg and urlsplit(cfg[0]).hostname
+    return f"{NAMES[host]} ({host})" if host in NAMES else host
+
+
 # ---- "is the key good?": ONE small text-only request when the cloud settings are saved
 def check(timeout=15):
     """-> {"ok": bool, "note": str}. No image, no card data. The provider's own text is never passed on."""

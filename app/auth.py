@@ -546,6 +546,7 @@ def policy():
     return {
         "image_retention_days": get_setting("image_retention_days"),
         "retention_enabled": get_setting("retention_enabled") == "1",
+        "cloud_service": cloud.service(),  # only the name: anyone can open the privacy page
     }
 
 

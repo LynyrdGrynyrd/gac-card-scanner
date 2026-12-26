@@ -4971,7 +4971,14 @@ def ai_skip_waiting(request: Request):
 
 @router.get("/api/ai/status")
 def ai_status():
-    return {"enabled": auth.get_setting("ai_check_enabled") == "1", "available": ai_available(), "queue": ai_queue()}
+    from . import cloud
+
+    return {
+        "enabled": auth.get_setting("ai_check_enabled") == "1",
+        "available": ai_available(),
+        "queue": ai_queue(),
+        "cloud_service": cloud.service(),
+    }
 
 
 # ---------------------------------------------------------------- cards
