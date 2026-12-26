@@ -197,6 +197,53 @@ def test_a_logo_with_a_qr_code_is_not_called_empty(monkeypatch):
     assert pipeline.scan(b"", use_vlm=False)["fields"]["photo"] == {"note": "empty"}
 
 
+def _logo():
+    im = Image.new("RGB", (1050, 600), "white")
+    d = ImageDraw.Draw(im)
+    d.ellipse([425, 80, 625, 280], fill=(30, 60, 120))
+    d.text((290, 380), "Example Widgets", fill=(20, 20, 60), font=G._font(64))
+    return im
+
+
+def _job(pc, jid):
+    for _ in range(600):
+        job = next(x for x in pc.get("/m/api/jobs").json()["jobs"] if x["id"] == jid)
+        if job["state"] in ("done", "failed"):
+            return job
+        time.sleep(0.2)
+    pytest.fail("not read in time")
+
+
+def test_a_logo_on_the_front_and_the_details_on_the_back(env, phone):  # noqa: F811
+    """Both photos are good: a new one would give the same message again."""
+    ui = env["ui"]
+    j, tok, pc = _pair(env, phone)
+    pc.get("/m?t=" + tok)
+    job = _job(pc, _up(pc, phone, tok, data=_jpg(_logo()), back=_jpg(G.card(0))).json()["job"])
+    assert job["state"] == "done" and job["note"] is None
+
+    cid = ui.ingest(_jpg(_logo()), None, ".jpg", meta_kw={"batch": "logo-front"})[0]
+    line = ["Hardly any text could be read on this photo. Take it again if you still have the card."]
+    assert _note(ui.card(cid)) == line
+    # a back that says little: whose card it is, nobody knows yet
+    slogan = Image.new("RGB", (1050, 600), "white")
+    ImageDraw.Draw(slogan).text((60, 250), "www.widgets.example", fill=(0, 0, 0), font=G._font(64))
+    r = ui.attach_back(cid, _jpg(slogan), ".jpg", "RR")
+    assert r["filled"] == ["website"] and _note(r["card"]) == line
+    r = ui.attach_back(cid, _jpg(G.card(0)), ".jpg", "RR")
+    assert {"first_name", "phones"} <= set(r["filled"]) and _note(r["card"]) == []
+
+
+def test_two_sharp_lines_can_be_the_whole_card():
+    im = Image.new("RGB", (1050, 600), "white")
+    d = ImageDraw.Draw(im)
+    d.text((60, 200), "Avery Testwell", fill=(0, 0, 0), font=G._font(64))
+    d.text((60, 340), "Tel 330-555-0101", fill=(0, 0, 0), font=G._font(48))
+    assert ocr.hybrid_ocr(_jpg(im))["photo"] == {"note": "empty"}
+    f = pipeline.scan(_jpg(im), use_vlm=False)["fields"]
+    assert f["first_name"] == "Avery" and f["phones"][0]["number"] == "330-555-0101" and "photo" not in f
+
+
 def test_the_message_is_advice_only(env, phone):  # noqa: F811
     """On the phone while the card is still in the hand, in the queue and on the card; approving goes on as before."""
     rc = env["rev"]

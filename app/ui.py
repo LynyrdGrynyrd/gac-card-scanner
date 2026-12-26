@@ -6563,6 +6563,8 @@ def _mail_on(root, emails):
 def _attach_back_write(cid, c0, r, name, initials, user):
     """Skeptic R8-2: the slow OCR runs outside the lock; the gap-fill is applied to the card AS IT IS NOW (a save made
     meanwhile is kept), unsafe OCR values are dropped, and an approved card is re-checked / flagged for re-export."""
+    from . import pipeline
+
     c = store.get(cid)
     f = c["fields"]
     b = dict(r["fields"])
@@ -6616,6 +6618,8 @@ def _attach_back_write(cid, c0, r, name, initials, user):
                 filled[k] = add
                 src[k] = src.get(k) or "back"
                 _carry_check(f, src, b, back_, low_, k, added=True)
+    if filled and (f.get("photo") or {}).get("note") == "empty" and pipeline.read_enough(f):
+        del f["photo"]["note"]  # only a logo on the front: the details are on the back, and they were read
     if user:
         snapshot([cid], user, f"Add back of card #{cid}")
     store.update(cid, fields=f)
