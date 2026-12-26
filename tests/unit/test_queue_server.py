@@ -1,7 +1,7 @@
 """The upload and reading line on the server: whatever stops the app, every photo becomes exactly one card, nobody's file is
 blamed for it, and a read that failed can be tried again. All people here are made up."""
 
-import io, json, os, queue, random, signal, socket, sqlite3, subprocess, sys, threading, time, types
+import contextlib, io, json, os, queue, random, signal, socket, sqlite3, subprocess, sys, threading, time, types
 import urllib.error, urllib.request
 import pytest
 from PIL import Image
@@ -39,7 +39,8 @@ def q(env, monkeypatch):
     d = dict(env, scan=lambda *a, **k: answer())
     monkeypatch.setattr(ui, "scan_limited", lambda *a, **k: d["scan"](*a, **k))
     for n in os.listdir(ui.INBOX):
-        os.remove(os.path.join(ui.INBOX, n))
+        with contextlib.suppress(FileNotFoundError):  # an upload of the test before is just being finished
+            os.remove(os.path.join(ui.INBOX, n))
     ui.JOBS.clear()
     ui.CANCELLED_BATCH.clear()
     ui.reader.STOPPING.clear()

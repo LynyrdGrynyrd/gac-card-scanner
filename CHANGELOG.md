@@ -200,6 +200,14 @@
 - **Admin → Settings** says when a new version is available, with a link to it. The scanner looks when it starts and once a day (it looked only at the start, and showed the result nowhere). It never installs anything, and you can still turn the check off.
 - The help pages and guides give the steps for a restore and for a lockout for each kind of installation (Windows and Mac app, Docker, source code), and ask you to create at least two admins.
 
+### Several cards on one photo or page
+- **Nobody is dropped without a word any more.** When the scanner cuts a photo or a scanned page into cards, text it could not match to a card (for example a white card on a white page) now becomes one more card, named "rest of the photo" or "rest of the page". Before, that card was lost and the page said "3 cards found" as if that were all.
+- **A photo that was read as one card but holds several people now says so:** "This photo seems to hold more than one card", with the emails or websites it saw. **Approve selected** skips such a card until someone has checked its email. Before, it could say "Looks good" and one person's name went to MC Trade with another person's company or phone. Scan each card on its own, then reject the mixed one. If it really is one card, check it against the photo and approve it there.
+- Cards you approved earlier can show this message too. If you see it on an approved card, compare that card with its photo.
+- A single card with large pictures on it is no longer cut into its pictures.
+- The phone page now says when a back photo was not used, because the front photo held several cards or was a PDF.
+- The Scan page, the help page and the team guide say that one card per photo is safest, and what happens with several.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

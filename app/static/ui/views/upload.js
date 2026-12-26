@@ -505,8 +505,8 @@ function splitRow(row, j, bb = S.B) {
   bb.rows.splice(bb.rows.indexOf(row), 1, ...rows);
   dropThumb(row);
   toast(
-    `${row.file.split("/").pop()}: ${j.jobs.length} cards found` +
-      (j.back_skipped ? ". Back photo not used (single cards only)." : "."),
+    `${row.file.split("/").pop()}: ${j.jobs.length} cards found. Check that none is missing.` +
+      (j.back_skipped ? " Back photo not used (single cards only)." : ""),
     6000,
   );
 }

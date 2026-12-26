@@ -11,6 +11,7 @@ normal pipeline run, so the rest of the scanner only ever sees JPEG/PNG/etc.
   Encrypted / damaged PDFs give a friendly message. The PDF text layer is not used (the image is always OCR'd).
 * split_cards() finds several cards laid out on one page / flatbed scan (OpenCV contours). It only splits when it finds
   at least two clean card-shaped rectangles of similar size; otherwise the page/photo stays ONE card.
+  What is printed outside the cards it cut out becomes one more card (split_sheet), so nobody is dropped.
 """
 
 import io
@@ -148,11 +149,13 @@ def render_page(data: bytes, i: int, dpi=PDF_DPI):
 
 def page_parts(im, stem, p, n):
     """One rendered page -> [(jpeg_bytes, label)], one per card found on it."""
-    parts = split_cards(im)
+    parts, rest = split_sheet(im)
     out = []
     for k, part in enumerate(parts, 1):
         card = f", card {k} of {len(parts)}" if len(parts) > 1 else ""
         out.append((to_jpeg(part), f"{stem}.pdf (page {p} of {n}{card})"))  # round 21: named by PDF and page
+    if rest is not None:
+        out.append((to_jpeg(rest), f"{stem}.pdf (page {p} of {n}, rest of the page)"))
     del parts
     return out
 
@@ -304,10 +307,75 @@ def _crop(img, box, pad=0.02):
 
 def split_cards(img, min_conf=0.8):
     """[img] unless the image clearly holds 2+ cards; then one cropped image per card."""
+    return split_sheet(img, min_conf)[0]
+
+
+# a business card has 100 or more printed characters; fewer than this outside the cards found is dirt or a stray mark
+REST_LETTERS = 40
+
+
+def split_sheet(img, min_conf=0.8):
+    """(parts, rest): the cards cut out, and a picture of what is printed outside them (None: nothing). A white card on a
+    white page has no outline to find; its text used to be dropped, and the page said "3 cards found" as if that were all."""
     boxes, conf = find_cards(img)
     if len(boxes) < 2 or conf < min_conf:
-        return [img]
-    return [_crop(img, b) for b in boxes]
+        return [img], None
+    parts, rest = [_crop(img, b) for b in boxes], _rest(img, boxes)
+    if rest is not None and all(len(_letters(_small(p)[0])) < REST_LETTERS for p in parts):
+        return [img], None  # the pictures on ONE card were cut out, and its text is what is left
+    return parts, rest
+
+
+def _small(img, side=2400):
+    """(RGB array at most `side` pixels long, scale): letters stay apart, and a large scan costs little memory."""
+    import numpy as np, cv2
+
+    a = np.asarray(img if img.mode == "RGB" else img.convert("RGB"))
+    H, W = a.shape[:2]
+    s = min(1.0, side / max(H, W))
+    return cv2.resize(a, (max(1, round(W * s)), max(1, round(H * s))), interpolation=cv2.INTER_AREA), s
+
+
+def _letters(a):
+    """Boxes [x, y, w, h, area] of the marks that look like printed letters: not paper edges, wood grain or dust."""
+    import numpy as np, cv2
+
+    g = cv2.cvtColor(a, cv2.COLOR_RGB2GRAY)
+    best = np.zeros((0, 5), int)
+    for gg in (g, 255 - g):  # dark print on light, light print on dark
+        ink = cv2.adaptiveThreshold(gg, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 31, 30)
+        st = cv2.connectedComponentsWithStats(ink, connectivity=4)[2][1:]
+        w, h, area = st[:, 2], st[:, 3], st[:, 4]
+        st = st[(h >= 6) & (h <= 80) & (w >= 2) & (w <= 80) & (w <= 3 * h) & (area >= 10)]
+        if len(st) > len(best):
+            best = st
+    return best
+
+
+def _rest(img, boxes):
+    """The page with the found cards painted over, cut to what is still printed on it; None when that is no card."""
+    import numpy as np, cv2
+    from PIL import Image
+
+    small, s = _small(img)  # a new array: the cards are painted over in it
+    edge = [small[:8], small[-8:], small[:, :8], small[:, -8:]]
+    bg = [int(v) for v in np.median(np.concatenate([e.reshape(-1, 3) for e in edge]), axis=0)]
+
+    def paint(a, s, x0=0, y0=0):
+        for (cx, cy), (rw, rh), ang in boxes:  # a little larger than the card: its edge and shadow go too
+            box = ((cx - x0) * s, (cy - y0) * s), ((rw * 1.05) * s + 12, (rh * 1.05) * s + 12), ang
+            cv2.fillPoly(a, [cv2.boxPoints(box).astype("int32")], bg)
+        return a
+
+    let = _letters(paint(small, s))
+    if len(let) < REST_LETTERS:
+        return None
+    W, H = img.size
+    m = 0.03 * max(W, H)
+    x0, y0 = max(0, int(let[:, 0].min() / s - m)), max(0, int(let[:, 1].min() / s - m))
+    x1 = min(W, int((let[:, 0] + let[:, 2]).max() / s + m))
+    y1 = min(H, int((let[:, 1] + let[:, 3]).max() / s + m))
+    return Image.fromarray(paint(np.array(img.crop((x0, y0, x1, y1)).convert("RGB")), 1.0, x0, y0))
 
 
 def expand(data: bytes, fname: str, split_photos=True):
@@ -346,12 +414,15 @@ def _split_photo(data, stem, on):
         im = ImageOps.exif_transpose(im)
     except Exception:
         return None  # let the normal checks explain what's wrong
-    parts = split_cards(im)
+    parts, rest = split_sheet(im)
     if len(parts) < 2:
         if im.size[0] * im.size[1] > PHOTO_MAX_PIXELS:
             return [(to_jpeg(shrink(im)), stem + ".jpg")]  # round 20
         return None
-    return [(to_jpeg(p), f"{stem} (card {k} of {len(parts)}).jpg") for k, p in enumerate(parts, 1)]
+    out = [(to_jpeg(p), f"{stem} (card {k} of {len(parts)}).jpg") for k, p in enumerate(parts, 1)]
+    if rest is not None:
+        out.append((to_jpeg(rest), f"{stem} (rest of the photo).jpg"))
+    return out
 
 
 def is_jpeg(data: bytes) -> bool:

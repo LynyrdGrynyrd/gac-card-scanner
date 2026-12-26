@@ -1784,18 +1784,19 @@ def _ids10(ids, n=10):
 CHECKS_MAX = 5000
 
 
-def _field_checks(f, cards=None):
-    """The checks shown next to a card. They depend on its values alone, and working them out again was most of the time of
-    every list. So the answers are kept (next to the shared copy of the cards, _ROWS) per exact values: any edit,
-    confirmation or AI change is other values and is checked afresh. Only for showing: a save, an approval and an export run
-    the checks themselves."""
+def _field_checks(f, cards=None, text=None):
+    """The checks shown next to a card. They depend on its values and the text read (text) alone, and working them out again
+    was most of the time of every list. So the answers are kept (next to the shared copy of the cards, _ROWS) per exact
+    values: any edit, confirmation or AI change is other values and is checked afresh. Only for showing: a save, an
+    approval and an export run the checks themselves."""
     kept = getattr(cards, "checks", {})  # a plain list: nothing is kept
-    k = hashlib.sha1(json.dumps(f, default=str).encode()).digest()
+    k = hashlib.sha1(json.dumps([f, text], default=str).encode()).digest()
     r = kept.get(k)
     if r is None:
         from . import consistency, plausibility
 
         r = {"errors": validate(f), "consistency": consistency.check(copy.deepcopy(f))[1], "hard": hard_errors(f)}
+        r["several"] = consistency.several_cards(f, text)
         failed = "card" in r["hard"]
         try:
             r["confirmed"] = set(valid_confirmations(f))
@@ -1809,10 +1810,16 @@ def _field_checks(f, cards=None):
     return r
 
 
+def _several(found, f, src):
+    """What shows that this photo holds more than one card, or None (found: consistency.several_cards). A person who edited
+    or confirmed the email (without one: the website or the address) has looked at the photo and settled it."""
+    return found[0] if found and not (_done_fields(src) | set(valid_confirmations(f))) & set(found[1]) else None
+
+
 def attention(c, d, cards=None, names=None):
     f = c["fields"]
     r = []
-    chk = _field_checks(f, cards)
+    chk = _field_checks(f, cards, c.get("raw_text"))
     v = chk["errors"]
     for k, msg in v.items():
         r.append({"code": "invalid", "field": k, "text": msg})
@@ -1825,6 +1832,16 @@ def attention(c, d, cards=None, names=None):
         _src = json.loads((d.get("meta") or {}).get("field_sources") or "{}")
     except Exception:
         _src = {}
+    if several := _several(chk["several"], f, _src):
+        r.append(
+            {
+                "code": "several",
+                "field": None,
+                "text": f"This photo seems to hold more than one card: it shows {several}. "
+                "Scan each card on its own, then reject this one. If it really is one card, check it against the photo "
+                "and approve it here.",
+            }
+        )
     # round 22: ONE line for 'hard to read' and 'missing' (they used to be several lines)
     lows_ = [k for k in low_fields(f, _src) if k not in v and k not in hard_f]
     # round 13 (reviewer r11): decided cards keep their checks and hints (a rejected card no longer turns "Looks good")
@@ -2141,7 +2158,7 @@ def _shown_conf(f, a, src=None):
     # Round 9 (coordinator N2): the old cap returned a flat 0.55 for almost every card (nearly all have a hint or a
     # low field), so the list showed 55 % whatever the photo. Now the card's own read score is kept, held below the
     # "looks good" band (0.6) and lowered a little per open problem, so two cards with different reads show different numbers.
-    probs = [x for x in a if x["code"] in ("invalid", "hint", "consistency", "low", "missing")]
+    probs = [x for x in a if x["code"] in ("invalid", "hint", "consistency", "low", "missing", "several")]
     if not (f.get("first_name") or "").strip():
         probs = probs + [{"code": "missing"}]
     if probs:
@@ -2205,7 +2222,7 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         "needs_admin": _na(m),
     }
     # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
-    out["blocked"] = c["status"] == "pending" and bool(_field_checks(f, cards)["hard"])
+    out["blocked"] = c["status"] == "pending" and bool(_field_checks(f, cards, c.get("raw_text"))["hard"])
     if full:
         d = {k: v for k, v in d.items() if k not in ("meta", "_hidden", "_vis")}
         # v0.4.9 #5: 'Exported before' comes from the ONE 'Sent to MC Trade' record (MC Trade import files only): shown only
@@ -6581,6 +6598,8 @@ def _bulk(request, body):
                 },
                 409,
             )
+    from . import consistency
+
     todo, skipped, warnings, as_new = [], [], [], set()
     vers = body.get("versions") if isinstance(body.get("versions"), dict) else {}
     # read once for all cards (this used to happen again for each one): nothing is written before the last check
@@ -6630,6 +6649,18 @@ def _bulk(request, body):
             _e = {**validate(c["fields"]), **hard_errors(c["fields"])}  # round 14 (coordinator r6 #1): name the problem
             if _e:
                 skipped.append({"id": i, "why": "; ".join(dict.fromkeys(_e.values()))[:300]})
+                continue
+            # several people read as one card: their details are mixed, and nobody has looked at the photo yet
+            found = consistency.several_cards(c["fields"], c.get("raw_text"))
+            if found and _several(found, c["fields"], sources(i)):
+                skipped.append(
+                    {
+                        "id": i,
+                        "need": "several",
+                        "why": "the photo seems to hold more than one card (open it: scan each card on its own, or approve "
+                        "it there if it is one)",
+                    }
+                )
                 continue
             # cross-batch look-alikes: approved, with a warning
             ref = approval_check(c, c["fields"], {"confirm_cross_batch": True}, loaded=(cs, metas))

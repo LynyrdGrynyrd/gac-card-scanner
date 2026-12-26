@@ -265,6 +265,91 @@ def _adj(conf, k, delta, cap=0.97, floor=None):
         conf[k] = round(max(lowest, min(v, v + delta)), 2)
 
 
+def _own_login(la, fn, ln):
+    """The login can be this person's (letters only, see _alpha). mike.miller@ is not John Miller's: a shared last name
+    counts only with nothing else, the same initial or a short form of the first name next to it."""
+    if fn and ln and la in (fn + ln[0], ln + fn[0]) or len(fn) >= 3 and fn in la:
+        return True
+    if len(ln) >= 3 and ln in la:
+        rest = la.replace(ln, "", 1)
+        return not rest or not fn or rest[0] == fn[0] or rest in fn
+    return max(_sim(la, fn + ln), _sim(la, fn[:1] + ln), _sim(la, ln)) >= 0.8  # misread
+
+
+_MAIL = re.compile(r"(?<![\w.+-])[\w.+-]+\s?@\s?[A-Za-z0-9-]+(?:\s?\.\s?[A-Za-z0-9-]+)+")  # a reader may add spaces
+_ZIP = re.compile(rf"\b(?:{'|'.join([*STATES, *STATES.values()])})[.,]?\s*(\d{{5}})(?!\d)")
+
+
+# Departments that have a mailbox of their own, next to GENERIC (which also counts when a name is checked against an email)
+SHARED = GENERIC | set(
+    "accounting accountspayable accountsreceivable appointments booking bookings catering claims customercare "
+    "customerservice design development dispatch engineering estimates estimating events general leasing maintenance "
+    "manager membership news operations parts payroll permits production projects purchasing quotes receiving "
+    "registration rentals repairs reservations safety scheduling shipping shop store studio training warehouse".split()
+)
+
+
+def _one_firm(a, b):
+    """Two domains can be one firm's: the same, a part or a longer form of the other, or one of them misread."""
+    a, b = _core(reg(a)), _core(reg(b))
+    return a in b or b in a or _sim(a, b) >= 0.75
+
+
+def several_cards(f, text):
+    """Does this ONE card hold the text of several? Cards that could not be cut apart (white cards on a white scanner bed)
+    are read as one, with the details of several people mixed. Returns None, or (what the photo shows, the fields that
+    settle it once a person has checked one of them).
+    Judged on the text read, not on the fields: a QR code fills those with its own person and hides the others."""
+    text = (text or "").split("--- back of card ---")[0]
+    many = 40  # more than any page of cards holds: each one is compared with the others, and a PDF can hold thousands
+    found = _MAIL.findall(text)[:many] if text.count("@") > 1 else []
+    mails = [re.sub(r"\s+", "", m).lower().strip(".+-_") for m in found]
+    # 1. personal emails of more than one person
+    fn, ln, company = _alpha(f.get("first_name")), _alpha(f.get("last_name")), _alpha(f.get("company"))
+    people, shared, own = {}, {}, set()  # own: the domains of the mailboxes that are not shared
+    for e in mails:
+        login, dom = e.split("@", 1)
+        la = _alpha(login)
+        # info@ (or a misread "infoe@"), and akronbakery@gmail.com at the Akron Bakery, are nobody's own address
+        if any(_sim(la, g) >= 0.85 for g in SHARED):
+            shared.setdefault(dom, e)
+            continue
+        own.add(dom)
+        if len(la) < 2 or (len(la) > 4 and la in company):
+            continue
+        # one address read twice, or one person's two addresses. The logins decide: two colleagues share the rest. Logins
+        # that are only alike (mark@, mary@) are one address only at one firm
+        if not any(
+            _sim(la, o) >= 0.9 or ((_sim(la, o) >= 0.75 or la in o or o in la) and _one_firm(dom, x.split("@", 1)[1]))
+            for o, x in people.items()
+        ):
+            people[la] = e
+    if len(people) > 1 and not all(_own_login(la, fn, ln) for la in people):
+        shown = ", ".join([*people.values()][:4]) + (" …" if len(people) > 4 else "")
+        return f"{len(people)} people's emails ({shown})", ("emails",)
+    # 2. a shared mailbox is nobody's, but it names a firm: is it another one than everybody else's on the photo?
+    doms = [e.split("@", 1)[1] for e in mails]
+    for d, e in shared.items():
+        others = [x for x, o in zip(mails, doms) if not {d, o} & FREE and not _one_firm(d, o)]
+        if others and not any(_one_firm(d, o) for o in own):
+            return f"emails of 2 companies ({e}, {others[0]})", ("emails",)
+    # 3. cards without an email: two unrelated websites AND two ZIP codes. Neither is enough alone: many a card names two
+    # offices, and 4 in 100 single cards seem to show two websites (one is a misread email)
+    if len(set(_ZIP.findall(text))) < 2:
+        return None
+    from .parser import EMAIL, SOCIAL, URL, URL_ANY
+
+    sites = []
+    plain = SOCIAL.sub("", EMAIL.sub("", re.sub(r"\bwww\s*\.\s*", "www.", text, flags=re.I)))
+    for d in [m.group(0) for x in (URL, URL_ANY) for m in x.finditer(plain)][:many] + doms:
+        d = reg(_dom(d))
+        if d not in FREE and not any(_one_firm(d, o) for o in sites):
+            sites.append(d)
+    if len(sites) < 2:
+        return None
+    return f"{len(sites)} websites ({', '.join(sites[:4])}) and more than one address", ("website", "address")
+
+
 def check(f):
     """Returns (confidence_adjustments_applied: dict, flags: list[{code, fields, text}]). Mutates f['confidence']."""
     conf = f.setdefault("confidence", {})

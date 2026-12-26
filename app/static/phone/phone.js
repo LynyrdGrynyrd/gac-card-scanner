@@ -213,16 +213,18 @@ $("#send").onclick = async () => {
         id,
         state: "queued",
         n: ids.length > 1 ? `${j.uploads}.${k + 1}` : j.uploads,
-        back: ids.length === 1 && !!shots.back,
+        back: ids.length === 1 && !!shots.back && !j.back_skipped,
       }),
     );
     setShot("front", null);
     setShot("back", null);
     target = "front";
+    // a back can only go with ONE card: with several on the front photo (or a PDF) nobody knows whose it is
+    const noBack = j.back_skipped ? " The back photo was not used: send a card with a back on its own." : "";
     msg(
       ids.length > 1
-        ? `Upload ${j.uploads} sent: ${ids.length} cards found. Ready for the next one.`
-        : `Card ${j.uploads} sent${j.ahead ? ` (${j.ahead} ahead in the queue)` : ""}. Ready for the next card.`,
+        ? `Upload ${j.uploads} sent: ${ids.length} cards found.${noBack} Ready for the next one.`
+        : `Card ${j.uploads} sent${j.ahead ? ` (${j.ahead} ahead in the queue)` : ""}.${noBack} Ready for the next card.`,
     );
     render();
     poll();
