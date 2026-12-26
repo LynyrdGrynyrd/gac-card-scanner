@@ -1111,6 +1111,36 @@ def test_no_settings_no_reading(env, monkeypatch):
     assert vlm.available() is False
 
 
+@pytest.mark.parametrize("now, then", [("local", "cloud"), ("cloud", "local"), (None, "cloud"), ("broken", "cloud")])
+def test_a_restore_does_not_switch_cloud_reading_on_or_send_to_an_older_address(tmp_path, now, then):
+    """The key isn't in a backup but stays on the computer, so an old setting would send cards again without anyone's tick."""
+    from app import restore
+
+    def make(name, source, base):
+        folder = tmp_path / name
+        folder.mkdir()
+        with sqlite3.connect(folder / "cards.db") as c:
+            c.execute("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)")
+            if source:
+                rows = [("read_source", source), ("cloud_base_url", base), ("retention_enabled", name)]
+                c.executemany("INSERT INTO settings VALUES(?,?)", rows)
+        c.close()
+        return str(folder), str(folder / "cards.db")
+
+    data, db = make("now", now, "https://now.example.com")
+    new, new_db = make("then", then, "https://then.example.com")
+    if now == "broken":
+        with open(db, "wb") as f:
+            f.write(b"not a database" * 100)
+    restore._carry_over(data, db, new, new_db, "restored")
+    c = sqlite3.connect(new_db)
+    got = dict(c.execute("SELECT key, value FROM settings"))
+    c.close()
+    assert got.pop("retention_enabled") == "then"  # every other setting is the backup's
+    kept = {"read_source": now, "cloud_base_url": "https://now.example.com"} if now in ("local", "cloud") else {}
+    assert got == kept
+
+
 def test_reading_a_card_without_the_app_makes_no_database(env, provider, monkeypatch, tmp_path):
     """The scripts in bench/ use the reader alone."""
     from app import store, vlm
