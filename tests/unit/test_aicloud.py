@@ -740,6 +740,8 @@ def test_a_card_that_was_sent_without_getting_a_reading_says_so_once(env, provid
     ui._ai_run(cid, ["read"])
     assert ai_rows(env, cid)[-1]["detail"]["applied"] is True
     other = card_in(env, "clf2")
+    # (the retry a minute later would put this card into the line of whatever test runs by then)
+    monkeypatch.setattr(ui.threading, "Timer", lambda *a: SimpleNamespace(start=lambda: None))
     turn_on("http://127.0.0.1:1")  # nobody there: nothing was sent
     ui._ai_run(other, ["read"])
     monkeypatch.setattr(vlm, "extract", lambda *a, **k: 1 / 0)
