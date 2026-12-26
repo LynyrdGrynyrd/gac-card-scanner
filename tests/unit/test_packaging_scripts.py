@@ -70,3 +70,120 @@ def test_the_macos_check_reads_old_and_shared_files(tmp_path):
     code, out = check_app(tmp_path / "c", "14.0", shared=both(macho(INTEL, 10), macho(ARM, 26)))
     assert code == 1 and "shared.dylib needs macOS 26.0" in out
     assert check_app(tmp_path / "d", None)[0] == 1  # an app that promises nothing can't be checked
+
+
+# ---- known security holes ----
+
+HOLE = "Name | Version | ID | Fix Versions\n--- | --- | --- | ---\nholey | 1.0 | CVE-2000-1 | 1.1"
+FAKE_AUDIT = f"""#!/bin/sh
+[ -z "$OFFLINE" ] || {{ echo "no answer" >&2; exit 1; }}
+while [ $# -gt 0 ]; do [ "$1" = -r ] && list=$2; shift; done
+cat "$list" >>"$ASKED"
+if grep -q '^holey==1.0$' "$list"; then echo '{HOLE}'; echo "Found 1" >&2; exit 1; fi
+echo "No known vulnerabilities found" >&2
+"""
+needs_shell = pytest.mark.skipif(WINDOWS, reason="runs on GitHub's Linux computers only")
+
+
+def audit(tmp_path, *lists, **env):
+    write(tmp_path / "bin" / "pip-audit", FAKE_AUDIT, 0o755)
+    names = []
+    for i, text in enumerate(lists):
+        write(tmp_path / f"list{i}.txt", text)
+        names.append(str(tmp_path / f"list{i}.txt"))
+    asked = tmp_path / "asked"
+    env = dict(os.environ, PATH=f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", ASKED=str(asked)) | env
+    script = os.path.join(ROOT, "scripts", "audit_packages.sh")
+    r = subprocess.run([script, *names], capture_output=True, text=True, env=env)
+    return r.returncode, r.stdout, asked.read_text().split() if asked.exists() else []
+
+
+@needs_shell
+def test_the_audit_also_looks_at_packages_of_other_systems(tmp_path):
+    """pip-audit leaves out what the computer it runs on would not install, but the Windows and Mac apps carry it."""
+    lock = "# list\ngood==2.0   # via app\nholey==1.0 ; sys_platform == 'win32'  # via app\n"
+    code, out, asked = audit(tmp_path, lock, "tool==3.1 ; sys_platform == 'darwin' \\\n    --hash=sha256:00\n")
+    assert code == 1 and "CVE-2000-1" in out
+    assert asked == ["good==2.0", "holey==1.0", "tool==3.1"]
+
+
+@needs_shell
+def test_an_audit_that_did_not_run_is_not_a_clean_one(tmp_path):
+    assert audit(tmp_path, "good==2.0\n")[:2] == (0, "")
+    assert audit(tmp_path, "good==2.0\n", OFFLINE="1")[:2] == (2, "")
+    assert audit(tmp_path, "# nothing\n")[0] == 2
+
+
+# ---- the weekly check (.github/workflows/weekly.yml) ----
+
+FAKE_GH = """#!/bin/sh
+# keeps one issue in a folder; answers the calls of the workflow
+echo "$*" >>"$STATE/calls"
+for a in "$@"; do case $a in body=*) body=${a#body=} ;; title=*) echo "${a#title=}" >"$STATE/title" ;; esac; done
+case "$*" in
+  *state=open*) [ -f "$STATE/open" ] && echo 7; exit 0 ;;
+  *state=closed*) rm "$STATE/open" ;;
+  */comments*) printf '%s' "$body" >"$STATE/comment" ;;
+  *"--jq .body"*) cat "$STATE/open" ;;
+  *) printf '%s' "$body" >"$STATE/open" ;;
+esac
+"""
+
+
+def step(name, job, step_id):
+    yaml = pytest.importorskip("yaml")
+    with open(os.path.join(ROOT, ".github", "workflows", name), encoding="utf-8") as f:
+        return next(
+            s["run"] for s in yaml.safe_load(f)["jobs"][job]["steps"] if step_id in (s.get("id"), s.get("name"))
+        )
+
+
+def weekly(tmp_path, main, release, **env):
+    """Both jobs of the workflow, one after the other: (the first job worked, what `gh` was asked for)."""
+    write(tmp_path / "bin" / "pip-audit", FAKE_AUDIT, 0o755)
+    write(tmp_path / "bin" / "gh", FAKE_GH, 0o755)
+    repo, state, output = tmp_path / "repo", tmp_path / "state", tmp_path / "output"
+    write(repo / "scripts" / "audit_packages.sh", "", None)
+    shutil.copy2(os.path.join(ROOT, "scripts", "audit_packages.sh"), repo / "scripts" / "audit_packages.sh")
+    for name in ("requirements.lock.txt", "requirements-dev.txt"):
+        write(repo / name, main)
+    write(repo / "release" / "requirements.lock.txt", release)
+    write(output, "")
+    write(state / "calls", "")
+    path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    env = dict(os.environ, PATH=path, STATE=str(state), ASKED=os.devnull, GITHUB_OUTPUT=str(output), TAG="v1") | env
+    env |= {"GITHUB_REPOSITORY": "o/r", "TITLE": "Holes"}
+    run = lambda text: subprocess.run(["bash", "-e", "-c", text], cwd=repo, env=env, capture_output=True, text=True)
+    r = run(step("weekly.yml", "audit", "audit"))
+    if r.returncode:
+        return False, r.stdout
+    name, _, rest = output.read_text().partition("<<")
+    end, _, rest = rest.partition("\n")
+    env["REPORT"] = rest[: rest.index(f"\n{end}\n")]
+    assert name == "report"
+    r = run(step("weekly.yml", "report", "Open, update or close the issue"))
+    assert r.returncode == 0, r.stderr
+    return True, (state / "calls").read_text()
+
+
+@needs_shell
+def test_the_weekly_check_keeps_one_issue(tmp_path):
+    good, bad = "good==2.0\n", "holey==1.0\n"
+    issue, comment = tmp_path / "state" / "open", tmp_path / "state" / "comment"
+    assert weekly(tmp_path, good, good)[0] and not issue.exists()  # nothing known: no issue
+    weekly(tmp_path, good, bad)
+    text = issue.read_text()
+    assert "### Version v1, the latest release" in text and "CVE-2000-1" in text and "### The code on main" not in text
+    calls = weekly(tmp_path, good, bad)[1]  # the same a week later: nobody is told twice
+    assert "PATCH" not in calls and not comment.exists() and issue.read_text() == text
+    weekly(tmp_path, bad, bad)
+    assert "### The code on main" in issue.read_text() and "changed" in comment.read_text()
+    weekly(tmp_path, good, good)
+    assert not issue.exists() and "closed" in comment.read_text()
+
+
+@needs_shell
+def test_the_weekly_check_does_not_close_the_issue_when_it_could_not_look(tmp_path):
+    weekly(tmp_path, "good==2.0\n", "holey==1.0\n")
+    worked, out = weekly(tmp_path, "good==2.0\n", "holey==1.0\n", OFFLINE="1")
+    assert not worked and "Not checked" in out and (tmp_path / "state" / "open").exists()

@@ -22,8 +22,8 @@ env:
   WEBVIEW2_SHA256: "baa78c71c5615533a1ee0c4d2ca2ea3fd24dae01965f9033ac530a61b5aa93a0"
 jobs:
   check:
-    # Fail early (before 3 builds) when a tag doesn't match VERSION, or when CI is not green for the tagged commit.
-    # Manual runs (workflow_dispatch) build 0.0.0-dev.N and skip both checks.
+    # Fail early (before 3 builds) when a tag doesn't match VERSION, when a security hole is known in a package that ships, or
+    # when CI is not green for the tagged commit. Manual runs (workflow_dispatch) build 0.0.0-dev.N and skip these checks.
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -42,6 +42,16 @@ jobs:
             exit 1
           fi
           echo "Tag $GITHUB_REF_NAME matches VERSION $want"
+      # CI may have passed weeks ago. What counts for a release is what is known today.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: github.ref_type == 'tag'
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: No known security holes in the pinned packages
+        if: github.ref_type == 'tag'
+        run: |
+          pip install pip-audit==2.10.1
+          scripts/audit_packages.sh requirements.lock.txt
       - name: CI is green for the tagged commit
         # v0.4.11: 0.4.5 to 0.4.10 were released while CI's pip-audit was red (Pillow advisories). A tag now waits for the
         # CI run of its commit (pushed to a branch first, e.g. main) and releases only when every CI job passed.

@@ -90,7 +90,7 @@ def _workflow(name):
     return read(".github", "workflows", name), yaml.safe_load(read(".github", "workflows", name))
 
 
-@pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
+@pytest.mark.parametrize("name", ["ci.yml", "release.yml", "weekly.yml"])
 def test_actions_pinned_by_sha_and_checkout_without_credentials(name):
     text, wf = _workflow(name)
     uses = re.findall(r"uses:\s*([^\s#]+)", text)
@@ -150,6 +150,20 @@ def test_the_mac_app_says_which_macos_it_needs():
     assert f'MIN_MACOS="${{GAC_MIN_MACOS:-{apple}.0}}"' in read("packaging", "macos", "bundle_tesseract.sh")
     run = _run(_workflow("release.yml")[1], "macos")
     assert run.index("gac.spec") < run.index("check_min_macos.py") < run.index("make_dmg.sh")
+
+
+def test_known_security_holes_are_looked_for_in_ci_the_release_and_every_week():
+    """2026-12: only a push looked for them, and a release trusted a CI run that could be weeks old."""
+    for name, job in (("ci.yml", "pip-audit"), ("release.yml", "check"), ("weekly.yml", "audit")):
+        run = _run(_workflow(name)[1], job)
+        assert "scripts/audit_packages.sh" in run and "pip install pip-audit==2.10.1" in run, name
+    text, wf = _workflow("weekly.yml")
+    on = wf[True]  # YAML reads the word "on" as true
+    assert set(on) == {"schedule", "workflow_dispatch"}  # never part of a pull request
+    # only the job that writes the issue may do so, and it runs nobody else's code
+    assert wf["permissions"] == {"contents": "read"} and "permissions" not in wf["jobs"]["audit"]
+    assert wf["jobs"]["report"]["permissions"] == {"issues": "write"}
+    assert not [st for st in wf["jobs"]["report"]["steps"] if "uses" in st or "pip " in st["run"]]
 
 
 def test_ci_tries_safaris_engine_and_a_card_in_the_container():

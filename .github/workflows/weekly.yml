@@ -1,0 +1,90 @@
+name: Weekly check
+# CI only looks when somebody pushes. This looks every Monday for security holes that became known since, on main and in the
+# latest release, and keeps one issue about them: opened, updated, and closed again when nothing is left. It is not part of
+# any pull request. A red run means that the check itself did not work. GitHub switches it off after 60 days without activity
+# in the repository; it can be switched on again under Actions.
+on:
+  schedule:
+    - cron: "17 10 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHON_VERSION: "3.12"
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      report: ${{ steps.audit.outputs.report }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which release is the latest?
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ steps.latest.outputs.tag }}
+          path: release
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install pip-audit==2.10.1
+      - name: Known security holes
+        id: audit
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+        run: |
+          report=""
+          look() { # <title> <list>...
+            title="$1"; shift; rc=0
+            table="$(scripts/audit_packages.sh "$@")" || rc=$?
+            [ "$rc" -le 1 ] || { echo "::error::Not checked: $title"; exit 1; } # that is not the same as nothing found
+            if [ "$rc" = 1 ]; then report="$report"$'\n'"### $title"$'\n'"$table"$'\n'; fi
+          }
+          look "Version $TAG, the latest release" release/requirements.lock.txt
+          look "The code on main" requirements.lock.txt requirements-dev.txt
+          echo "${report:-Nothing known.}"
+          { echo "report<<END-OF-REPORT"; echo "$report"; echo "END-OF-REPORT"; } >> "$GITHUB_OUTPUT"
+
+  report:
+    # On its own, because only this may write to issues: nothing is installed or checked out here.
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ needs.audit.outputs.report }}
+          TITLE: Known security holes in the packages the scanner uses
+        run: |
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          number="$(gh api --paginate "$issues?state=open&per_page=100" \
+            --jq '.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]" and .pull_request == null) | .number' | head -n 1)"
+          if [ -z "$REPORT" ]; then
+            [ -n "$number" ] || { echo "Nothing known, no issue open."; exit 0; }
+            gh api "$issues/$number/comments" -f body="Nothing is left: closed by the weekly check." --silent
+            gh api -X PATCH "$issues/$number" -f state=closed --silent
+            exit 0
+          fi
+          body="The weekly check (\`.github/workflows/weekly.yml\`) found these. It keeps this list up to date and closes the issue when nothing is left.
+          $REPORT
+          What to do:
+          - Listed under \"The code on main\": move the package to a version from the last column (how: the top of \`requirements.lock.txt\`). No version there, or the scanner does not use the affected part? Add it with the reason to \`scripts/audit_packages.sh\`.
+          - Listed only under the release: main is fine, so the next release solves it."
+          if [ -z "$number" ]; then
+            gh api "$issues" -f title="$TITLE" -f body="$body" --jq .html_url
+          elif [ "$(gh api "$issues/$number" --jq .body)" != "$body" ]; then
+            gh api -X PATCH "$issues/$number" -f body="$body" --silent
+            gh api "$issues/$number/comments" -f body="The list above has changed." --silent # an edit alone notifies nobody
+          fi
