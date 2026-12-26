@@ -22,7 +22,7 @@ Format with `ruff format .` (Python, `ruff.toml`; CI checks it) and `npx prettie
 (`.prettierrc.json`; CI has no Node, so nothing checks it). Lint exactly as CI does (`.github/workflows/ci.yml`, job `lint`):
 `ruff check --isolated --select E9,F63,F7,F82,B006,B008 --config "lint.flake8-bugbear.extend-immutable-calls=['fastapi.Body','fastapi.File','fastapi.Form']" --config "lint.per-file-ignores={'app/vlm.py'=['B008']}" app tests`
 
-CI runs the unit tests on **Ubuntu, Windows and macOS**, plus ruff, pip-audit, the accuracy gates, API fuzzing and e2e.
+CI runs the unit tests on **Ubuntu, Windows and macOS**, plus ruff, pip-audit, the accuracy gates, API fuzzing, e2e and the Docker image.
 In Claude Code cloud sessions `.claude/hooks/session-start.sh` installs Tesseract and a `.venv` automatically.
 
 ## Hard rules

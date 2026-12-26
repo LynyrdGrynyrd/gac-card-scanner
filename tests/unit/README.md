@@ -23,7 +23,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Phone mode:** `test_phone_pairing.py` (how long a code works, new codes), `test_identity.py` (4), `test_queue_server.py` (1: try again), `test_r6_features.py` (4), `test_r9.py` (2), `test_audit_p1_backend.py` (1), `test_r13.py` (1), `test_r15ui.py` (1), `test_r16.py` (1), `test_r18.py` (1), `test_r6.py` (1)
 - **Admin settings, users, audit log:** `test_identity.py` (who owns what, command-line reset and list), `test_audit_p1_backend.py` (3), `test_r15ui.py` (2), `test_audit_p0.py` (1), `test_demo.py` (1), `test_dm1.py` (1), `test_r16.py` (1), `test_r17.py` (1), `test_r22.py` (1)
 - **Demo mode:** `test_demo.py` (all; also: a folder in use, the login after the demo), `test_identity.py` (2), `test_audit_p1_backend.py` (2), `test_desktop_v021.py` (1)
-- **Desktop app, launcher, packaging, CI:** `test_recovery.py` (the window "Backups and passwords", also `tests/e2e/test_recovery_window.py`; the daily version check), `test_audit_p1_backend.py` (4), `test_packaging_files.py` (4), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
+- **Desktop app, launcher, packaging, CI:** `test_recovery.py` (the window "Backups and passwords", also `tests/e2e/test_recovery_window.py`; the daily version check), `test_audit_p1_backend.py` (4), `test_packaging_files.py` (what the build files say), `test_packaging_scripts.py` (the macOS check, the weekly security check and the start scripts, run for real), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
 - **Database version, upgrades, a database from a newer app:** `test_schema.py`
 - **Frontend static checks:** `test_desktop_v021.py` (3), `test_frontend_static.py` (2), `test_r8.py` (1)
 - **Front page and documents (links, anchors, pictures):** `test_front_page.py`
@@ -47,7 +47,8 @@ Install the test tools once: `pip install -r requirements.lock.txt -r requiremen
   test cards: `tests/unit/test_reading_score.py` (13), `test_accuracy_bench.py` (4), `test_extract_eval_set.py` (7).
 - **Browser end-to-end (Playwright, Chromium):** `python -m playwright install chromium` once, then
   `python -m pytest -q tests/e2e` (~1 min; needs Tesseract). Starts the real app on a free port with a temp data folder:
-  first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors. `test_while_working.py`: the pages on a slow or failing
+  first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors. CI runs those three (`test_flows.py`) in WebKit too: `python -m playwright install webkit`, then
+  `GAC_E2E_BROWSER=webkit python -m pytest -q tests/e2e/test_flows.py`. `test_while_working.py`: the pages on a slow or failing
   network (reload and update during an upload, leaving a card during Approve, lost and late answers, a phone's code ending).
 - **Accessibility:** `tests/e2e/test_accessibility.py`: axe-core (WCAG 2.2 A and AA) on the main screens in the light and the
   dark theme, and keyboard, focus, field errors and sizes; the colours of the theme as pairs: `test_v04_screens.py`
