@@ -5,7 +5,7 @@ supported by OCR evidence or fills a gap. Anything VLM-only is flagged for revie
 import copy, re
 from difflib import SequenceMatcher
 from . import parser as P
-from .surecheck import lower
+from .surecheck import WEB_ADDRESS, lower
 
 
 def _n(s):
@@ -161,7 +161,9 @@ def merge(f, v, ocr_text):
             if not fn:
                 return -1
             s = support(f"{fn} {ln}", ocr_text)
-            if fn.isascii() and P._first_name(fn):
+            # A listed first name counts only for a name that is on the card: an invented "John Smith" got this point too
+            # and replaced a rare name that was read correctly.
+            if fn.isascii() and P._first_name(fn) and s >= 0.5:
                 s += 1
             # non-Latin: OCR support alone is enough (gender lexicons are Latin-only)
             if not fn.isascii() and support(fn, ocr_text) >= 0.8:
@@ -191,6 +193,9 @@ def merge(f, v, ocr_text):
         vv = _tc(g(k)) if k != "address" and g(k).isascii() else g(k)
         rv = f.get(k) or ""
         if not vv:
+            continue
+        # "northsidebakehouse.com" holds the letters of "Northside Bakehouse", so it counted as the longer form of it
+        if k == "company" and rv and WEB_ADDRESS.fullmatch(_host(vv)):
             continue
         # prefer VLM Unicode over a Latin-garbled OCR company/title when scripts differ
         if (
@@ -274,7 +279,6 @@ def merge(f, v, ocr_text):
             src["emails"] = "vlm"
             conf["emails"] = 0.6
     od = re.sub(r"\D", "", ocr_text)
-    have = {re.sub(r"\D", "", p["number"])[-7:] for p in f.get("phones", [])}
     TYPES = {
         "cell": "mobile",
         "cellular": "mobile",
@@ -289,18 +293,22 @@ def merge(f, v, ocr_text):
     for p in v.get("phones") or []:
         if not isinstance(p, dict) or not p.get("number"):
             continue
-        d = re.sub(r"\D", "", str(p["number"]))
+        d = digits(p["number"])
         t = TYPES.get(str(p.get("type", "work")).lower(), "work")
         if len(d) < 5:
             continue
-        if d[-7:] in have:
-            for q in f.get("phones", []):
-                if re.sub(r"\D", "", q["number"])[-7:] == d[-7:] and q.get("type") == "work" and t in ("mobile", "fax"):
+        # whole numbers: an office and a cell number can end in the same seven digits
+        have = [(q, digits(q.get("number"))) for q in f.get("phones", [])]
+        same = [q for q, n in have if n == d or _same_number(n, d)]
+        if same:
+            for q in same:
+                if q.get("type") == "work" and t in ("mobile", "fax"):
                     q["type"] = t
                     src["phone_types"] = "vlm"
+        elif any(n[-7:] == d[-7:] for _, n in have) and d[-10:] not in od:
+            pass  # the card's own number with an area code nobody printed: misread. mark_disputed() shows it as a Check
         elif d[-7:] in od:
             f["phones"].append({"type": t, "number": str(p["number"]), "valid": len(d) >= 10})
-            have.add(d[-7:])
             src["phones"] = "vlm"
         else:
             # fix 3 (realcards): a valid international number the OCR missed. Keep it, flag for review.
@@ -315,7 +323,6 @@ def merge(f, v, ocr_text):
                     ok = False
             if ok:
                 f["phones"].append({"type": t, "number": num, "valid": True})
-                have.add(d[-7:])
                 src["phones"] = "vlm"
                 conf["phones"] = min(conf.get("phones") or 0.5, 0.5)
                 nr = list(f.get("needs_review") or [])

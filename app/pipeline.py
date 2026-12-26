@@ -190,7 +190,7 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     mark_read_changes(f, r["text"])
     # v0.4.15: fields the card does not back up are not "sure" (values untouched)
     if os.getenv("SURE_CHECK", "1") == "1":
-        surecheck.apply(f, r["text"])
+        surecheck.apply(f, r["text"], skip=qr_fields)
     if os.getenv("READ_CHECK", "1") == "1":  # the two readers (or the two passes) do not agree (values untouched)
         from . import readcheck
 

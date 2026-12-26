@@ -1,7 +1,7 @@
 """Optional local vision-LLM extractor (default Qwen3-VL-4B-Instruct GGUF, Apache-2.0; fallback Qwen2.5-VL-3B, research license; via llama.cpp llama-server, OpenAI-compatible API).
 Runs fully local. Enable with VLM_URL (default http://127.0.0.1:8090). Never sends data off-box."""
 
-import base64, io, json, os, re, urllib.request
+import base64, io, json, os, re, urllib.parse, urllib.request
 from PIL import Image, ImageOps
 from . import textclean
 
@@ -52,6 +52,20 @@ OCR hint (may have errors):
 STRICT = os.getenv("VLM_SCHEMA", "1") == "1"  # llama.cpp grammar-constrained decoding: output always matches SCHEMA
 
 
+def _local():
+    """Is the AI on this computer (and not on another one in the office)?"""
+    return (urllib.parse.urlsplit(URL).hostname or "") in ("127.0.0.1", "localhost", "::1")
+
+
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open(req, timeout):
+    """urlopen follows the computer's proxy settings even to 127.0.0.1: behind an office proxy the AI looked switched off,
+    and a proxy that passes such requests on would have seen the card photos."""
+    return (_DIRECT.open if _local() else urllib.request.urlopen)(req, timeout=timeout)
+
+
 def _api_key():
     """Key for llama-server's "Authorization: Bearer" check, or "" (then no header is sent).
     VLM_API_KEY if set; otherwise the per-start random key the desktop AI helper wrote (app/ai_helper.py KEY_FILE), but
@@ -59,9 +73,7 @@ def _api_key():
     k = os.getenv("VLM_API_KEY", "").strip()
     if k:
         return k
-    from urllib.parse import urlsplit
-
-    if (urlsplit(URL).hostname or "") not in ("127.0.0.1", "localhost", "::1"):
+    if not _local():
         return ""
     from . import paths
 
@@ -82,7 +94,7 @@ def _headers():
 
 def available(timeout=1.5):
     try:
-        return json.loads(urllib.request.urlopen(URL + "/health", timeout=timeout).read()).get("status") == "ok"
+        return json.loads(_open(URL + "/health", timeout).read()).get("status") == "ok"
     except Exception:
         return False
 
@@ -90,7 +102,7 @@ def available(timeout=1.5):
 def loading(timeout=1.0):
     """The model server is there but not ready: llama-server answers /health with 503 while it loads the model."""
     try:
-        urllib.request.urlopen(URL + "/health", timeout=timeout).close()
+        _open(URL + "/health", timeout).close()
     except Exception as e:
         return getattr(e, "code", None) == 503
     return False
@@ -162,7 +174,7 @@ def _prompt_for(keys, ocr_text, hints=""):
 
 
 def extract(
-    data: bytes, ocr_text: str = "", max_side=None, timeout=int(os.getenv("VLM_TIMEOUT", "240")), keys=None, hints=""
+    data: bytes, ocr_text: str = "", max_side=None, timeout=int(os.getenv("VLM_TIMEOUT", "600")), keys=None, hints=""
 ):
     LAST.clear()
     # audit 2026-10: card crop by default (VLM_CROP=0: whole photo)
@@ -194,7 +206,7 @@ def extract(
         ),
     }
     req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(), _headers())
-    resp = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+    resp = json.loads(_open(req, timeout).read())
     LAST.clear()
     LAST.update(resp.get("timings") or {})
     LAST["img"] = img.size

@@ -77,7 +77,9 @@ The scanner listens on this computer only and uses plain http there. When `certs
 GitHub and the Qwen3-VL-4B model (Apache-2.0) from Hugging Face, checks their SHA-256 checksums and runs them on
 127.0.0.1:8090 (`app/ai_helper.py`). From source, put the model files in `models/` and run `start-ai-checker.command` or
 `start-ai-checker.bat`. Which files, and how a reading gets into the review form: [HANDOFF.md](../HANDOFF.md), "AI
-double-check". The model server used up to 6.4 GB of memory in a test on Linux, so it is meant for computers with at least 12 GB.
+double-check". The model server used up to 6.4 GB of memory in a test on Linux, so it is meant for computers with
+16 GB (at least 12 GB; below that the Admin page warns) and 5 GB of free disk space. After a crash the server stays behind; the
+next start of the app ends it (`ai_helper._leftover`: only a program in our own `ai-helper` folder).
 
 ## Public demo
 `GAC_DEMO=1` turns the app into a shared public demo, made for a Hugging Face Space:

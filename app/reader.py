@@ -302,7 +302,21 @@ def free_mb():
     return 0
 
 
+def total_mb():
+    """The computer's memory in MB; 0 if unknown."""
+    try:
+        if os.name == "nt":
+            return _memory_windows().ullTotalPhys // (1024 * 1024)
+        return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (1024 * 1024)
+    except Exception:
+        return 0
+
+
 def _free_windows():
+    return _memory_windows().ullAvailPhys // (1024 * 1024)
+
+
+def _memory_windows():
     import ctypes
 
     class MemoryStatusEx(ctypes.Structure):  # MEMORYSTATUSEX (64 bytes)
@@ -321,7 +335,8 @@ def _free_windows():
 
     m = MemoryStatusEx()
     m.dwLength = ctypes.sizeof(m)
-    return m.ullAvailPhys // (1024 * 1024) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else 0
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return m  # all zero if Windows did not answer
 
 
 def _free_darwin():

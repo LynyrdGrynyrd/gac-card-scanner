@@ -412,7 +412,7 @@ async function aiHelperRefresh() {
   }
   const box = $("#aiHelper");
   if (!box) return;
-  box.hidden = !(s.desktop || s.installed) || !s.supported;
+  box.hidden = !(s.desktop || s.files) || !s.supported;
   const busyNow = s.phase === "downloading" || s.phase === "verifying";
   const pct = s.total ? Math.floor((100 * s.done) / s.total) : 0;
   let msg;
@@ -421,18 +421,27 @@ async function aiHelperRefresh() {
     msg =
       (s.phase === "verifying" ? "Checking " : "Downloading ") +
       (s.file || "") +
-      (s.total ? ` (${pct}%, ${(s.done / 1e9).toFixed(2)} of ${(s.total / 1e9).toFixed(2)} GB)` : "…");
+      (s.total ? ` (${pct}%, ${(s.done / 1e9).toFixed(2)} of ${(s.total / 1e9).toFixed(2)} GB)` : "…") +
+      (s.note ? ` ${s.note}…` : "");
   else if (s.installed && s.running) msg = "AI helper installed and running (it can take a minute to load).";
+  else if (s.leftover) msg = "AI helper running (left over from an earlier start). Press Stop to end it.";
+  else if (s.port_taken)
+    msg = `Another program uses the AI helper's place on this computer (port ${s.port}), so it can't start. Close that program or restart the computer, then press Start.`;
   else if (s.installed) msg = "AI helper installed but stopped.";
   else
-    msg = `Optional: download the local AI helper (about ${s.size_gb} GB, runs only on this computer). Scanning works without it.`;
+    msg = `Optional: download the local AI helper (about ${s.size_gb} GB, runs only on this computer). It needs 5 GB of free disk space and works best with 16 GB of memory. Scanning works without it.`;
+  if (s.update && !busyNow) msg += " A newer version of the AI helper is available.";
   $("#aiHelperMsg").textContent = msg;
+  // before Download and before Start: a warning only, the admin decides
+  $("#aiHelperWarn").hidden = !s.warning || busyNow || s.running;
+  $("#aiHelperWarn").textContent = s.warning || "";
   $("#aiHelperBar").hidden = !busyNow;
   $("#aiHelperBar").value = pct;
-  $("#aiHelperDl").hidden = s.installed || busyNow;
-  $("#aiHelperStart").hidden = !s.installed || s.running;
-  $("#aiHelperStop").hidden = !s.running;
-  $("#aiHelperRm").hidden = !s.installed || busyNow;
+  $("#aiHelperDl").hidden = (s.installed && !s.update) || busyNow;
+  $("#aiHelperDl").textContent = s.installed ? "Update AI helper" : `Download AI helper (${Math.round(s.size_gb)} GB)`;
+  $("#aiHelperStart").hidden = !s.installed || s.running || s.leftover;
+  $("#aiHelperStop").hidden = !(s.running || s.leftover);
+  $("#aiHelperRm").hidden = !s.files || busyNow;
   clearTimeout(aiHelperTimer);
   if (busyNow || (s.running && !box.hidden)) aiHelperTimer = setTimeout(aiHelperRefresh, busyNow ? 1500 : 8000);
 }

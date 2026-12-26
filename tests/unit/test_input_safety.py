@@ -206,7 +206,7 @@ def test_an_ai_answer_is_cleaned_too(monkeypatch):
 
     said = json.dumps({"company": f"Oak\x01 Hill {HALF}", "emails": ["nora@oak.example\x00"]})
     answer = json.dumps({"choices": [{"message": {"content": said}}]}).encode()
-    monkeypatch.setattr(vlm.urllib.request, "urlopen", lambda *a, **kw: io.BytesIO(answer))
+    monkeypatch.setattr(vlm, "_open", lambda *a, **kw: io.BytesIO(answer))
     assert vlm.extract(IMG) == {"company": "Oak Hill \ufffd", "emails": ["nora@oak.example"]}
 
 

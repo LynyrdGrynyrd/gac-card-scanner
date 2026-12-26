@@ -403,16 +403,24 @@ function aiBadge(c) {
   const s = c.ai_status,
     d = c.ai_detail || {};
   if (s === "queued" || s === "checking") return ' <span class="pill ai busy">AI checking…</span>';
-  if (s === "checked") {
+  if (s === "checked" && d.not_applied !== "bad_answer") {
     let title = "AI found nothing to change";
     if (d.changed && d.changed.length) title = "AI corrected: " + esc(d.changed.map(k => LABEL[k] || k).join(", "));
     else if (Object.keys(d.diff || {}).length) title = "AI made suggestions; all were decided";
     return ` <span class="pill ai" title="${title}">AI-checked${d.changed && d.changed.length ? " ✎" + d.changed.length : ""}</span>`;
   }
   if (s === "suggested") return ' <span class="pill ai">AI suggestions</span>';
-  // "Looks good" next to "AI check: on" sounded as if the AI had read the card. (Not "not read by AI": an earlier check may have)
-  if (S.AI_ON && c.status === "pending" && ["failed", "busy", "unavailable", "skipped"].includes(s))
-    return ` <span class="sub" title="Open the card and press “Check with AI” to try again.">AI check ${s === "skipped" ? "skipped" : "failed"}</span>`;
+  // "Looks good" next to "AI check: on" sounded as if the AI had read the card. "Failed" is the last try: an earlier check may
+  // have read it. "unavailable" (the AI was off when the card came in) is on every card of a scanner without the AI, so the
+  // page shows it only while the AI answers (body.ai-on).
+  const last = {
+    failed: "AI check failed",
+    busy: "AI check failed",
+    checked: "AI check failed",
+    skipped: "AI check skipped",
+  }[s];
+  if (c.status === "pending" && (last || s === "unavailable"))
+    return ` <span class="pill ai${last ? "" : " ai-was-off"}" title="${d.retrying ? "The AI tries this card again by itself" : "Compare every field with the photo, or open the card: More, Check with AI"}">${last || "Not read by the AI"}</span>`;
   return "";
 }
 let qPoll = null;

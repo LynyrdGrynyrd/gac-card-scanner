@@ -1157,6 +1157,9 @@ table.plain tbody tr {
   background: #fff1d6;
   color: #6b4200;
 }
+body:not(.ai-on) .pill.ai-was-off {
+  display: none;
+}
 .src.ai {
   background: var(--neut);
   color: var(--ink);

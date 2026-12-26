@@ -11,10 +11,12 @@ screen shows "Check") when the value is not backed up by what is printed on the 
 * address: no phone number, no directions ("between ...", "near ...", "rear of ..."), not two addresses run together, and
   not only "city, state ZIP" (the street line was missed).
 * company: not a web address and not just the person's own name.
+* emails: not two addresses of different companies; the second one is often from a sticker or small print.
 """
 
 import re, difflib
 from . import parser as P
+from .consistency import reg
 
 LOW = 0.5  # below the 0.6 "Check" line, same value the AI merge uses for unsupported fields
 # An address that splits cleanly into street/city/state/ZIP is trusted from 0.45 up whatever the OCR scored
@@ -189,11 +191,14 @@ def address_ok(f):
     return True
 
 
+WEB_ADDRESS = re.compile(r"(?i)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}")
+
+
 def company_ok(f):
     c = (f.get("company") or "").strip()
     if not c:
         return True
-    if re.fullmatch(r"(?i)[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}", c):
+    if WEB_ADDRESS.fullmatch(c):
         return False  # "example.com" is the website
     # the person's own name in the company slot ("George Inwood" on a card with no company line)
     who = _n((f.get("first_name") or "") + (f.get("last_name") or ""))
@@ -215,6 +220,11 @@ def company_ok(f):
     return True
 
 
+def emails_ok(f):
+    # by registered name: mail.oakhill.example and oakhill.example are one company
+    return len({reg(e.rsplit("@", 1)[-1]) for e in f.get("emails") or []}) <= 1
+
+
 def lower(f, fields):
     """Mark fields "Check": lower their confidence and list them in needs_review. Never raises one, never changes a value."""
     if not fields:
@@ -230,8 +240,9 @@ def lower(f, fields):
     return f
 
 
-def apply(f, text):
-    """Lower confidence (never values) for fields the card does not back up. Returns f (changed in place)."""
+def apply(f, text, skip=()):
+    """Lower confidence (never values) for fields the card does not back up. Returns f (changed in place).
+    skip: what came from a QR code, where two email addresses are what the person wanted."""
     conf = f.setdefault("confidence", {})
     lines = _lines(text)
     checks = {
@@ -240,4 +251,7 @@ def apply(f, text):
         "address": address_ok(f),
         "company": company_ok(f),
     }
-    return lower(f, [k for k, ok in checks.items() if not ok and conf.get(k) is not None])
+    low = [k for k, ok in checks.items() if not ok and conf.get(k) is not None]
+    if "emails" not in skip and not emails_ok(f):
+        low.append("emails")
+    return lower(f, low)

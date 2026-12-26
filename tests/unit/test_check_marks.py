@@ -432,3 +432,24 @@ def test_ai_reading_that_was_not_taken_is_stored_and_shown(env, monkeypatch):
     assert "the AI gave no usable answer" in json.dumps(d["history"]) and "no changes needed" not in json.dumps(
         d["history"]
     )
+
+
+# ---- a second email (app/surecheck.py)
+@pytest.mark.parametrize(
+    ("second", "marked"),
+    [
+        ("sales@oakhill.example.org", True),  # another company, from a sticker or small print
+        ("info@northfield.example.com", False),
+        ("cj@mail.northfield.example.com", False),
+    ],
+)
+def test_two_emails_of_different_companies_are_marked(scan, second, marked):
+    f = scan(lines() + [{"text": second, "box": [0.1, 0.9, 0.6, 0.05], "second": [second], "readings": [second] * 2}])
+    assert f["emails"] == ["cjoseph@northfield.example.com", second], "nothing is dropped"
+    assert ("emails" in ui.low_fields(f)) is marked and ("emails" in f["needs_review"]) is marked
+
+
+def test_two_emails_from_a_qr_code_are_exact(scan):
+    card = "BEGIN:VCARD\nFN:Courtney Joseph\nEMAIL:cjoseph@northfield.example.com\nEMAIL:courtney@joseph.example.org\nEND:VCARD"
+    f = scan(lines(), codes=[card])
+    assert len(f["emails"]) == 2 and "emails" not in ui.low_fields(f)
