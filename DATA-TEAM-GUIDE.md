@@ -123,9 +123,9 @@ If the person was approved or exported before in another batch, **Approve** asks
 | Every card fails to scan | Tesseract isn't installed (the start window says so). This happens only when the scanner runs from the source code; the Windows and Mac apps include it. Ask IT to install it. |
 | Scanning is slow | Leave the batch running and review the finished cards. For a busy event, tick **Skip the AI double-check** under **More** before you scan. |
 | "Please sign in" appears | You were signed out after 30 minutes without a click, or an admin reset your password. Sign in again. |
-| **Locked out** (no admin can sign in) | On the scanner computer, open a terminal in the scanner folder and run `.venv/bin/python -m app.admin reset-password <username>` (Mac) or `.venv\Scripts\python -m app.admin reset-password <username>` (Windows). `create-admin <username> "Full Name"` makes a new admin. |
+| **Locked out** (no admin can sign in) | Windows and Mac app: on the scanner computer choose **File → Backups and passwords** in the menu of the scanner window, then **Reset password…**. Run from the source code: open a terminal in the scanner folder and run `.venv/bin/python -m app.admin reset-password <username>` (Mac) or `.venv\Scripts\python -m app.admin reset-password <username>` (Windows). Docker: `docker compose exec scanner python -m app.admin reset-password <username>`. With `create-admin <username> "Full Name"` in place of `reset-password <username>` these commands make a new admin. |
 | Photo shows "Photo deleted" | Photos are deleted after the number of days set in Settings. The contact details are still there. |
-| Need a backup | The scanner makes one every night while it runs. QUICKSTART.md says where the files are: copy that folder to another drive now and then. |
+| Need a backup | The scanner makes one every night while it runs. QUICKSTART.md says where the files are: copy that folder to another drive now and then. To put one back, choose **File → Backups and passwords** in the Windows or Mac app; the admin Help says how it is done in other installations. |
 
 ## "AI checking…" / "AI-checked"
 - When the AI check is on, a local AI model reads every card a second time, in the background. Nothing leaves this computer. You can keep working and never need to wait for it.

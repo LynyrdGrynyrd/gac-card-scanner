@@ -9,7 +9,7 @@ When staff scan a business card, the scanner keeps:
 It also records which staff member scanned, edited, approved or exported each card, and when (the audit log). It records staff sign-ins, including the computer's network address.
 
 ## Where it lives
-Everything stays **on the one office computer that runs the scanner**, in its `data` folder. No card data goes to the internet: no cloud service, no outside AI company, and nothing is sent to MC Trade automatically. When it starts, the scanner asks GitHub whether there is a newer version (an admin can turn this off). The optional "AI double-check" runs on the same computer.
+Everything stays **on the one office computer that runs the scanner**, in its `data` folder. No card data goes to the internet: no cloud service, no outside AI company, and nothing is sent to MC Trade automatically. When it starts and once a day, the scanner asks GitHub whether there is a newer version (an admin can turn this off). The optional "AI double-check" runs on the same computer.
 
 ## Who can see it
 Only Chamber staff with their own scanner login:

@@ -57,8 +57,8 @@ The scanner listens on this computer only and uses plain http there. When `certs
   disk, see `docker-compose.yml`). The desktop app keeps them in a folder next to its data folder, named `<data folder>
   Backups` (for example `%LOCALAPPDATA%\GAC Card Scanner Backups` or `~/Library/Application Support/GAC Card Scanner
   Backups`), never inside the installed program. A source install uses `backups/` in the checkout unless
-  `GAC_BACKUP_DIR` is set. Restore (source install, scanner stopped): `scripts/restore_backup.sh <file>`; the desktop
-  app has no restore button yet.
+  `GAC_BACKUP_DIR` is set. Restore (source install, scanner stopped): `scripts/restore_backup.sh <file>`; desktop app:
+  **File > Backups and passwords**, which asks for the restore; the next start does it (`app/recovery.py`).
 - **After a restore:** cards, changes and accounts are as they were at the time of the backup. People deleted on request
   and staff deactivated since then stay that way, but check **Admin > Reviewers** for changed passwords and roles. The
   data from before is kept next to the data folder as `<data folder>.before-restore-<time>`; delete it once the cards
@@ -133,6 +133,7 @@ There is no live connection to MC Trade: the scanner writes an import file, and 
 | `app/export.py`, `app/mctrade_export.py` | CSV and vCard; the MC Trade import file |
 | `app/mctrade_sync.py`, `app/crm_source.py` | Compare cards with the MC Trade contacts file (`data/existing_contacts.csv` is a fake sample) |
 | `app/backup.py`, `app/updates.py` | Nightly backup; the check for a newer version |
+| `app/restore.py`, `app/recovery.py` | Putting a backup back; that and a new admin password for the desktop app's window |
 | `app/static/ui/` | The browser part: plain ES modules, no framework, no build step |
 | `packaging/` | Desktop launcher and installers |
 | `tests/`, `bench/` | Tests, generated cards with their right answers, benchmarks |

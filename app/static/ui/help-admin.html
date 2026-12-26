@@ -37,7 +37,7 @@
   </div>
 </header>
 <main id="main" class="wrap guide" tabindex="-1">
-<p class="draftnote">Pilot help, updated Dec 25, 2026 · version <span data-ver>0.4.15</span>. <a href="/static/ui/GAC-Card-Scanner-Admin-Guide.pdf" target="_blank" rel="noopener">Open the printable PDF</a> · <a href="/static/ui/help.html">← Reviewer Start Here</a></p>
+<p class="draftnote">Pilot help, updated Dec 26, 2026 · version <span data-ver>0.4.15</span>. <a href="/static/ui/GAC-Card-Scanner-Admin-Guide.pdf" target="_blank" rel="noopener">Open the printable PDF</a> · <a href="/static/ui/help.html">← Reviewer Start Here</a></p>
 <h1 id="admin-mc-trade-guide">Admin &amp; MC Trade Guide</h1>
 <p><em>Greater Akron Chamber · Card Scanner · version 0.4.15</em></p>
 <blockquote class="callout">
@@ -60,7 +60,7 @@
 <ol>
 <li>Run <strong>GAC-Card-Scanner-Setup.exe</strong> (Windows) or open the <strong>.dmg</strong> (Mac).</li>
 <li>Open <strong>GAC Card Scanner</strong>. <strong>First-time setup</strong> creates the first admin (on the scanner computer only).</li>
-<li><strong>Admin → Reviewers</strong>: add one account per person.</li>
+<li><strong>Admin → Reviewers</strong>: add one account per person. Create <strong>at least two admins</strong>, so one can reset the other's password.</li>
 </ol>
 <figure><img alt="First-time setup" src="/static/ui/help-img/00_first_time_setup.webp" loading="lazy" /></figure>
 <hr />
@@ -76,7 +76,9 @@
 <li>Automatic every night at 02:30, or about 10 minutes after the scanner starts if the computer was off: leave it open until then. The last 7 are kept.</li>
 <li>A red bar on top of the page means there is a problem with the backups.</li>
 <li>Another disk: start with <code>GAC_BACKUP_DIR=&lt;folder&gt;</code>.</li>
-<li>Restore: stop the scanner, run <code>scripts/restore_backup.sh &lt;file&gt;</code>, type <strong>YES</strong>.</li>
+<li><strong>Put a backup back (Windows or Mac app):</strong> in the menu of the scanner window choose <strong>File → Backups and passwords</strong>. Press <strong>Put back…</strong> next to a backup and confirm. The scanner closes: open it again. With many photos it takes a few minutes before the window appears.</li>
+<li>If the scanner can't start, its message offers the same list.</li>
+<li>Put a backup back (scanner in Docker): the commands are at the top of <code>docker-compose.yml</code>. Scanner started from the source code: close it, run <code>scripts/restore_backup.sh &lt;file&gt;</code> in the scanner folder and type <strong>YES</strong> (on Windows <code>.venv\Scripts\python -m app.backup --restore &lt;file&gt;</code>).</li>
 <li>After a restore, check <strong>Admin → Reviewers</strong>: accounts and passwords are as they were at the time of the backup. Delete the <code>before-restore</code> folder once the cards are checked: it holds contact details.</li>
 </ul>
 </details>
@@ -179,7 +181,9 @@
 <figure><img alt="Reviewers" src="/static/ui/help-img/23_admin_reviewers.webp" loading="lazy" /></figure>
 <ul>
 <li><strong>Reset password</strong> also lifts a lock. <strong>Deactivate</strong> someone who left.</li>
-<li>Locked out of every admin account: <code>python -m app.admin reset-password &lt;username&gt;</code>.</li>
+<li id="locked-out"><strong>No admin can sign in (Windows or Mac app):</strong> on the scanner computer, in the menu of the scanner window, choose <strong>File → Backups and passwords</strong>, then <strong>Reset password…</strong> next to the admin's name. It shows a temporary password. The old one stops working, and the audit log says that it was reset.</li>
+<li>The same with Docker: <code>docker compose exec scanner python -m app.admin reset-password &lt;username&gt;</code>. Started from the source code, in the scanner folder: <code>.venv/bin/python -m app.admin reset-password &lt;username&gt;</code> (on Windows <code>.venv\Scripts\python</code>).</li>
+<li><strong>Admin → Settings</strong> says at the top when a new version of the scanner is available. It never installs anything by itself.</li>
 </ul>
 <hr />
 <h2 id="7-archive-audit-removal">7. Archive, audit, removal</h2>

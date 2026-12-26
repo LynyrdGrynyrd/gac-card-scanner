@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+  <!-- The window "Backups and passwords" of the desktop app, and the message when the scanner can't start (launcher.py,
+     class Recovery). It is not under app/static and has no web address. The part below the message appears only when the
+     window's functions are there: without a native window this page is shown in the browser. -->
+  <head>
+    <meta charset="utf-8" />
+    <title>GAC Card Scanner</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      body {
+        max-width: 44em;
+        margin: 1.5em auto;
+        padding: 0 1.5em;
+      }
+      h1 {
+        font-size: 1.5rem;
+        margin: 0.2em 0 0.5em;
+      }
+      h2 {
+        font-size: 1.2rem;
+        margin: 1.6em 0 0.4em;
+      }
+      #note {
+        white-space: pre-line;
+        border-left: 6px solid #c8641b;
+        padding: 0.2em 1em;
+        margin: 1em 0 1.5em;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin: 0.6em 0;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 0.45em 0.8em 0.45em 0;
+        border-bottom: 1px solid #8886;
+      }
+      .small {
+        font-size: 0.9rem;
+        overflow-wrap: anywhere;
+      }
+      .err {
+        font-weight: 700;
+      }
+      button {
+        font: inherit;
+        padding: 0.35em 0.9em;
+        margin: 0 0.5em 0.3em 0;
+        cursor: pointer;
+      }
+      #pw {
+        font:
+          700 1.4rem ui-monospace,
+          Consolas,
+          monospace;
+        user-select: all;
+      }
+      dialog {
+        max-width: 34em;
+        padding: 1.2em 1.5em;
+        border: 1px solid #888;
+        border-radius: 8px;
+      }
+      dialog::backdrop {
+        background: #0008;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>{{TITLE}}</h1>
+    {{NOTE}}
+    <main id="tools" hidden>
+      <section>
+        <h2>Put back a backup</h2>
+        <p>
+          For lost or damaged cards. The cards, photos and accounts become what they were when the backup was made. What
+          is in the scanner now is kept next to it as a safety copy.
+        </p>
+        <p id="bErr" class="err" role="alert"></p>
+        <table id="bTable" hidden>
+          <thead>
+            <tr>
+              <th>Made</th>
+              <th>Cards</th>
+              <th>Size</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="bRows"></tbody>
+        </table>
+        <p><button type="button" id="other">Choose another file…</button></p>
+        <p class="small">Backup folder: <span id="folder"></span></p>
+      </section>
+      <section id="passwords" hidden>
+        <h2>Reset an admin password</h2>
+        <p>For when no admin can sign in. Everyone else asks an admin. It is written in the audit log.</p>
+        <p id="aErr" class="err" role="alert"></p>
+        <table>
+          <tbody id="aRows"></tbody>
+        </table>
+        <p class="small">Tip: make at least two people admin, so they can help each other.</p>
+      </section>
+    </main>
+    <dialog id="dlg" aria-labelledby="dT">
+      <h2 id="dT" style="margin-top: 0"></h2>
+      <div id="dBody" aria-live="polite"></div>
+      <p id="dBtns" style="margin-bottom: 0">
+        <button type="button" id="yes"></button><button type="button" id="no"></button>
+      </p>
+    </dialog>
+    <script>
+      "use strict";
+      const $ = id => document.getElementById(id);
+      const api = () => window.pywebview && window.pywebview.api;
+      // every text goes in as text, never as HTML: file and people's names come from outside
+      const el = (tag, text, id) => Object.assign(document.createElement(tag), {textContent: text}, id ? {id} : {});
+      const cards = n => (n === 1 ? "1 card" : `${n} cards`);
+      const size = b => (b < 1e6 ? "under 1 MB" : b < 1e9 ? `${Math.round(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`);
+      let working = false;
+      const dlg = $("dlg");
+      dlg.addEventListener("cancel", e => working && e.preventDefault());
+      $("no").onclick = () => dlg.close();
+
+      function show(title, lines, yes, no, onYes) {
+        $("dT").textContent = title;
+        $("dBody").replaceChildren(...lines.map(x => (typeof x === "string" ? el("p", x) : x)));
+        $("yes").textContent = yes || "";
+        $("yes").hidden = !yes;
+        $("no").textContent = no || "";
+        $("no").hidden = !no;
+        $("yes").onclick = onYes;
+        if (!dlg.open) dlg.showModal();
+      }
+      async function run(title, wait, fn) {
+        working = true;
+        show(title, [wait]);
+        let r;
+        try {
+          r = await fn();
+        } catch (e) {
+          r = {error: e.message || String(e)};
+        }
+        working = false;
+        return r;
+      }
+
+      function askRestore(b) {
+        const title = `Put back the backup of ${b.when}?`;
+        show(
+          title,
+          [
+            `The scanner then has the ${cards(b.cards)} of that moment. Cards and changes made after it are not in it. ` +
+              "Accounts and passwords are as they were then, too.",
+            "What is in the scanner now is kept as a safety copy.",
+            el(
+              "b",
+              "The scanner closes now. Open it again: it then puts the backup back. With many photos it takes a few minutes before the window appears.",
+            ),
+          ],
+          "Put it back and close the scanner",
+          "Cancel",
+          async () => {
+            const r = await run(title, "Checking the backup…", () => api().restore(b.path));
+            if (r.error) return show("Nothing was changed", [r.error], "", "Close");
+            working = true; // the window closes by itself
+            show("The scanner closes now", ["Open it again: it then puts the backup back."]);
+          },
+        );
+      }
+      function askReset(a) {
+        const title = `Reset the password of ${a.display}?`;
+        show(
+          title,
+          ["The old password stops working at once, and everyone signed in with it is signed out."],
+          "Reset password",
+          "Cancel",
+          async () => {
+            const r = await run(title, "One moment…", () => api().reset_password(a.username));
+            if (r.error) return show("The password was not reset", [r.error], "", "Close");
+            show(
+              "New password",
+              [
+                `Sign in as ${a.username} with:`,
+                el("p", r.password, "pw"),
+                "Write it down, it is shown only now. The scanner asks for a password of your own after you sign in.",
+              ],
+              "",
+              "Close",
+            );
+          },
+        );
+      }
+      function row(cells, button, label, fn) {
+        const tr = el("tr", "");
+        cells.forEach(c => tr.append(el("td", c)));
+        const td = el("td", button ? "" : label);
+        if (button) {
+          const b = el("button", button);
+          b.type = "button";
+          b.setAttribute("aria-label", label);
+          b.onclick = fn;
+          td.append(b);
+        }
+        tr.append(td);
+        return tr;
+      }
+      async function load() {
+        const failed = e => ({
+          folder: "",
+          backups: [],
+          admins: [],
+          error: `The backups can't be shown: ${e.message || e}`,
+        });
+        const o = await api().overview().catch(failed); // "Choose another file…" is still a way out
+        $("folder").textContent = o.folder;
+        $("bErr").textContent = o.error || (o.backups.length ? "" : "There are no backups in the backup folder.");
+        $("bTable").hidden = !o.backups.length;
+        $("bRows").replaceChildren(
+          ...o.backups.map(b =>
+            row(
+              [b.when, b.cards === null ? "" : String(b.cards), size(b.size)],
+              b.cards ? "Put back…" : "",
+              b.cards ? `Put back the backup of ${b.when}` : b.cards === null ? "Can't be read" : "No cards in it",
+              () => askRestore(b),
+            ),
+          ),
+        );
+        $("passwords").hidden = !o.admins.length && !o.admins_error;
+        $("aErr").textContent = o.admins_error || "";
+        $("aRows").replaceChildren(
+          ...o.admins.map(a =>
+            row([a.display, a.username], "Reset password…", `Reset the password of ${a.display}`, () => askReset(a)),
+          ),
+        );
+        $("tools").hidden = false;
+      }
+      $("other").onclick = async () => {
+        const b = await api().choose_file();
+        if (!b) return;
+        if (b.cards) askRestore(b);
+        else
+          show(
+            "This file can't be put back",
+            [b.cards === null ? "It is not a scanner backup, or it is damaged." : "This backup has no cards in it."],
+            "",
+            "Close",
+          );
+      };
+      // the functions are added by the window a moment after the page has loaded
+      const waiting = setInterval(() => {
+        if (!api() || !api().overview) return;
+        clearInterval(waiting);
+        load();
+      }, 100);
+    </script>
+  </body>
+</html>

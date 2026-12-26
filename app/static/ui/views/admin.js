@@ -146,6 +146,23 @@ async function loadAdmin() {
         w.innerHTML = msgs.join("<br>");
       })
       .catch(() => {});
+    // 2026-12: the scanner looked for new versions and told nobody
+    call("/api/update")
+      .then(u => {
+        const mine = `Version ${esc(u.current)}. `;
+        $("#sVersion").innerHTML = u.update_available
+          ? `${mine}<b>Version ${esc(u.latest.replace(/^v/, ""))} is available.</b> ` +
+            (u.url
+              ? `<a href="${esc(u.url)}" target="_blank" rel="noopener noreferrer">What's new &amp; download</a>`
+              : "")
+          : mine +
+            (!u.enabled
+              ? "The check for new versions is off."
+              : u.checked
+                ? "This is the newest version."
+                : "Not checked yet whether there is a newer one.");
+      })
+      .catch(() => {});
     // a request that fails says so: "Checking…" stayed for good, and the AI line stayed empty
     const notLoaded = el => () => ($(el).textContent = "Couldn't check this now. Reload the page to try again.");
     let tplNone = false; // manager r8 L-r8-1: with no earlier file, the button removes the (first) template

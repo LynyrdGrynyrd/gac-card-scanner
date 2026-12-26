@@ -193,6 +193,13 @@
 - New: one command measures how well the scanner reads your own cards (`bench/score_my_cards.py`, steps in `bench/README.md`). It prints totals only, for the batch you choose. The photos and names stay on your computer, and a card you deleted from the app is removed from the test folder at the next run.
 - The accuracy scripts no longer write details of real cards to the computer's shared temporary folder.
 
+### Restore and lost password in the installed app
+- **Put a backup back from the Windows or Mac app.** **File → Backups and passwords** lists the backups with date, number of cards and size, and can also use a file from another drive. Choose one, let the scanner close, and open it again. The data you had is kept next to it as a safety copy. Before, the installed app made backups but had no way to put one back.
+- **No admin can sign in?** On the scanner computer, **File → Backups and passwords → Reset password…** gives an admin a temporary password. The old one stops working, everyone signed in with it is signed out, and the audit log says it was reset. This works only in the app on that computer, not over the network.
+- If the scanner can't start, for example because its database is damaged, the message now offers the backups too.
+- **Admin → Settings** says when a new version is available, with a link to it. The scanner looks when it starts and once a day (it looked only at the start, and showed the result nowhere). It never installs anything, and you can still turn the check off.
+- The help pages and guides give the steps for a restore and for a lockout for each kind of installation (Windows and Mac app, Docker, source code), and ask you to create at least two admins.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

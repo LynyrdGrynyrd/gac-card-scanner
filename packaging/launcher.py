@@ -6,7 +6,7 @@ Data: %LOCALAPPDATA%\\GAC Card Scanner (Windows), ~/Library/Application Support/
   --headless   no window (CI smoke tests); stops on SIGTERM/Ctrl+C
   --port N     fixed port instead of a random free one"""
 
-import argparse, base64, contextlib, html, json, mimetypes, os, pathlib, secrets, socket, sys, threading, time, urllib.request, webbrowser
+import argparse, base64, contextlib, html, json, mimetypes, os, pathlib, secrets, socket, sqlite3, sys, threading, time, urllib.request, webbrowser
 
 APP = "GAC Card Scanner"
 if not getattr(sys, "frozen", False):
@@ -113,25 +113,23 @@ def _watch_start(app):
     return problem
 
 
-def _show_problem(problem, d):
+def _show_problem(problem, d, restored=None):
     """Say in a window why the scanner did not start. It used to wait 30 seconds and open the page of a server that was
-    gone."""
+    gone. The same window offers the backups: they are the way out of a damaged database."""
     why = str(problem[0]) or repr(problem[0]) if problem else "The reason is in the file app.log."
-    page = (
-        '<!doctype html><meta charset="utf-8"><title>GAC Card Scanner</title>'
-        '<body style="font:16px/1.5 system-ui,sans-serif;max-width:38em;margin:2em auto;padding:0 1.5em">'
-        f"<h1>The scanner could not start</h1><p>{html.escape(why)}</p>"
-        f"<p>If you need help, send the file <b>app.log</b> from this folder: {html.escape(d)}</p>"
-    )
+    if restored:  # a restore just before this: its result would be lost
+        why = f"{restored['message']}\n\n{why}"
+    text = f"{why}\n\nIf you need help, send the file app.log from this folder: {d}"
+    rec = Recovery(d, started=False)
     try:
         import webview
 
-        webview.create_window(APP, html=page, width=760, height=460, text_select=True)
+        rec.open("The scanner could not start", text)
         webview.start()
     except Exception as e:  # no webview runtime: the default browser
         print("Native window unavailable:", repr(e), flush=True)
         p = pathlib.Path(d, "start-problem.html")
-        p.write_text(page, encoding="utf-8")
+        p.write_text(rec.page("The scanner could not start", text), encoding="utf-8")
         webbrowser.open(p.absolute().as_uri())
     return 3
 
@@ -201,6 +199,98 @@ class Api:
         _open_folder(self.d)
 
 
+class Recovery:
+    """The window "Backups and passwords" (recovery.html; the work is done by app/recovery.py). It gets the functions named
+    in FOR_WINDOW, one by one as in open_window. The scanner's own page gets none of them, and they have no web address: a
+    password can be reset at this computer only."""
+
+    FOR_WINDOW = ("overview", "choose_file", "restore", "reset_password")
+    CLOSE_AFTER = 4  # seconds to read that the scanner closes now
+
+    def __init__(self, d, started=True):
+        self.d, self.started, self.win, self.main = d, started, None, None
+        self._lock = threading.Lock()
+
+    def page(self, title, note=""):
+        with open(os.path.join(base_dir(), "packaging", "recovery.html"), encoding="utf-8") as f:
+            t = f.read()
+        note = f'<p id="note">{html.escape(note)}</p>' if note else ""
+        return t.replace("{{TITLE}}", html.escape(title)).replace("{{NOTE}}", note)
+
+    def open(self, title="Backups and passwords", note=""):
+        import webview
+
+        with self._lock:  # a double click in the menu
+            if self.win:
+                self.win.restore()
+                self.win.show()
+                return
+            self.win = webview.create_window(
+                APP, html=self.page(title, note), width=820, height=680, min_size=(560, 400), text_select=True
+            )
+            self.win.events.closed += self._closed
+            self.win.expose(*(getattr(self, n) for n in self.FOR_WINDOW))
+
+    def _closed(self):
+        self.win = None
+
+    def close(self):
+        if self.win:
+            self.win.destroy()
+
+    def close_scanner(self):
+        """The main window takes this one with it (see main)."""
+        if self.main:
+            self.main.destroy()
+        else:
+            self.close()
+
+    def overview(self):
+        from app import backup, recovery
+
+        r = {"folder": backup.backup_dir(), "backups": [], "error": "", "admins": [], "admins_error": ""}
+        if not os.path.isdir(r["folder"]):  # not "no backups": after a loss that reads as if all of them are gone
+            r["error"] = (
+                "There is no backup folder yet, or its drive is not connected. If the backups are on a USB or network "
+                "drive, connect it and open this window again."
+            )
+        try:
+            r["backups"] = recovery.backups()
+        except OSError as e:
+            r["error"] = f"The backup folder can't be opened: {e.strerror or e}."
+        if self.started:  # else the database may be damaged, or in the middle of a restore: leave it alone
+            try:
+                r["admins"] = recovery.admins()
+            except sqlite3.Error as e:  # damaged in one place: the scanner starts, and the way out is a backup
+                r["admins_error"] = f"The accounts can't be read ({e}). If this stays so, put back a backup."
+        return r
+
+    def choose_file(self):
+        from app import backup, recovery
+
+        r = self.win.create_file_dialog(_dlg("OPEN"), directory=backup.backup_dir(), file_types=("Backups (*.tgz)",))
+        return recovery.backup_file(r if isinstance(r, str) else r[0]) if r else None
+
+    def restore(self, path):
+        from app import recovery, restore
+
+        try:
+            recovery.request_restore(path, self.d)
+        except (restore.RestoreError, OSError) as e:
+            return {"error": str(e)}
+        print("Restore asked for at the next start:", path, flush=True)
+        threading.Timer(self.CLOSE_AFTER, self.close_scanner).start()
+        return {"ok": True}
+
+    def reset_password(self, username):
+        from app import recovery
+
+        try:
+            return {"password": recovery.reset_password(username)}
+        except ValueError as e:
+            return {"error": str(e)}
+
+
 def collect_folder(root, max_files=PICK_MAX_FILES, max_file=PICK_MAX_FILE, max_total=PICK_MAX_TOTAL):
     """Photos/PDFs under root (recursive, hidden files and folders skipped) as [{name, type, b64}] for the page.
     audit 2026-10: everything is base64'd in memory, so files over max_file are skipped (counted in "skipped_big") and the
@@ -265,6 +355,11 @@ def main(argv=None):
     _log_to_file(d)
     if not args.headless and _ping_existing(d):
         return 0
+    from app import recovery
+
+    restored = recovery.apply_request(d)  # before app.main: nothing may have opened the database yet
+    if restored:
+        print("restored:" if restored["ok"] else "NOT restored:", restored["message"], flush=True)
     port = args.port or free_port()
     token = secrets.token_hex(16)
     url = f"http://127.0.0.1:{port}/ui"
@@ -331,7 +426,7 @@ def main(argv=None):
         if server.started:
             break
         if not t.is_alive():
-            return _show_problem(problem, d)
+            return _show_problem(problem, d, restored)
         time.sleep(0.05)
     with open(_instance_file(d), "w") as fh:
         json.dump({"port": port, "token": token, "pid": os.getpid()}, fh)
@@ -339,12 +434,15 @@ def main(argv=None):
         import webview
         from webview.menu import Menu, MenuAction, MenuSeparator
 
+        rec = Recovery(d)
         menu = [
             Menu(
                 "File",
                 [
                     MenuAction("Open in browser", api.open_in_browser),
                     MenuAction("Open data folder", api.open_data_folder),
+                    MenuSeparator(),
+                    MenuAction("Backups and passwords", rec.open),
                     MenuSeparator(),
                     MenuAction("Quit", lambda: api.win and api.win.destroy()),
                 ],
@@ -353,7 +451,11 @@ def main(argv=None):
         # pywebview cancels every download unless ALLOW_DOWNLOADS is set (edgechromium on_download_starting, cocoa, qt):
         # with it, a download the page can't route through desktop.js still gets a native Save dialog instead of vanishing
         webview.settings["ALLOW_DOWNLOADS"] = True
-        open_window(webview, api, url).events.closed += stop_all
+        rec.main = open_window(webview, api, url)
+        rec.main.events.closed += stop_all
+        rec.main.events.closed += rec.close  # a window left open would keep the app running without its server
+        if restored:
+            rec.open("The backup is back" if restored["ok"] else "The backup was not put back", restored["message"])
         webview.start(
             menu=menu,
             icon=os.path.join(base_dir(), "packaging", "icon.png"),

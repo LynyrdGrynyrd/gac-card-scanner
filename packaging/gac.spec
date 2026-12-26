@@ -12,6 +12,7 @@ datas = [(os.path.join(ROOT, "app", "static"), "app/static"),
          (os.path.join(ROOT, "mctrade-dryrun", "dryrun.py"), "mctrade-dryrun"),
          (os.path.join(ROOT, "VERSION"), "."),
          (os.path.join(ROOT, "packaging", "icon.png"), "packaging"),
+         (os.path.join(ROOT, "packaging", "recovery.html"), "packaging"),
          (os.path.join(ROOT, "LICENSE"), "."), (os.path.join(ROOT, "THIRD-PARTY-NOTICES.md"), ".")]
 datas += licence_files()   # licenses/<package>/: the licence texts that BSD, MIT and Apache want in every copy (THIRD-PARTY-NOTICES.md)
 if os.path.isfile(os.path.join(ROOT, "COMMIT")):   # written by the release workflow; app/updates.py reads it (no .git in a bundle)

@@ -4,9 +4,10 @@ Do these steps, in order, before the first real event. Tick each one off and not
 
 ## 1. Logins: one per person
 - [ ] In **Admin → Reviewers → Add a reviewer**, create an account for each staff member who scans or reviews cards. Use their real name and initials, because the initials are what the audit log and exports record. Give each person a temporary password; they are asked to change it when they first sign in.
+- [ ] Create **at least two admins**, so one can reset the other's password.
 - [ ] Make only the people who manage settings, templates, contacts and backups **Admin**. Everyone else is a **Reviewer** and works with their own batches.
 - [ ] **Deactivate** every shared test login (the list marks accounts whose name starts with `qa-`). Their past actions stay in the audit log.
-- [ ] If someone forgets their password, use **Admin → Reviewers → Reset password**. This sets a temporary password, signs them out everywhere and lifts the wrong-password lock. (A command-line reset is also available: `python -m app.admin reset-password <username>`.)
+- [ ] If someone forgets their password, use **Admin → Reviewers → Reset password**. This sets a temporary password, signs them out everywhere and lifts the wrong-password lock. If no admin can sign in: **File → Backups and passwords** in the Windows or Mac app, on the scanner computer. With Docker or from the source code: the command under "Locked out" in DATA-TEAM-GUIDE.md.
 - [ ] When someone leaves, **Deactivate** their account the same day.
 
 ## 2. Remove test data
@@ -20,7 +21,8 @@ Do these steps, in order, before the first real event. Tick each one off and not
 - [ ] Do you start it from the source code (`start.bat` or `start.command`)? Then the start window must say **Listening on this computer only**. If it says that the whole scanner is reachable from the network, remove the setting `GAC_HOST` and start the scanner again.
 - [ ] Phones use **Scan cards → More → Scan with phone**. This opens only the phone's upload page, for 15 minutes at a time. If you don't want it, switch it off: **Admin → Settings → Allow "Scan with phone"**.
 - [ ] Put the backups on another disk, such as a USB drive or network share: set `GAC_BACKUP_DIR` to that folder. **Admin → Settings** warns while they are on the same computer. Without it they are in a folder next to the data folder (desktop app), in the `gac-backups` volume (Docker) or in `backups/` (source install).
-- [ ] Decide on the update check: **Admin → Settings → Advanced → Check for new versions at startup**. It only looks; it never installs anything.
+- [ ] Know the way back: **File → Backups and passwords** in the Windows or Mac app lists the backups and puts one back. The admin Help (section 2, **More: backups**) has the steps for Docker and the source code.
+- [ ] Decide on the update check: **Admin → Settings → Advanced → Check for new versions once a day**. It only looks; it never installs anything. **Admin → Settings** says when there is a new version.
 - [ ] Decide on the **AI check** (optional; scanning, review and export work without it). In the desktop app an admin opens **Admin → Settings → AI check → Download AI helper (3 GB)**, then **Start AI helper**. The badge at the top must say **AI check: on** or **AI check: off**, as you intended.
 
 ## 4. MC Trade
