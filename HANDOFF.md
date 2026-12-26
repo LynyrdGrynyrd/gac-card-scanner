@@ -84,7 +84,7 @@ Staff get the desktop installers from GitHub Releases (`.github/workflows/releas
 
 ## Known limits / next steps
 1. **Not hardened for the internet.** Intended for one office computer / office Wi-Fi. No rate limiting beyond login lockout (CSP, Origin check + CSRF token and body limits exist; see the audit round below and docs/AUDIT-2026-10-15.md). Put it behind proper HTTPS + SSO before wider use.
-2. **Single process.** Uploads waiting to be read persist in `data/inbox/` and are re-queued after a restart, but the job list itself is in memory. SQLite (WAL mode) is fine for a few users; move to Postgres for more.
+2. **Single process.** Uploads waiting to be read persist in `data/inbox/` and are read after a restart, but the job list itself is in memory. SQLite (WAL mode) is fine for a few users; move to Postgres for more.
 3. **Duplicate check vs MC Trade uses a sample CSV.** Replace `data/existing_contacts.csv` with an MC Trade export, or implement the read-only API search (RESEARCH.md §2, `mctrade_sync.py`).
 4. **Excel column names are unverified** against GAC's Import Profiles template. Save the real template as `data/mctrade_template.xlsx` and its header row is used exactly. Non-template data goes to the companion `…-extra-columns.csv`.
 5. **Accuracy:** ~85% field accuracy rules-only on 26 real cards, ~93% with the AI double-check (Qwen3-VL-4B, Apache-2.0: 241–242/260 = 92.7–93.1%; see ITERATIONS.md iteration 10 and OSS-SURVEY.md) (synthetic cards 97–100%) (ITERATIONS.md). Human review stays mandatory.
@@ -113,7 +113,11 @@ Staff get the desktop installers from GitHub Releases (`.github/workflows/releas
 ## Audit round (2026-10-13): what changed
 Reports: `audits/*.md` (SECURITY, ACCESSIBILITY, PRIVACY, CODE-QUALITY, ACCURACY-PHASE6) and `qa/ROUND2-FIXES.md` are not in the public repo; see `PRIVACY-NOTE.md` and `audits/scripts/`.
 - Security: CSP and security headers, Origin-based CSRF check, 26 MB body limit, decompression-bomb and format-spoof guards, safe `?next=`, other sessions revoked on password change, `/docs` off.
-- Reliability: uploads persist in `data/inbox/` and are re-queued after a crash or restart; job results in `data/jobs_done/` (24 h); AI checks in flight are re-queued.
+- Reliability: every accepted upload waits as files in `data/inbox/` (`<job>.bin`/`.pdf`/`.back` = what was sent, `.json` = how to read it, `.reading` = being read now, `.failed` = couldn't be read, kept 24 h for "Try again": `POST /api/jobs/{id}/retry`, on the phone page `POST /m/api/jobs/{id}/retry`; "Delete permanently" removes the kept copy and the card's own unfinished upload too) until it is a card; job results in `data/jobs_done/` (24 h). `card_meta.job_id` (unique) = the upload a card came from, written in the same transaction as the card, so an upload read twice makes one card.
+  - Normal stop (`ui.stop_reading`, from the lifespan and from the launcher's `stop_all`): the read in progress is ended and goes back in line; a PDF goes on with the next page. A reader child that was signalled from outside (Ctrl+C, systemd, shutdown) is run once more, so the file is not blamed for it. Crash: the file being read is read again, and set aside after `MAX_CRASHES` (3).
+  - People take turns in the reading line and, page by page, in the PDF line (`ui._ReadLine`).
+  - The background workers belong to the process that holds `data/.workers.lock`; a reopened app asks for the lock every 3 s until the closing one is gone.
+  - AI checks that were waiting or running go back in line at the start and wait until the model has loaded (`ui._ai_ready`).
 - Privacy: admin "Delete permanently" (`POST /api/admin/cards/{id}/delete`, secure_delete + VACUUM); undo snapshots cleared after 2 days; orphan photos purged.
 - New modules and endpoints: `app/consistency.py`; `/api/validate`, `/api/cards/{id}/ai-decide`, `/api/cards/{id}/back`; settings `corrections_enabled`; env `VLM_TIMEOUT` (now 240 s), `CORRECTIONS_DIR`, `CONSISTENCY`.
 - Tests: `tests/unit/` (pytest; all data goes to a temporary folder, see conftest.py), `audits/scripts/*` (security probe, axe, load/crash, retention), and the pilot-only `qa/e2e_r2.py` / `qa/e2e_ui.py` (not public; `qa/e2e_ui.py` honours `GAC_BASE`).

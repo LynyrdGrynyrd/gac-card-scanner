@@ -66,7 +66,8 @@ def _hard_delete(cid, user):
     c = store.get(cid)
     if not c:
         raise HTTPException(404, "Card not found")
-    photos = [c.get("image"), U.meta(cid).get("back_image")]
+    m = U.meta(cid)
+    photos = [c.get("image"), m.get("back_image")]
     if os.path.isdir(U.CORR):
         for fn in os.listdir(U.CORR):
             if fn.startswith(f"card{cid}_"):
@@ -215,6 +216,8 @@ def _hard_delete(cid, user):
                 None,
             ),
         )
+    if m.get("job_id"):
+        U.drop_upload(m["job_id"])
     _add_tombstone(cid, c.get("created"))
     exporting.forget_people()
     for ph in photos:
@@ -231,6 +234,7 @@ def _hard_delete(cid, user):
         print("VACUUM after delete skipped:", e, flush=True)
     finally:
         x0.close()
+    U.drop_failed(m.get("sha256"), m.get("job_id"))
     for fn in os.listdir(U.DONE):  # job records (they hold the original file name)
         p_ = os.path.join(U.DONE, fn)
         try:
@@ -241,7 +245,11 @@ def _hard_delete(cid, user):
         except Exception:
             pass
     with U.JLOCK:
-        for jid in [k for k, j in U.JOBS.items() if (j.get("card") or {}).get("id") == cid]:
+        for jid in [
+            k
+            for k, j in U.JOBS.items()
+            if cid in (j.get("card_id"), (j.get("card") or {}).get("id")) and k != m.get("job_id")
+        ]:
             U.JOBS.pop(jid, None)
     U.AI_WAIT.pop(cid, None)
     return {
@@ -495,10 +503,11 @@ def _retention_loop():
             purge()
         except Exception as e:
             print("retention error:", e)
-        try:
-            prune_memory()
-        except Exception as e:
-            print("memory prune error:", e)
+        for tidy in (prune_memory, U.prune_inbox):
+            try:
+                tidy()
+            except Exception as e:
+                print("clean-up error:", e)
         time.sleep(3600)
 
 

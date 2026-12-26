@@ -3,11 +3,11 @@ so every path goes through the same checks). /api/scan contract untouched.
 UI state (batches, hashes, archive, audit history, duplicate decisions, undo snapshots, exports, field sources)
 lives in extra tables in the same SQLite DB so store.py stays unchanged."""
 
-import asyncio, copy, io, os, re, json, time, uuid, hashlib, datetime, threading
+import asyncio, collections, copy, heapq, io, os, re, json, sqlite3, time, uuid, hashlib, datetime, threading
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Body, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import Response, JSONResponse
-from . import store, mctrade_sync, auth, crm_source, demo
+from . import store, mctrade_sync, auth, crm_source, demo, reader
 
 
 def _scope_guard(request: Request):
@@ -306,6 +306,7 @@ META_COLS = [
     "kept_apart",
     "ai_rejected",
     "needs_admin",
+    "job_id",
 ]
 
 
@@ -333,8 +334,10 @@ def _init_ui(c):
         ("kept_apart", "TEXT"),
         ("ai_rejected", "TEXT"),
         ("needs_admin", "TEXT"),
+        ("job_id", "TEXT"),  # the upload this card came from, see _job_card
     ):
         _add_column(c, "card_meta", col, typ)
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_meta_job ON card_meta(job_id)")  # one upload = at most one card
     c.execute("""CREATE TABLE IF NOT EXISTS card_history(id INTEGER PRIMARY KEY, card_id INTEGER, ts REAL, reviewer TEXT,
       action TEXT, from_status TEXT, to_status TEXT, detail TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS actions(id INTEGER PRIMARY KEY, ts REAL, user_id INTEGER, username TEXT, label TEXT,
@@ -2152,7 +2155,39 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
 
 # ---------------------------------------------------------------- async scan jobs
 SCAN_WORKERS = max(1, int(os.environ.get("SCAN_WORKERS", "1")))
-POOL = ThreadPoolExecutor(max_workers=SCAN_WORKERS)
+
+
+def _person(j):
+    """Whose upload this is: the user number (initials only for an upload stored by an older version)."""
+    return j.get("who") if j.get("uid") is None else j["uid"]
+
+
+class _ReadLine(ThreadPoolExecutor):
+    """The reading line. People with photos waiting take turns, each person's photos in the order they came, so one large
+    PDF no longer keeps everybody else waiting until its last card is read (audit 2026-10 C5; same idea as the AI line)."""
+
+    def __init__(self, n):
+        super().__init__(max_workers=n)
+        self._line, self._turn, self._n, self._line_lock = [], {}, 0, threading.Lock()
+
+    def submit(self, fn, jid, data, **kw):
+        with self._line_lock:
+            if not self._line:
+                self._turn.clear()  # nobody is waiting: earlier turns no longer count
+            who = _person(kw)
+            # someone who joins later starts at the current turn, not at turn 1
+            self._turn[who] = t = max(self._turn.get(who, 0), self._line[0][0] - 1 if self._line else 0) + 1
+            self._n += 1
+            heapq.heappush(self._line, (t, self._n, fn, jid, data, kw))
+        return super().submit(self._next)
+
+    def _next(self):
+        with self._line_lock:
+            _, _, fn, jid, data, kw = heapq.heappop(self._line)
+        return fn(jid, data, **kw)
+
+
+POOL = _ReadLine(SCAN_WORKERS)
 # Caps how many photos are read (OCR) at the same time across ALL entry points (the /ui job pool, /api/scan, back-of-card),
 # so a burst of uploads queues instead of multiplying RAM use.
 SCAN_SEM = threading.BoundedSemaphore(SCAN_WORKERS)
@@ -2160,7 +2195,7 @@ OCR_CHILD = os.environ.get("OCR_CHILD", "1") == "1"  # round 21 (skeptic r20 M1)
 
 
 def scan_limited(*a, **k):
-    from . import pipeline, reader
+    from . import pipeline
 
     with SCAN_SEM:
         if OCR_CHILD and not k.get("use_vlm") and isinstance(a[0], (bytes, bytearray)):
@@ -2176,9 +2211,10 @@ def scan_limited(*a, **k):
 
 def _calm_read_error(ex):
     """Round 22: never show exception class names (e.g. 'ReaderError') to the user."""
-    from . import reader
-
     print("read error:", type(ex).__name__, str(ex)[:200], flush=True)
+    # the card was read, but saving it failed (busy database, full disk)
+    if isinstance(ex, (sqlite3.OperationalError, OSError)) and not isinstance(ex, FileNotFoundError):
+        return "Couldn't save this card: the computer is busy or its disk is full. Nothing is wrong with the photo: try again."
     if isinstance(ex, reader.ReaderError) and str(ex) and str(ex) != reader.CALM:
         return str(ex)
     return "Couldn't read this page. Try again, or use a photo or a smaller PDF."
@@ -2209,7 +2245,7 @@ def wait_for_memory(jid=None, max_s=None):
 
     t0 = time.time()
     while mem_free_mb() < MEM_MIN_MB:
-        if max_s is not None and time.time() - t0 >= max_s:
+        if reader.STOPPING.is_set() or (max_s is not None and time.time() - t0 >= max_s):
             return False
         if reader.SWAPS:
             if time.time() - t0 >= MEM_SWAP_WAIT_S:
@@ -2226,7 +2262,7 @@ def wait_for_memory(jid=None, max_s=None):
                     j["waiting_memory_msg"] = (
                         "Still waiting for free memory. Nothing is lost: this starts by itself, or Cancel it."
                     )
-        time.sleep(2)
+        reader.STOPPING.wait(2)
     if jid:
         with JLOCK:
             j = JOBS.get(jid) or {}
@@ -2269,8 +2305,6 @@ DEAD_JOBS: set = set()
 def reset_jobs():
     """Public demo wipe: every job (queued, reading, finished) belongs to the old generation. Running readers are stopped,
     queued work is cancelled, finished results lose their card data, and the AI queue is emptied."""
-    from . import reader
-
     with JLOCK:
         for jid, j in JOBS.items():
             DEAD_JOBS.add(jid)
@@ -2347,13 +2381,18 @@ class _Cancelled(Exception):
     pass
 
 
-def ingest(data, engine, ext, jid=None, meta_kw=None):
-    """Image -> card using the shared pipeline (QR/vCard decode + OCR + parser). Returns (card_id, field_sources)."""
+def _job_card(jid):
+    """The card this upload already made, if any. The upload's number is saved with the card, in one step and only once, so an
+    upload that is read again (after a crash, or by a second copy of the app) can't make a second card."""
+    r = db().execute("SELECT card_id FROM card_meta WHERE job_id=?", (jid,)).fetchone()
+    return r[0] if r else None
+
+
+def ingest(data, engine, ext, jid=None, meta_kw=None, who=None, detail=None):
+    """Image -> card using the shared pipeline (QR/vCard decode + OCR + parser). Returns (card_id, field_sources).
+    who, detail: the card's 'scanned' history line, saved together with the card."""
     from . import qr
 
-    name = uuid.uuid4().hex + ext
-    with open(os.path.join(UP, name), "wb") as fh:
-        fh.write(data)
     r = scan_limited(
         data,
         None if engine in (None, "", "auto", "standard", "tesseract") else engine,
@@ -2371,86 +2410,148 @@ def ingest(data, engine, ext, jid=None, meta_kw=None):
     for k in QR_KEYS:
         if f.get(k):
             src[k] = "qr" if qrv and qrv.get(k) and qrv.get(k) == f.get(k) else "ocr"
-    # round 22 (newcomer r21 HIGH): Cancel is atomic. The card is created (with its batch) under JLOCK only if the job was
-    # not cancelled meanwhile; Cancel takes the same lock and can no longer stop a job that already has a card.
+    # round 22 (newcomer r21 HIGH): Cancel is atomic: a job cancelled up to here makes no card; from here on ("saving") Cancel
+    # leaves it alone. The database is written outside JLOCK (audit 2026-10 C6): while it is busy (up to 30 s) the upload
+    # list, new uploads and Cancel used to wait too.
     with JLOCK:
         if jid and (jid in DEAD_JOBS or (JOBS.get(jid) or {}).get("state") == "cancelled"):
-            try:
-                os.remove(os.path.join(UP, name))
-            except OSError:
-                pass
             raise _Cancelled()
-        cid = store.add(r["engine"], r["text"], f, name)
-        if meta_kw:
-            set_meta(cid, **meta_kw)
+        if jid and jid in JOBS:
+            JOBS[jid]["saving"] = True
+    # the photo is stored only now, and goes again if no card comes of it: a cancelled or failed read used to leave it in
+    # uploads/, where nobody could see or delete it. An upload read again after a crash writes the same file again
+    name = (hashlib.sha256(f"photo {jid}".encode()).hexdigest()[:32] if jid else uuid.uuid4().hex) + ext
+    path = os.path.join(UP, name)
+    try:
+        with open(path, "wb") as fh:
+            fh.write(data)
+        with WRITE_LOCK, store.tx():  # the card, its batch, its upload number and its history line: all or nothing
+            if jid and jid in DEAD_JOBS:
+                raise _Cancelled()  # the public demo was wiped meanwhile
+            cid = store.add(r["engine"], r["text"], f, name)
+            set_meta(cid, field_sources=json.dumps(src), **(meta_kw or {}), **({"job_id": jid} if jid else {}))
+            if who:
+                log(cid, who, "scanned", None, "pending", (detail or {}) | {"qr": "qr" in src.values()})
+    except BaseException:
+        try:
+            if not (jid and _job_card(jid)):  # never the photo of a card that is there
+                os.remove(path)
+        except (OSError, sqlite3.Error):
+            pass
+        with JLOCK:
+            if jid and jid in JOBS:
+                JOBS[jid]["saving"] = False
+        raise
+    with JLOCK:
         if jid and jid in JOBS:
             JOBS[jid]["card_id"] = cid
     return cid, src
 
 
-def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False):  # noqa: PLR0913
+def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False, uid=None):  # noqa: PLR0913
     _trim_mem()
     wait_for_memory(jid)
     with JLOCK:
-        if (JOBS.get(jid) or {}).get("state") != "queued":
-            return  # round 19: cancelled while waiting in line
+        # round 19: cancelled while waiting in line; or the app is closing (the file stays in the inbox for the next start)
+        if reader.STOPPING.is_set() or (JOBS.get(jid) or {}).get("state") != "queued":
+            return
         JOBS[jid]["state"] = "reading"
         JOBS[jid]["started"] = time.time()
     final = None
     try:
-        if data is None:  # queued jobs keep only a file on disk, not the photo bytes in memory
-            with open(os.path.join(INBOX, jid + ".bin"), "rb") as fh:
-                data = fh.read()
-        open(os.path.join(INBOX, jid + ".reading"), "w").close()  # round 20 poison guard: a crash now -> not re-queued
-        cid, src = ingest(
-            data, engine, ext, jid=jid, meta_kw={"batch": batch, "batch_label": label, "filename": fname, "sha256": sha}
-        )
-        data = None
-        set_meta(cid, field_sources=json.dumps(src))
-        log(cid, who, "scanned", None, "pending", {"file": fname, "batch": label, "qr": "qr" in src.values()})
-        bp = os.path.join(INBOX, jid + ".back")
-        if os.path.isfile(bp):  # phone mode: front + back sent together
-            with open(bp, "rb") as fh:
-                bdata = fh.read()
-            if not _check_image(bdata):
-                r = attach_back(cid, bdata, ".jpg", who, confirm_other_person=False)
-                if isinstance(r, tuple):
-                    log(cid, who, "back_skipped", detail={"why": r[0].get("error", "")[:200]})
-        if skip_ai:
-            set_meta(
-                cid, ai_status="skipped", ai_detail=json.dumps({"note": f"AI check skipped at scan by {who} (Skip AI)"})
-            )
-        else:
-            maybe_ai_check(cid)
+        open(_inbox(jid, ".reading"), "w").close()  # still there at the next start = the app crashed on it
+        cid = _job_card(jid)  # already there: the app stopped after saving the card, so only the rest is left to do
+        if cid is None:
+            if data is None:  # queued jobs keep only a file on disk, not the photo bytes in memory
+                with open(_inbox(jid, ".bin"), "rb") as fh:
+                    data = fh.read()
+            cid = ingest(
+                data,
+                engine,
+                ext,
+                jid=jid,
+                meta_kw={"batch": batch, "batch_label": label, "filename": fname, "sha256": sha},
+                who=who,
+                detail={"file": fname, "batch": label},
+            )[0]
+            data = None
+        with JLOCK:
+            JOBS[jid]["card_id"] = cid
+        bp = _inbox(jid, ".back")
+        if os.path.isfile(bp) and not meta(cid).get("back_image"):  # phone mode: front + back sent together
+            _run_back(cid, bp, who)
+        if not store.get(cid):
+            raise _Cancelled()  # deleted permanently meanwhile (drop_upload): nothing of it is kept or tried again
+        if not meta(cid).get("ai_status"):
+            if skip_ai:
+                set_meta(
+                    cid,
+                    ai_status="skipped",
+                    ai_detail=json.dumps({"note": f"AI check skipped at scan by {who} (Skip AI)"}),
+                )
+            else:
+                maybe_ai_check(cid)
         cards, metas = _active()
         e = enrich(store.get(cid), cards, metas)
-        final = {"state": "done", "card": e, "finished": time.time()}
+        final = {"state": "done", "card": e, "card_id": cid, "finished": time.time()}
     except Exception as ex:
+        final = _run_failed(jid, ex)
+    if final is None:  # the app is closing: the photo was not read, so it waits in line for the next start
+        _inbox_clear(jid, (".reading",))
         with JLOCK:
-            stopped = (JOBS.get(jid) or {}).get("state") == "cancelled" or isinstance(ex, _Cancelled)
-        final = (
-            {"state": "cancelled", "finished": time.time()}
-            if stopped
-            else {"state": "error", "error": _calm_read_error(ex), "finished": time.time()}
-        )
-    finally:
-        # the final state is published only after the done record is written and the inbox files (.reading included) are
-        # gone, so nobody polling the job sees "done" while the reader still owns its files (flaky on Windows CI)
-        with JLOCK:
-            j = dict(JOBS.get(jid) or {}) | (final or {})
-        try:
-            with open(os.path.join(DONE, jid + ".json"), "w") as fh:
-                json.dump(
-                    {k: j.get(k) for k in ("id", "state", "file", "batch", "error", "created", "started", "finished")}
-                    | {"card_id": (j.get("card") or {}).get("id")},
-                    fh,
-                )
-        except Exception:
-            pass
+            JOBS[jid]["state"] = "queued"
+        return
+    # the final state is published only after the done record is written and the inbox files (.reading included) are
+    # gone, so nobody polling the job sees "done" while the reader still owns its files (flaky on Windows CI)
+    with JLOCK:
+        j = dict(JOBS.get(jid) or {}) | final
+    _done_record(jid, j)
+    if final["state"] == "error":
+        _keep_failed(jid)
+    else:
         _inbox_clear(jid)
-        if final:
-            with JLOCK:
-                JOBS[jid] |= final
+    with JLOCK:
+        if JOBS[jid]["state"] == "cancelled":  # also in the last moment: no details of a deleted card in the list
+            final = {"state": "cancelled", "finished": time.time()}
+        JOBS[jid] |= final
+
+
+def _run_back(cid, path, who):
+    """The back photo sent with the front. The card itself is saved, so a back that can't be read is noted in its history;
+    it doesn't turn the whole upload into a failure."""
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if _check_image(data):
+        return
+    try:
+        r = attach_back(cid, data, ".jpg", who, confirm_other_person=False)
+        why = r[0].get("error", "") if isinstance(r, tuple) else None
+    except Exception as ex:
+        if reader.STOPPING.is_set():
+            raise
+        why = _calm_read_error(ex)
+    if why is not None and store.get(cid):
+        log(cid, who, "back_skipped", detail={"why": why[:200]})
+
+
+def _run_failed(jid, ex):
+    """The job's final state after an error; None = the app is closing and the photo goes back in line."""
+    with JLOCK:
+        j = JOBS.get(jid) or {}
+        stopped = j.get("state") == "cancelled" or isinstance(ex, _Cancelled)
+        j["saving"] = True  # decided: too late for Cancel
+    if stopped:
+        return {"state": "cancelled", "finished": time.time()}
+    if reader.STOPPING.is_set():
+        return None
+    try:
+        cid = _job_card(jid)
+    except Exception:
+        cid = None
+    if cid is not None:  # only something after the card failed (its AI check, the list): never "couldn't read this"
+        print(f"scan job {jid}: card #{cid} is saved, but: {type(ex).__name__}: {str(ex)[:200]}", flush=True)
+        return {"state": "done", "card_id": cid, "finished": time.time()}
+    return {"state": "error", "error": _calm_read_error(ex), "finished": time.time()}
 
 
 @router.post("/api/jobs")
@@ -2463,7 +2564,9 @@ async def create_job(
     allow_duplicate: str = Form(""),
     skip_ai: str = Form(""),
 ):
-    t0 = time.time()
+    # when the request STARTED (app/bodylimit.py): FastAPI has read the whole photo before this line runs, which can take a
+    # while on a slow Wi-Fi; Cancel stops what was on its way when it was pressed
+    t0 = request.scope.get("gac_started") or time.time()
     data = await image.read()
     fname = image.filename or "photo"
     u_ = request.state.user
@@ -2497,9 +2600,11 @@ async def create_job(
         else:
             batch = "B" + time.strftime("%Y%m%d") + "-" + hashlib.sha1(f"{u_.get('id')}|{lb_}".encode()).hexdigest()[:8]
     batch = batch_for(batch, batch_label, _who(request))
-    claim_batch(batch, u_)
+    from starlette.concurrency import run_in_threadpool
+
+    await run_in_threadpool(claim_batch, batch, u_)  # a write: on the event loop a busy database would stop every page
     if _cancelled_since(_who(request), batch, t0):  # round 21: landed just after Cancel -> not scanned
-        return JSONResponse({"error": "Not scanned: the upload was cancelled.", "cancelled": True}, 409)
+        return JSONResponse(NOT_SCANNED, 409)
     return await enqueue_upload(
         data,
         fname,
@@ -2510,16 +2615,17 @@ async def create_job(
         who=_who(request),
         t0=t0,
         skip_ai=skip_ai.strip().lower() in ("1", "true", "yes", "on"),
+        uid=u_.get("id"),
     )
 
 
 def _cancelled_since(who, batch, t0=None):
     """Round 23 (part-timer r22 HIGH): an upload is not scanned when Cancel was pressed for its batch while it was on its
-    way (after the request started: e.g. a multi-card photo still being cut up), or up to 8 s before it arrived."""
+    way (t0 = when its request started: e.g. a photo still being sent, or a multi-card photo still being cut up). A photo
+    added after Cancel is scanned (audit 2026-10 C6: everything in the next 8 s used to be dropped without a word); the
+    half second covers a photo sent together with the Cancel request."""
     ct = CANCELLED_BATCH.get((who, batch or ""))
-    if not ct:
-        return False
-    return time.time() - ct < 8 or (t0 is not None and ct >= t0 - 0.5)
+    return bool(ct) and t0 is not None and ct >= t0 - 0.5
 
 
 def batch_owner_id(batch):
@@ -2671,6 +2777,7 @@ async def enqueue_upload(
     _part=False,
     t0=None,
     skip_ai=False,
+    uid=None,
 ):
     """Shared by the desktop upload (/api/jobs) and phone mode (app/phone.py). back = optional back-of-card photo bytes,
     attached to the new card after it is read (same rules as "Add back of card").
@@ -2684,7 +2791,7 @@ async def enqueue_upload(
     from starlette.concurrency import run_in_threadpool
 
     if not _part:
-        from . import formats, reader
+        from . import formats
 
         if formats.is_pdf(data):
             # round 20 (skeptic H1): pages are COUNTED here (in the reader child, no rendering); one background job
@@ -2694,7 +2801,19 @@ async def enqueue_upload(
             except reader.ReaderError as e:
                 return JSONResponse({"error": str(e)}, 422)
             return await run_in_threadpool(
-                _enqueue_pdf, data, fname, n, engine, batch, batch_label, allow_duplicate, who, bool(back), t0, skip_ai
+                _enqueue_pdf,
+                data,
+                fname,
+                n,
+                engine,
+                batch,
+                batch_label,
+                allow_duplicate,
+                who,
+                bool(back),
+                t0,
+                skip_ai,
+                uid,
             )
         try:
             parts = await run_in_threadpool(reader.run_photo, data, fname)
@@ -2727,6 +2846,7 @@ async def enqueue_upload(
                             None,
                             t0,
                             skip_ai,
+                            uid,
                         ),
                     )
                 )
@@ -2750,7 +2870,7 @@ async def enqueue_upload(
                 "back_skipped": bool(back),
             }
     return await run_in_threadpool(
-        _enqueue_one, data, fname, engine, batch, batch_label, allow_duplicate, who, back, t0, skip_ai
+        _enqueue_one, data, fname, engine, batch, batch_label, allow_duplicate, who, back, t0, skip_ai, uid
     )
 
 
@@ -2769,7 +2889,56 @@ def _part_result(label, r):
     return {"file": label, "job": r["job"], "ahead": r.get("ahead", 0)}
 
 
-def _enqueue_one(data, fname, engine, batch, batch_label, allow_duplicate, who, back, t0=None, skip_ai=False):
+def _same_photo(sha, batch):
+    """The answer that refuses a photo which is already a card of this batch; None when it isn't."""
+    # the OLDEST active, non-rejected card with this photo: the same one the review screen lists as "same photo"
+    # round 7 (coordinator r1 #1): refused only inside the SAME batch; another person's / batch's copy only warns (review box)
+    r = (
+        db()
+        .execute(
+            "SELECT m.card_id, c.created, m.batch_label FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.sha256=? AND m.archived=0 "
+            "AND COALESCE(m.batch,'')=? ORDER BY (c.status='rejected'), c.id ASC",
+            (sha, batch or ""),
+        )
+        .fetchone()
+    )
+    if r:
+        h = db().execute("SELECT reviewer FROM card_history WHERE card_id=? ORDER BY id LIMIT 1", (r[0],)).fetchone()
+        by = (h[0] if h and h[0] not in (None, "system") else None) or "someone"
+        when = (
+            datetime.datetime.fromtimestamp(r[1]).strftime("%b %d, %I:%M %p").replace(" 0", " ") if r[1] else "earlier"
+        )
+        return JSONResponse(
+            {
+                "error": f"This exact photo is already in this batch: scanned by {by} on {when} (card #{r[0]}"
+                + (f", batch {r[2]}" if r[2] else "")
+                + ").",
+                "duplicate_of": r[0],
+                "by": by,
+                "when": r[1],
+            },
+            409,
+        )
+    return None
+
+
+IN_LINE_ALREADY = {"error": "This exact photo is already in this upload.", "duplicate_of": None}
+
+
+def _in_line_already(sha, batch, who):
+    """This photo is waiting or being read: the same person's same batch only (reviewer-r8). The caller holds JLOCK."""
+    return any(
+        j.get("sha") == sha
+        and j["state"] in ("queued", "reading")
+        and (j.get("batch") or "") == (batch or "")
+        and _person(j) == who
+        for j in JOBS.values()
+    )
+
+
+def _enqueue_one(  # noqa: PLR0913
+    data, fname, engine, batch, batch_label, allow_duplicate, who, back, t0=None, skip_ai=False, uid=None, jid=None
+):
     """One card photo -> one queued job (sync; the checks of round 7-19 unchanged)."""
     from . import formats
 
@@ -2777,62 +2946,32 @@ def _enqueue_one(data, fname, engine, batch, batch_label, allow_duplicate, who, 
     problem = _check_image(data)
     if problem:
         return JSONResponse({"error": problem}, 422)
+    # audit 2026-10 F09: asked per card, not once per request: one photo of many cards got past the public demo's cap
+    if demo.enabled() and demo.capacity_left() <= 0:
+        return JSONResponse({"error": f"Public demo is full ({demo.max_cards()} cards)."}, 429)
     sha = hashlib.sha256(data).hexdigest()
-    if allow_duplicate.strip().lower() in ("", "0", "false", "no"):
-        # the OLDEST active, non-rejected card with this photo: the same one the review screen lists as "same photo"
-        # round 7 (coordinator r1 #1): refused only inside the SAME batch; another person's / batch's copy only warns (review box)
-        r = (
-            db()
-            .execute(
-                "SELECT m.card_id, c.created, m.batch_label FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.sha256=? AND m.archived=0 "
-                "AND COALESCE(m.batch,'')=? ORDER BY (c.status='rejected'), c.id ASC",
-                (sha, batch or ""),
-            )
-            .fetchone()
-        )
-        if r:
-            h = (
-                db()
-                .execute("SELECT reviewer FROM card_history WHERE card_id=? ORDER BY id LIMIT 1", (r[0],))
-                .fetchone()
-            )
-            who = (h[0] if h and h[0] not in (None, "system") else None) or "someone"
-            when = (
-                datetime.datetime.fromtimestamp(r[1]).strftime("%b %d, %I:%M %p").replace(" 0", " ")
-                if r[1]
-                else "earlier"
-            )
-            return JSONResponse(
-                {
-                    "error": f"This exact photo is already in this batch: scanned by {who} on {when} (card #{r[0]}"
-                    + (f", batch {r[2]}" if r[2] else "")
-                    + ").",
-                    "duplicate_of": r[0],
-                    "by": who,
-                    "when": r[1],
-                },
-                409,
-            )
-        with JLOCK:
-            for j in JOBS.values():
-                if (
-                    j.get("sha") == sha
-                    and j["state"] in ("queued", "reading")
-                    and (j.get("batch") or "") == (batch or "")
-                    and j.get("who") == who
-                ):  # reviewer-r8: same person's same batch only
-                    return JSONResponse(
-                        {"error": "This exact photo is already in this upload.", "duplicate_of": None}, 409
-                    )
-    jid = uuid.uuid4().hex[:12]
+    once = allow_duplicate.strip().lower() in ("", "0", "false", "no")
+    refused = _same_photo(sha, batch) if once else None
+    if refused:
+        return refused
+    jid = jid or uuid.uuid4().hex[:12]
     ext = os.path.splitext(fname)[1].lower() or ".jpg"
     if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff"):
         ext = ".jpg"
+    args = dict(
+        engine=engine, ext=ext, batch=batch or None, label=batch_label or None, fname=fname, sha=sha, who=who, uid=uid
+    )
+    if skip_ai:
+        args["skip_ai"] = True  # round 23 (coordinator r22 #7): 'Skip AI' for this scan
+    me = _person(args)
     with JLOCK:
+        if once and _in_line_already(sha, batch, me):
+            return JSONResponse(IN_LINE_ALREADY, 409)
         # round 23: Cancel was pressed while this upload was on its way
         if t0 is not None and _cancelled_since(who, batch, t0):
-            return JSONResponse({"error": "Not scanned: the upload was cancelled.", "cancelled": True}, 409)
-        ahead = sum(1 for j in JOBS.values() if j["state"] in ("queued", "reading") and j.get("kind") != "pdf")
+            return JSONResponse(NOT_SCANNED, 409)
+        mine = sum(1 for j in JOBS.values() if _in_line(j) and _person(j) == me)
+        ahead = mine + _others_ahead(me, mine + 1)
         JOBS[jid] = {
             "id": jid,
             "state": "queued",
@@ -2842,32 +2981,109 @@ def _enqueue_one(data, fname, engine, batch, batch_label, allow_duplicate, who, 
             "created": time.time(),
             "ahead": ahead,
             "who": who,
+            "uid": uid,
         }
-    args = dict(engine=engine, ext=ext, batch=batch or None, label=batch_label or None, fname=fname, sha=sha, who=who)
-    if skip_ai:
-        args["skip_ai"] = True  # round 23 (coordinator r22 #7): 'Skip AI' for this scan
-    with open(os.path.join(INBOX, jid + ".bin"), "wb") as fh:
-        fh.write(data)
-    if back:
-        with open(os.path.join(INBOX, jid + ".back"), "wb") as fh:
-            fh.write(back)
-    with open(os.path.join(INBOX, jid + ".json"), "w") as fh:
-        json.dump(args, fh)
-    POOL.submit(_run, jid, None, **args)
+    refused = _store_upload(jid, args, {".bin": data} | ({".back": back} if back else {}))
+    if refused:
+        return refused
+    _line_up(jid, args)
     # v0.4.3 #8: the page shows the stored name
     return {"job": jid, "state": "queued", "ahead": ahead, "batch": batch, "batch_label": batch_label}
 
 
-# round 20: PDFs are rendered here, one page at a time, never in a request
-SPLIT_POOL = ThreadPoolExecutor(max_workers=1)
-CALM_POISON = "This file stopped the scanner while it was being read, so it was set aside. Save it as JPG or a smaller PDF and try again."
+NOT_SCANNED = {"error": "Not scanned: the upload was cancelled.", "cancelled": True}
 
 
-def _enqueue_pdf(data, fname, n, engine, batch, batch_label, allow_duplicate, who, had_back, t0=None, skip_ai=False):
-    if t0 is not None and _cancelled_since(who, batch, t0):
-        return JSONResponse({"error": "Not scanned: the upload was cancelled.", "cancelled": True}, 409)
-    from . import demo
+def _in_line(j):
+    return j.get("state") in ("queued", "reading") and j.get("kind") != "pdf"
 
+
+def _others_ahead(who, n):
+    """How many cards of OTHER people are read before this person's n-th waiting card (people take turns, see _ReadLine).
+    The caller holds JLOCK."""
+    waiting = collections.Counter(_person(j) for j in JOBS.values() if _in_line(j))
+    return sum(min(k, n) for p, k in waiting.items() if p != who)
+
+
+# ---- the inbox: every accepted upload waits as files in data/inbox until it is a card, so nothing is lost when the app
+# stops: <job>.bin or .pdf (and .back) = what was sent, .json = how to read it, .reading = it is being read right now,
+# .failed = the .json of a file that couldn't be read, kept a day for "Try again"
+def _inbox(jid, ext):
+    return os.path.join(INBOX, jid + ext)
+
+
+def _inbox_write(jid, ext, data):
+    with open(_inbox(jid, ext), "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())  # on the disk before the .json says so, also after a power cut
+
+
+def _rename(src, dst):
+    """os.replace; on Windows a virus scanner may hold a file that was just written for a moment."""
+    for left in range(9, -1, -1):
+        try:
+            return os.replace(src, dst)
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
+def _save_args(jid, args):
+    """The .json is there completely or not at all: it decides whether the next start knows the upload."""
+    _inbox_write(jid, ".tmp", json.dumps(args).encode())
+    _rename(_inbox(jid, ".tmp"), _inbox(jid, ".json"))
+
+
+def _store_upload(jid, args, files):
+    """Writes a new upload (already in JOBS) to the inbox, the .json last. Returns the refusal, or None when it is in."""
+    try:
+        for ext, data in files.items():
+            _inbox_write(jid, ext, data)
+        _save_args(jid, args)
+    except OSError as e:  # full disk: no half job may stay behind that nothing will ever read
+        print("upload not stored:", type(e).__name__, str(e)[:200], flush=True)
+        with JLOCK:
+            JOBS.pop(jid, None)
+        _inbox_clear(jid)
+        return JSONResponse({"error": NO_ROOM}, 507)
+    with JLOCK:
+        cancelled = (JOBS.get(jid) or {}).get("state") == "cancelled"  # while the files were being written
+    if cancelled:
+        _inbox_clear(jid)
+        return JSONResponse(NOT_SCANNED, 409)
+    return None
+
+
+NO_ROOM = (
+    "The scanner's computer couldn't store this file: its disk may be full. Free some space there, then try again."
+)
+
+
+def _line_up(jid, args):
+    """Into the reading line (a PDF: into the line of files to be split)."""
+    try:
+        if args.get("kind") == "pdf":
+            SPLIT_POOL.submit(_split_pdf, jid, None, who=args.get("who"), uid=args.get("uid"))
+        else:
+            POOL.submit(_run, jid, None, **{k: v for k, v in args.items() if k != "tries"})
+    except RuntimeError:
+        pass  # Python is shutting down: the file is in the inbox and is read at the next start
+
+
+# round 20: PDFs are rendered here, one page at a time, never in a request; people take turns page by page
+SPLIT_POOL = _ReadLine(1)
+MAX_CRASHES = 3  # times the app may die while it reads the same file (or PDF page) before that is left out
+CALM_POISON_PAGE = (
+    f"The scanner stopped {MAX_CRASHES} times while reading this page, so it was left out. Add it as a photo."
+)
+CALM_POISON = f"The scanner stopped {MAX_CRASHES} times while reading this file, so it was set aside. Try again, or save it as JPG or a smaller PDF."
+
+
+def _enqueue_pdf(  # noqa: PLR0913
+    data, fname, n, engine, batch, batch_label, allow_duplicate, who, had_back, t0=None, skip_ai=False, uid=None
+):
     # audit 2026-10 P1 (F09): a PDF in the public demo reads only as many pages as the cap still allows
     if demo.enabled():
         n = min(n, demo.capacity_left())
@@ -2883,26 +3099,17 @@ def _enqueue_pdf(data, fname, n, engine, batch, batch_label, allow_duplicate, wh
         pages=n,
         allow_duplicate=allow_duplicate,
         who=who,
+        uid=uid,
         skip_ai=bool(skip_ai),
     )
-    with open(os.path.join(INBOX, jid + ".pdf"), "wb") as fh:
-        fh.write(data)
-    with open(os.path.join(INBOX, jid + ".json"), "w") as fh:
-        json.dump(args, fh)
     with JLOCK:
-        JOBS[jid] = {
-            "id": jid,
-            "kind": "pdf",
-            "state": "queued",
-            "file": fname,
-            "batch": batch or "",
-            "created": time.time(),
-            "who": who,
-            "pages": n,
-            "page": 0,
-            "children": [],
-        }
-    SPLIT_POOL.submit(_split_pdf, jid)
+        if t0 is not None and _cancelled_since(who, batch, t0):
+            return JSONResponse(NOT_SCANNED, 409)
+        JOBS[jid] = _pdf_job(jid, args)
+    refused = _store_upload(jid, args, {".pdf": data})
+    if refused:
+        return refused
+    _line_up(jid, args)
     return {
         "job": jid,
         "pdf": True,
@@ -2916,12 +3123,109 @@ def _enqueue_pdf(data, fname, n, engine, batch, batch_label, allow_duplicate, wh
     }
 
 
-def _inbox_clear(jid, exts=(".bin", ".json", ".back", ".pdf", ".reading")):
+def _pdf_job(jid, args):
+    return {
+        "id": jid,
+        "kind": "pdf",
+        "state": "queued",
+        "file": args["fname"],
+        "batch": args["batch"] or "",
+        "created": time.time(),
+        "who": args.get("who"),
+        "uid": args.get("uid"),
+        "pages": args.get("pages"),
+        "page": args.get("next", 0),
+        "children": list(args.get("children") or []),
+    }
+
+
+def _inbox_clear(jid, exts=(".json", ".failed", ".bin", ".back", ".pdf", ".tmp", ".reading")):
+    # the .json goes first: a crash half-way must not bring a finished or cancelled upload back
     for x in exts:
         try:
-            os.remove(os.path.join(INBOX, jid + x))
-        except FileNotFoundError:
+            os.remove(_inbox(jid, x))
+        except OSError:  # not there; or held by another program (Windows): the next start sees that the card is there
             pass
+
+
+def _keep_failed(jid):
+    """The upload couldn't be read: what was sent stays for a day, so 'Try again' (retry_job) needs no new photo."""
+    try:
+        _rename(_inbox(jid, ".json"), _inbox(jid, ".failed"))
+        os.utime(_inbox(jid, ".failed"))
+    except OSError:
+        _inbox_clear(jid)
+    _inbox_clear(jid, (".reading",))
+
+
+def drop_upload(jid):
+    """A card is deleted on request: if its upload is not finished yet (its back photo, its AI check, or the app was stopped
+    just after the card was saved), it ends here. It would be read again and make a new card of the same person."""
+    with JLOCK:
+        j = JOBS.get(jid) or {}
+        if j.get("state") == "reading":
+            j |= {"state": "cancelled", "file": ""}  # _run ends it; the file's name may be the person's
+        else:
+            JOBS.pop(jid, None)
+    _inbox_clear(jid)
+    _done_record(jid, {"id": jid, "state": "done"})  # without a card: an open page says that the card was removed
+
+
+def drop_failed(sha, jid):
+    """A card is deleted on request: a kept copy of the same photo, or of the PDF it came from (jid = the card's upload), goes
+    too, or 'Try again' would bring the person back."""
+    for fn in os.listdir(INBOX):
+        k, ext = os.path.splitext(fn)
+        if ext != ".failed":
+            continue
+        try:
+            with open(_inbox(k, ext)) as fh:
+                a = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if (sha and a.get("sha") == sha) or (jid and jid in [c.get("job") for c in a.get("children") or []]):
+            _inbox_clear(k)
+            with JLOCK:
+                JOBS.pop(k, None)
+            try:
+                os.remove(os.path.join(DONE, k + ".json"))  # holds the file's name
+            except OSError:
+                pass
+
+
+def prune_inbox(now=None):
+    """At the start and every hour, whatever the photo setting is: results of finished uploads and files that couldn't be
+    read go after a day; what is left of an upload without its .json (the app was stopped while it was being sent or
+    cancelled: nobody waits for it) after an hour."""
+    now = now or time.time()
+    for fn in os.listdir(DONE):
+        if 0 < _mtime(os.path.join(DONE, fn)) < now - FAILED_KEEP_S:
+            try:
+                os.remove(os.path.join(DONE, fn))
+            except OSError:
+                pass
+    with JLOCK:
+        live = set(JOBS)
+    names = set(os.listdir(INBOX))
+    for fn in names:
+        jid, ext = os.path.splitext(fn)
+        old = 0 < _mtime(os.path.join(INBOX, fn)) < now - (FAILED_KEEP_S if ext == ".failed" else 3600)
+        if ext == ".failed" and old:
+            _inbox_clear(jid)
+        elif old and jid not in live and not {jid + ".json", jid + ".failed"} & names:
+            _inbox_clear(jid, (ext,))
+    reader.prune_temp()
+
+
+FAILED_KEEP_S = 86400
+
+
+def _mtime(path):
+    """0 when the file is gone: uploads come and go while the inbox is looked through."""
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
 
 
 def _done_record(jid, j):
@@ -2945,108 +3249,198 @@ def _done_record(jid, j):
                         "children",
                     )
                 }
-                | {"card_id": (j.get("card") or {}).get("id")},
+                | {"card_id": j.get("card_id") or (j.get("card") or {}).get("id")},
                 fh,
             )
     except Exception:
         pass
 
 
-def _split_pdf(jid):
-    """Round 20: render one page at a time in the reader child (memory-limited), add each page's cards as jobs at once."""
-    from . import reader
-
+def _split_pdf(jid, _data=None, who=None, uid=None):
+    """Round 20: render one page at a time in the reader child (memory-limited), add each page's cards as jobs at once.
+    One call = one page; then the PDF goes to the back of the line, so other people's files take turns with it. What is
+    done is saved in the PDF's .json after every page: after a restart it goes on with the next page."""
     with JLOCK:
-        j = JOBS.get(jid)
-        if not j or j.get("state") != "queued":
-            return
-        j["state"] = "splitting"
-        j["started"] = time.time()
+        j = JOBS.get(jid) or {}
+        st = j.get("state")
+        if st in ("queued", "splitting"):
+            if reader.STOPPING.is_set():
+                j["state"] = "queued"
+                return
+            if st == "queued":
+                j |= {"state": "splitting", "started": time.time()}
+    if st not in ("queued", "splitting"):
+        if st == "cancelled":  # between two pages: nothing else cleans up
+            _inbox_clear(jid)
+            reader.CANCELLED.discard(jid)
+        return
+
+    def cancelled():
+        with JLOCK:
+            return JOBS[jid]["state"] == "cancelled"
+
     try:
-        with open(os.path.join(INBOX, jid + ".json")) as fh:
+        with open(_inbox(jid, ".json")) as fh:
             a = json.load(fh)
-        with open(os.path.join(INBOX, jid + ".pdf"), "rb") as fh:
-            data = fh.read()
-        open(os.path.join(INBOX, jid + ".reading"), "w").close()  # poison guard: present only while a page is read
-        n = a["pages"]
-        made = 0
-        err = None
-        for i in range(n):
-            with JLOCK:
-                if JOBS[jid].get("state") == "cancelled":
-                    break
-                JOBS[jid]["page"] = i + 1
-            try:
-                parts = reader.run_page(data, i, n, a["fname"], key=jid)
-            except reader.ReaderError as e:
-                with JLOCK:
-                    if JOBS[jid].get("state") == "cancelled":
-                        break
-                    JOBS[jid]["children"].append(
-                        {
-                            "file": f"{os.path.splitext(os.path.basename(a['fname']))[0]}.pdf (page {i + 1} of {n})",
-                            "status": 422,
-                            "error": str(e),
-                        }
-                    )
-                continue
-            for pdata, label in parts:
-                if made >= MAX_PARTS:
-                    err = f"This file holds more than {MAX_PARTS} cards; the first {MAX_PARTS} were added. Split it to add the rest."
-                    break
-                with JLOCK:
-                    if JOBS[jid].get("state") == "cancelled":
-                        break
-                r = _part_result(
-                    label,
-                    _enqueue_one(
-                        pdata,
-                        label,
-                        a["engine"],
-                        a["batch"],
-                        a["label"],
-                        a["allow_duplicate"],
-                        a["who"],
-                        None,
-                        JOBS[jid].get("created"),
-                        bool(a.get("skip_ai")),
-                    ),
-                )
-                made += 1
-                with JLOCK:
-                    JOBS[jid]["children"].append(r)
-            del parts
-            if err:
-                break
-        del data
-        with JLOCK:
-            j = JOBS[jid]
-            if j.get("state") != "cancelled":
-                ok = [c for c in j["children"] if c.get("job")]
-                if ok or not j["children"]:
-                    j |= {"state": "split", "note": err}
-                else:
-                    j |= {
-                        "state": "error",
-                        "error": f"None of the {len(j['children'])} cards in this file could be added: "
-                        + j["children"][0]["error"],
-                    }
-            j["finished"] = time.time()
-            jj = dict(j)
-        _done_record(jid, jj)
-    except Exception as ex:
-        with JLOCK:
-            JOBS[jid] |= {
+        a = {"next": 0, "made": 0, "children": [], "note": None} | a
+        if a["next"] < a["pages"]:
+            open(_inbox(jid, ".reading"), "w").close()  # still there at the next start = the app crashed on this page
+            _split_page(jid, a)
+            if not cancelled():
+                _save_args(jid, a)
+                _inbox_clear(jid, (".reading",))
+        if a["next"] < a["pages"] and not a["note"] and not cancelled():
+            return _line_up(jid, a)
+        ok = [c for c in a["children"] if c.get("job")]
+        if ok or not a["children"]:
+            final = {"state": "split", "note": a["note"]}
+        else:
+            final = {
                 "state": "error",
-                "error": "This PDF couldn't be read. Save it again and retry.",
-                "finished": time.time(),
+                "error": f"None of the {len(a['children'])} cards in this file could be added: "
+                + a["children"][0]["error"],
             }
-            jj = dict(JOBS[jid])
-        _done_record(jid, jj)
+    except Exception as ex:
+        if reader.STOPPING.is_set() and not cancelled():  # the app is closing: this page is read at the next start
+            _inbox_clear(jid, (".reading",))
+            with JLOCK:
+                JOBS[jid]["state"] = "queued"
+            return
         print("pdf split error:", type(ex).__name__, ex)
-    finally:
+        final = {
+            "state": "error",
+            "error": NO_ROOM
+            if isinstance(ex, OSError) and not isinstance(ex, FileNotFoundError)
+            else "This PDF couldn't be read. Save it again and retry.",
+        }
+        if not cancelled():
+            _keep_failed(jid)  # 'Try again' goes on with the page that failed
+    with JLOCK:
+        j = JOBS[jid]
+        j["saving"] = True  # too late for Cancel
+        jj = dict(j) | ({} if j["state"] == "cancelled" else final) | {"finished": time.time()}
+    _done_record(jid, jj)
+    if not os.path.exists(_inbox(jid, ".failed")):
         _inbox_clear(jid)
-        reader.CANCELLED.discard(jid)
+    reader.CANCELLED.discard(jid)
+    with JLOCK:
+        JOBS[jid] |= jj
+
+
+def _split_page(jid, a):
+    """Reads the next page of a PDF and queues its cards; a (the PDF's saved state) is brought up to date."""
+    i, n = a["next"], a["pages"]
+
+    def cancelled():
+        with JLOCK:
+            if JOBS[jid]["state"] == "cancelled":
+                return True
+            JOBS[jid] |= {"page": i + 1, "children": list(a["children"])}
+            return False
+
+    if cancelled():
+        return
+    with open(_inbox(jid, ".pdf"), "rb") as fh:
+        data = fh.read()
+    try:
+        parts = reader.run_page(data, i, n, a["fname"], key=jid)
+    except reader.ReaderError as e:
+        if cancelled():
+            return
+        if reader.STOPPING.is_set():
+            raise
+        a["children"].append(_page_failed(a, str(e)))
+        parts = []
+    for k, (pdata, label) in enumerate(parts):
+        if a["made"] >= MAX_PARTS:
+            a["note"] = (
+                f"This file holds more than {MAX_PARTS} cards; the first {MAX_PARTS} were added. Split it to add the rest."
+            )
+            break
+        if cancelled():
+            return
+        # the same page always gives the same job numbers: cards queued just before a crash aren't queued a second time
+        kid = hashlib.sha256(f"{jid} {i} {k}".encode()).hexdigest()[:12]
+        r = {"job": kid}
+        if not _job_known(kid):
+            r = _enqueue_one(
+                pdata,
+                label,
+                a["engine"],
+                a["batch"],
+                a["label"],
+                a["allow_duplicate"],
+                a["who"],
+                None,
+                JOBS[jid].get("created"),
+                bool(a.get("skip_ai")),
+                a.get("uid"),
+                kid,
+            )
+            if isinstance(r, JSONResponse) and r.status_code == 507:
+                raise OSError("no room for the cards of this PDF")
+        a["children"].append(_part_result(label, r))
+        a["made"] += 1
+    a |= {"next": i + 1, "tries": 0}
+    cancelled()  # shows the page's cards
+
+
+def _page_failed(a, why):
+    name = os.path.splitext(os.path.basename(a["fname"]))[0]
+    return {"file": f"{name}.pdf (page {a['next'] + 1} of {a['pages']})", "status": 422, "error": why}
+
+
+def _job_known(jid):
+    """This upload is in line, was read, or was set aside, now or in an earlier run of the app."""
+    with JLOCK:
+        if jid in JOBS:
+            return True
+    kept = (_inbox(jid, ".json"), _inbox(jid, ".failed"), os.path.join(DONE, jid + ".json"))
+    return any(os.path.exists(p) for p in kept) or _job_card(jid) is not None
+
+
+def _owns(j, user):
+    """Is this the user's own upload? By user number: initials can be given to somebody else later."""
+    return _person(j) == user.get("initials" if j.get("uid") is None else "id")
+
+
+@router.post("/api/jobs/{jid}/retry")
+def retry_job(jid: str, request: Request):
+    return read_again(jid, request.state.user)
+
+
+def read_again(jid, u):
+    """'Try again' on a photo or PDF that couldn't be read (here and in phone mode): reads the copy that is still here (a
+    day), so nobody has to find and send it again. The job keeps its number: every page that shows it follows it."""
+    gone = JSONResponse({"error": "This file is no longer kept here. Add it again."}, 404)
+    if not re.fullmatch(r"[0-9a-f]{12}", jid):
+        return gone
+    try:
+        with open(_inbox(jid, ".failed")) as fh:
+            args = json.load(fh)
+        if not (_owns(args, u) or u.get("role") == "admin"):
+            return gone
+        if demo.enabled() and demo.capacity_left() <= 0:
+            return JSONResponse({"error": f"Public demo is full ({demo.max_cards()} cards)."}, 429)
+        refused = _same_photo(args["sha"], args.get("batch")) if args.get("sha") else None
+        if refused:  # somebody added the photo again meanwhile
+            _inbox_clear(jid)
+            return refused
+        with JLOCK:
+            if args.get("sha") and _in_line_already(args["sha"], args.get("batch"), _person(args)):
+                return JSONResponse(IN_LINE_ALREADY, 409)  # this copy stays: that read may fail too
+        _rename(_inbox(jid, ".failed"), _inbox(jid, ".json"))  # pressed twice: only one of them gets it
+    except (OSError, ValueError):
+        with JLOCK:
+            j = JOBS.get(jid) or {}
+            again = _owns(j, u) and j.get("state") in ("queued", "reading", "splitting")
+        return {"job": jid, "state": "queued"} if again else gone
+    try:
+        os.remove(os.path.join(DONE, jid + ".json"))
+    except OSError:
+        pass
+    _requeue(jid, args)
+    return {"job": jid, "state": "queued"}
 
 
 @router.post("/api/jobs/cancel")
@@ -3062,6 +3456,7 @@ async def cancel_jobs(request: Request):
     me = _who(request)
     n = 0
     bt = str(body.get("batch") or "")
+    waiting = ("queued", "reading", "splitting")
     with JLOCK:
         # round 21 (part-timer r20): Cancel stops EVERY waiting card of the batch
         if body.get("all_waiting") is True and bt:
@@ -3072,27 +3467,22 @@ async def cancel_jobs(request: Request):
                     + [
                         k
                         for k, j in JOBS.items()
-                        if j.get("batch") == bt and j.get("who") == me and j.get("state") in ("queued", "reading")
+                        if j.get("batch") == bt and _owns(j, user) and j.get("state") in waiting
                     ]
                 )
             )
         for jid in ids:
             j = JOBS.get(jid)
-            # round 22: a card being READ is cancelled too (atomic with card creation, see ingest), unless its card exists
-            if (
-                not j
-                or j.get("state") not in (("queued", "splitting") if j.get("kind") == "pdf" else ("queued", "reading"))
-                or j.get("card_id")
-            ):
+            # round 22: a card being READ is cancelled too (atomic with card creation, see ingest), unless its card exists or
+            # is just being saved
+            if not j or j.get("state") not in waiting or j.get("card_id") or j.get("saving"):
                 continue
-            if j.get("who") != me and user.get("role") != "admin":
+            if not _owns(j, user) and user.get("role") != "admin":
                 continue  # round 20 (skeptic M1): recovered jobs keep their owner
             was = j["state"]
             j |= {"state": "cancelled", "finished": None}
             n += 1
             if was in ("splitting", "reading"):
-                from . import reader
-
                 reader.stop(jid)  # stops the page / OCR being run now
     for jid in ids:
         with JLOCK:
@@ -3101,11 +3491,11 @@ async def cancel_jobs(request: Request):
             continue
         with JLOCK:
             jj = dict(JOBS.get(jid) or {})
-        if os.path.exists(os.path.join(INBOX, jid + ".reading")) and jj.get("kind") != "pdf":
+        if os.path.exists(_inbox(jid, ".reading")):
+            _inbox_clear(jid, (".json",))  # a crash now must not bring it back
             continue  # the reader thread finishes up
         if jj.get("kind") == "pdf":
-            if not os.path.exists(os.path.join(INBOX, jid + ".reading")):
-                _inbox_clear(jid)  # else the splitter cleans up
+            _inbox_clear(jid)
             continue
         try:
             with open(os.path.join(DONE, jid + ".json"), "w") as fh:
@@ -3132,7 +3522,7 @@ async def cancel_jobs(request: Request):
     for _ in range(60):
         if not any(
             j.get("state") in ("reading", "splitting")
-            or (j.get("state") == "cancelled" and os.path.exists(os.path.join(INBOX, str(j.get("id")) + ".reading")))
+            or (j.get("state") == "cancelled" and os.path.exists(_inbox(str(j.get("id")), ".reading")))
             for j in _sess_jobs()
         ):
             break
@@ -3151,8 +3541,11 @@ async def cancel_jobs(request: Request):
         if cid_:
             kept_ids.add(int(cid_))
     kept_ids = {i for i in kept_ids if store.get(i)}
-    if n:  # round 20 (reviewer r19): Cancel leaves an audit row
-        log(
+    if n:  # round 20 (reviewer r19): Cancel leaves an audit row (off the event loop: a busy database must not stop the app)
+        from starlette.concurrency import run_in_threadpool
+
+        await run_in_threadpool(
+            log,
             None,
             me,
             "upload_cancelled",
@@ -3165,17 +3558,28 @@ async def cancel_jobs(request: Request):
     return {"cancelled": n, "kept": len(kept_ids), "kept_ids": sorted(kept_ids)}
 
 
+def _waiting_since_restart(jid):
+    """The app was started a moment ago and has not come to this upload yet (or the old copy is still closing): it is in the
+    inbox, so it is waiting, not lost."""
+    try:
+        with open(_inbox(jid, ".json")) as fh:
+            a = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    j = _pdf_job(jid, a) if a.get("kind") == "pdf" else {"id": jid, "state": "queued", "file": a.get("fname")}
+    return j | {"batch": a.get("batch") or "", "recovered": True}
+
+
 @router.get("/api/jobs")
 def list_jobs(request: Request, ids: str = "", batch: str = ""):
     want = set(filter(None, ids.split(",")))
     u_ = getattr(request.state, "user", None) or {}
-    me_ = u_.get("initials")
     adm_ = u_.get("role") == "admin"
     with JLOCK:  # round 21 (skeptic r20 L4): listing by batch shows only your own jobs (an admin sees all)
         js = [
             dict(j)
             for j in JOBS.values()
-            if (j["id"] in want) or (batch and j["batch"] == batch and (adm_ or j.get("who") == me_))
+            if (j["id"] in want) or (batch and j["batch"] == batch and (adm_ or _owns(j, u_)))
         ]
         missing = want - set(JOBS)
     for jid in missing:  # finished before a restart: answer from the result record
@@ -3185,18 +3589,23 @@ def list_jobs(request: Request, ids: str = "", batch: str = ""):
             with open(os.path.join(DONE, jid + ".json")) as fh:
                 r = json.load(fh)
         except (FileNotFoundError, ValueError):
-            continue
-        if r.get("card_id") and store.get(r["card_id"]):
-            cards_, metas = _active()
-            r["card"] = enrich(store.get(r["card_id"]), cards_, metas)
-        elif r.get("state") == "done":
-            r = r | {"state": "error", "error": "This card was removed."}
+            r = _waiting_since_restart(jid)
+            if not r:
+                continue
         js.append(r)
+    for j in js:
+        if j.get("state") == "error":
+            j["can_retry"] = os.path.isfile(_inbox(j["id"], ".failed"))
+        elif j.get("state") == "done" and not j.get("card"):
+            c_ = store.get(j["card_id"]) if j.get("card_id") else None
+            j |= {"card": enrich(c_, *_active())} if c_ else {"state": "error", "error": "This card was removed."}
     with JLOCK:
         done = [j["finished"] - j["started"] for j in JOBS.values() if j.get("finished") and j.get("started")]
     avg = sum(done[-10:]) / len(done[-10:]) if done else None
     for j in js:
         j.pop("sha", None)
+        j.pop("uid", None)
+        j.pop("saving", None)
     # v0.4.6 #1: a reviewer's scan results name no other person's card
     if scoped(u_) and any(j.get("card") for j in js):
         vis_ = visible_ids(u_)
@@ -3207,18 +3616,18 @@ def list_jobs(request: Request, ids: str = "", batch: str = ""):
                 j["card"] = (
                     enrich(store.get(cid_), cards_, metas_, vis=vis_) if cid_ in vis_ else {"id": cid_, "hidden": True}
                 )
-    # round 14 (newcomer r12): cards from OTHER people waiting to be read ahead of these (the reading line is shared)
-    mine = [j.get("created") or 0 for j in js if j.get("state") in ("queued", "reading")]
-    with JLOCK:
-        ahead = sum(
-            1
-            for j in JOBS.values()
-            if j["id"] not in want
-            and j.get("state") in ("queued", "reading")
-            and j.get("kind") != "pdf"
-            and mine
-            and (j.get("created") or 0) < max(mine)
-        )
+    # round 14 (newcomer r12): cards waiting to be read ahead of these (the reading line is shared, people take turns)
+    mine = [j for j in js if _in_line(j)]
+    ahead = 0
+    if mine:
+        with JLOCK:
+            own = JOBS.get(mine[0]["id"]) or mine[0]
+            last = max(j.get("created") or 0 for j in mine)
+            ahead = _others_ahead(_person(own), len(mine)) + sum(
+                1
+                for j in JOBS.values()
+                if j["id"] not in want and _in_line(j) and _person(j) == _person(own) and (j.get("created") or 0) < last
+            )
     return {"jobs": js, "avg_seconds": avg, "queue_ahead": ahead}
 
 
@@ -3246,6 +3655,9 @@ AI_MAX_WAIT = int(os.environ.get("AI_MAX_WAIT", "14400"))
 def _ai_worker():
     """Audit 2026-10 P0-3: one failing card (e.g. 'database is locked') must not end the thread and stop every later check."""
     while True:
+        if reader.STOPPING.is_set():  # closing: the cards keep their place, the next start goes on with them
+            time.sleep(1)
+            continue
         try:
             _ai_worker_step()
         except Exception as e:
@@ -3259,7 +3671,6 @@ def _ai_worker_step():
         time.sleep(0.25)  # yield to a person's back-of-card OCR
     if AI_WAIT.get(cid) != (prio, seq):
         return  # superseded (e.g. re-queued as manual)
-    AI_WAIT.pop(cid, None)
     try:
         c = store.get(cid)
         m = meta(cid)
@@ -3277,6 +3688,12 @@ def _ai_worker_step():
         why_skip = "the AI was busy for too long"
     else:
         why_skip = None
+    if not why_skip and not _ai_ready():
+        AI_Q.put((prio, seq, cid, why))  # same place in the line
+        return
+    if AI_WAIT.get(cid) != (prio, seq):
+        return  # skipped by an admin, or asked for again, while the model was being asked
+    AI_WAIT.pop(cid, None)
     if why_skip:
         if c:
             set_meta(cid, ai_status="skipped", ai_detail=json.dumps({"why": why, "note": why_skip}))
@@ -3289,6 +3706,56 @@ def _ai_worker_step():
         AI_TIMES.append(time.time() - t0)
         del AI_TIMES[:-10]
         AI_RUNNING.clear()
+
+
+AI_GRACE = 600  # s the line waits for a model that nothing seems to be starting
+AI_DOWN = {"since": 0.0, "last": 0.0}
+
+
+def _ai_ready():
+    """Does the model answer? While it is loading (a minute or more after every start) or being restarted, the cards keep
+    their place in the line; they used to be marked 'AI not available' for good. Only when nothing is starting it for 10
+    minutes do they say so."""
+    if ai_available():
+        AI_DOWN["last"] = 0.0
+        return True
+    now = time.time()
+    if now - AI_DOWN["last"] > 60:
+        AI_DOWN["since"] = now
+    AI_DOWN["last"] = now
+    if now - AI_DOWN["since"] > AI_GRACE and not ai_coming():
+        for cid in list(AI_WAIT):
+            AI_WAIT.pop(cid, None)
+            set_meta(cid, ai_status="unavailable")
+    reader.STOPPING.wait(3)
+    return False
+
+
+def _ai_recover():
+    """After a restart: the cards that were waiting for the AI, or being read by it, go back in line, also the ones that were
+    about to be tried again. Runs before the worker takes its first card."""
+    rows = db().execute(
+        "SELECT card_id, ai_detail FROM card_meta WHERE ai_status IN ('queued','checking') "
+        "OR (ai_status='failed' AND ai_detail LIKE '%\"retrying\": true%') ORDER BY card_id"
+    )
+    for cid, detail in rows.fetchall():
+        if cid in AI_WAIT:
+            continue  # asked for since this start
+        try:
+            d = json.loads(detail or "{}")
+            asked = "requested" in (d.get("why") or []) or (d.get("manual") and "retry" not in d)
+            set_meta(cid, ai_status=None)
+            maybe_ai_check(cid, force=bool(asked), waited=True)
+        except Exception as e:
+            print("ai recovery error:", cid, repr(e), flush=True)
+
+
+def _ai_thread():
+    try:
+        _ai_recover()
+    except Exception as e:
+        print("ai recovery error:", repr(e), flush=True)
+    _ai_worker()
 
 
 # started by start_workers() from the served app's lifespan, never on import (mctrade-r3 incident)
@@ -3416,7 +3883,15 @@ def ai_available():
         return False
 
 
-def maybe_ai_check(cid, force=False):
+def ai_coming():
+    """The model doesn't answer yet, but its server is there and loading it."""
+    from . import vlm, ai_helper
+
+    return ai_helper.running() or vlm.loading()
+
+
+def maybe_ai_check(cid, force=False, waited=False):
+    """waited: the card was in the AI line before a restart, so it goes back in line whether or not the AI answers already."""
     if auth.get_setting("ai_check_enabled") != "1" and not force:
         return "off"
     c = store.get(cid)
@@ -3426,7 +3901,7 @@ def maybe_ai_check(cid, force=False):
     if not force and (c["fields"].get("sources") or {}).get("qr"):
         return "not needed"
     why = ["requested"] if force else (ai_reason(c["fields"]) or ["read"])
-    if not ai_available():
+    if not (waited or ai_available() or ai_coming()):
         set_meta(cid, ai_status="unavailable")
         return "unavailable"
     if meta(cid).get("ai_status") == "checking":
@@ -3609,6 +4084,8 @@ def _ai_run(cid, why):
                 # the pipeline's own merge and the steps after it (outside the lock)
                 r = scan_limited(data, None, vlm_result=v) or None
             except Exception as e:
+                if reader.STOPPING.is_set():
+                    raise
                 print(f"AI apply: re-read failed on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
             if r is None:
                 why_not = "reread_failed"
@@ -3684,9 +4161,14 @@ def _ai_run(cid, why):
                 | _ai_differs(f, src, read),
             )
     except Exception as e:
+        if reader.STOPPING.is_set():
+            return  # the app is closing (and the AI with it): still 'checking', so the next start reads this card
         slow = isinstance(e, TimeoutError) or "timed out" in str(e).lower()
         refused = (
-            "refused" in str(e).lower() or "urlerror" in type(e).__name__.lower() or "connection" in str(e).lower()
+            "refused" in str(e).lower()
+            or "urlerror" in type(e).__name__.lower()
+            or "connection" in str(e).lower()
+            or getattr(e, "code", None) == 503  # the server is there but still loading the model
         )
         # technical detail: console only
         print(f"AI check error on card {cid}: {type(e).__name__}: {str(e)[:200]}", flush=True)
@@ -5705,8 +6187,12 @@ def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None)
         fh.write(data)
     # audit 2026-10: a replaced back photo is no longer deleted here (Undo restores the old one and needs the file); it is
     # unreferenced from now on, so the retention clean-up removes it with its thumbnails as an orphan
-    with WRITE_LOCK, store.tx():
-        return _attach_back_write(cid, c, r, name, initials, user)
+    try:
+        with WRITE_LOCK, store.tx():
+            return _attach_back_write(cid, c, r, name, initials, user)
+    except BaseException:
+        remove_photo(name)  # e.g. the card was deleted permanently while its back was being read
+        raise
 
 
 from . import parser as _P
@@ -6537,74 +7023,85 @@ def undo(request: Request, body: dict = Body(default={})):
 
 def recover():
     """After a crash or restart: re-queue uploads that were accepted but not yet read (same job id, so an open browser
-    keeps tracking them), and reset AI checks that were in flight."""
+    keeps tracking them). Runs while the app already takes new uploads. AI checks: _ai_recover."""
     n = 0
-    for fn in os.listdir(DONE):
-        p = os.path.join(DONE, fn)
-        if time.time() - os.path.getmtime(p) > 86400:
-            os.remove(p)
-    for fn in sorted(os.listdir(INBOX), key=lambda x: os.path.getmtime(os.path.join(INBOX, x))):
-        if not fn.endswith(".json"):
-            continue
-        jid = fn[:-5]
+    jids = sorted(
+        (f[:-5] for f in os.listdir(INBOX) if f.endswith(".json")),
+        key=lambda j: _mtime(_inbox(j, ".bin")) or _mtime(_inbox(j, ".pdf")),
+    )
+    # a file the app may have crashed on goes last: it can't hold up the others
+    for jid in sorted(jids, key=lambda j: os.path.exists(_inbox(j, ".reading"))):
         try:
-            with open(os.path.join(INBOX, fn)) as fh:
-                args = json.load(fh)
-            bp = os.path.join(INBOX, jid + (".pdf" if args.get("kind") == "pdf" else ".bin"))
-            if not os.path.isfile(bp):
-                raise FileNotFoundError(bp)
-        except Exception:
-            _inbox_clear(jid)
-            continue
-        if os.path.exists(os.path.join(INBOX, jid + ".reading")):
-            # round 20 (skeptic C1): the server died while reading this file. Re-queueing it could crash it again (a
-            # crash loop), so it is set aside as failed with a calm message instead.
+            n += _recover_one(jid)
+        except Exception as e:  # e.g. the file is locked by a virus scanner: the next start tries again
+            print("upload recovery error:", jid, type(e).__name__, e, flush=True)
+    if n:
+        print(f"recovered {n} unfinished upload(s)")
+    return n
+
+
+def _recover_one(jid):
+    """One upload of an earlier run -> back in line. Returns 1, or 0 when there is nothing to do."""
+    with JLOCK:
+        if jid in JOBS:
+            return 0  # sent since this start
+    try:
+        with open(_inbox(jid, ".json")) as fh:
+            args = json.load(fh)
+        pdf = args.get("kind") == "pdf"
+        if not os.path.isfile(_inbox(jid, ".pdf" if pdf else ".bin")):
+            raise FileNotFoundError(jid)
+    except (FileNotFoundError, ValueError):
+        _inbox_clear(jid)
+        return 0
+    if "uid" not in args and not pdf and os.path.exists(_inbox(jid, ".reading")):
+        # stored by a version before 2026-12, whose cards don't have the number of their upload yet: its card may be there
+        r = (
+            db()
+            .execute(
+                "SELECT m.card_id FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.job_id IS NULL AND m.sha256=? "
+                "AND COALESCE(m.batch,'')=? AND c.created>=? ORDER BY m.card_id DESC LIMIT 1",
+                (args.get("sha"), args.get("batch") or "", _mtime(_inbox(jid, ".json")) - 5),
+            )
+            .fetchone()
+        )
+        if r:
+            set_meta(r[0], job_id=jid)
+    # the app died while it was reading this file (with its card already there, only the rest is left to do: _run). Usually
+    # that was a power cut or somebody ending the app, not the file: it is read again. Only a file that was being read
+    # MAX_CRASHES times is set aside (round 20, skeptic C1: one that really crashes the app must not do so for ever)
+    if os.path.exists(_inbox(jid, ".reading")) and _job_card(jid) is None:
+        args["tries"] = args.get("tries", 0) + 1
+        if args["tries"] >= MAX_CRASHES and pdf:  # only the page it died on is left out
+            args = {"next": 0, "children": []} | args
+            args["children"].append(_page_failed(args, CALM_POISON_PAGE))
+            args |= {"next": args["next"] + 1, "tries": 0}
+        _save_args(jid, args)
+        if args["tries"] >= MAX_CRASHES:
             j = {
                 "id": jid,
-                "kind": args.get("kind"),
                 "state": "error",
                 "file": args.get("fname"),
                 "batch": args.get("batch") or "",
                 "error": CALM_POISON,
                 "finished": time.time(),
             }
-            # audit 2026-10 P1: the crash may have come AFTER the card was saved (history, AI check, enrich). Then the
-            # file was read fine: report the job as done with that card instead of blaming the file.
-            r_ = (
-                args.get("sha")
-                and args.get("kind") != "pdf"
-                and db()
-                .execute(
-                    "SELECT m.card_id FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.sha256=? AND COALESCE(m.batch,'')=? AND c.created>=? ORDER BY m.card_id DESC LIMIT 1",
-                    (args["sha"], args.get("batch") or "", os.path.getmtime(os.path.join(INBOX, fn)) - 5),
-                )
-                .fetchone()
-            )
-            if r_:
-                j |= {"state": "done", "error": None, "card": {"id": r_[0]}}
             _done_record(jid, j)
-            _inbox_clear(jid)
-            print("set aside a file that was being read when the server stopped:", jid)
-            continue
+            _keep_failed(jid)
+            print("set aside a file that was being read every time the scanner stopped:", jid)
+            return 0
+    _inbox_clear(jid, (".reading",))
+    return _requeue(jid, args)
+
+
+def _requeue(jid, args):
+    """An upload that is in the inbox goes (back) in line. Returns 1, or 0 when it is there already."""
+    with JLOCK:
+        if (JOBS.get(jid) or {"state": "error"})["state"] != "error":
+            return 0
         if args.get("kind") == "pdf":
-            with JLOCK:
-                JOBS[jid] = {
-                    "id": jid,
-                    "kind": "pdf",
-                    "state": "queued",
-                    "file": args["fname"],
-                    "batch": args["batch"] or "",
-                    "created": time.time(),
-                    "who": args.get("who"),
-                    "pages": args.get("pages"),
-                    "page": 0,
-                    "children": [],
-                    "recovered": True,
-                }
-            SPLIT_POOL.submit(_split_pdf, jid)
-            n += 1
-            continue
-        with JLOCK:
+            JOBS[jid] = _pdf_job(jid, args)
+        else:
             JOBS[jid] = {
                 "id": jid,
                 "state": "queued",
@@ -6612,21 +7109,29 @@ def recover():
                 "batch": args["batch"] or "",
                 "sha": args["sha"],
                 "created": time.time(),
-                "ahead": n,
-                "recovered": True,
-                "who": args.get("who"),
-            }  # round 20 (M1): keep the owner
-        POOL.submit(_run, jid, None, **args)
-        n += 1
-    try:
-        for r in db().execute("SELECT card_id FROM card_meta WHERE ai_status IN ('queued','checking')").fetchall():
-            set_meta(r[0], ai_status=None)
-            maybe_ai_check(r[0])
-    except Exception as e:
-        print("ai recovery error:", e)
-    if n:
-        print(f"recovered {n} unfinished upload(s)")
-    return n
+                "ahead": 0,
+                "who": args.get("who"),  # round 20 (M1): keep the owner
+                "uid": args.get("uid"),
+            }
+        JOBS[jid]["recovered"] = True
+    _line_up(jid, args)
+    return 1
+
+
+def stop_reading(wait=8):
+    """The app is closing: what is being read goes back in line in the inbox, and the next start reads it. Returns when
+    nothing is being read any more (a card that is just being saved is finished first), at the latest after `wait` seconds.
+    Before this, closing either waited for the whole line or counted the file being read as the one that broke the app."""
+    reader.stop_all()
+    end = time.time() + wait
+    while True:
+        with JLOCK:
+            busy = [j for j in JOBS.values() if j.get("state") in ("reading", "splitting")]
+            if not busy or time.time() > end:
+                for jid in [k for k, j in JOBS.items() if j.get("state") == "queued"]:
+                    JOBS.pop(jid)  # they are in the inbox: recover() finds them there
+                return not busy
+        time.sleep(0.05)
 
 
 # ---------------------------------------------------------------- background workers (round 6)
@@ -6670,12 +7175,32 @@ def start_workers():
             + "\nWORKERS NOT STARTED: "
             + WORKERS["why"]
             + ".\nUploads to THIS server are read, but crash recovery,"
-            " AI double-checks and retention run only in the other process.\n" + "!" * 78 + "\n",
+            " AI double-checks and retention run only in the other process until it ends.\n" + "!" * 78 + "\n",
             flush=True,
         )
         return False
+    _run_workers(fd)
+    return True
+
+
+def workers_when_free():
+    """For the served app when start_workers() said no: the other process is usually this app's last run, still closing
+    (window closed and opened again at once). It is asked again until the lock is free; it used to be asked once, so the
+    reopened app had no recovery, AI checks, photo deletion or nightly backup until it was next restarted."""
+
+    def wait():
+        while not reader.STOPPING.wait(3):
+            fd = _take_lock()
+            if fd is not None:
+                print("The other process has ended: this one runs the workers now.", flush=True)
+                return _run_workers(fd)
+
+    threading.Thread(target=wait, daemon=True, name="wait-for-workers").start()
+
+
+def _run_workers(fd):
     WORKERS.update(started=True, lock_fd=fd, why="running")
-    threading.Thread(target=_ai_worker, daemon=True, name="ai-check").start()
+    threading.Thread(target=_ai_thread, daemon=True, name="ai-check").start()
     threading.Thread(target=_retention_loop, daemon=True, name="retention").start()
     threading.Thread(target=recover, daemon=True, name="recover").start()
     try:
@@ -6688,7 +7213,6 @@ def start_workers():
         _bk.start()
     except Exception as e:
         print("backup scheduler not started:", e)
-    return True
 
 
 # ---------------------------------------------------------------- audit 2026-10 P2: modules split out of this file

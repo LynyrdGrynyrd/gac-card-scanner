@@ -4,6 +4,8 @@ The older checks read only the Content-Length header. A chunked upload (Transfer
 and the handlers then read the whole file into memory before their own size check, so one request could fill RAM or disk.
 This pure-ASGI middleware sits in front of the app and answers 413 as soon as the running total passes the limit."""
 
+import time
+
 from starlette.responses import JSONResponse
 
 
@@ -18,6 +20,8 @@ class BodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
+        # when the request began: handlers run only once the whole body has arrived (see ui.create_job: Cancel)
+        scope["gac_started"] = time.time()
         limit = self.limit() if callable(self.limit) else self.limit
         for k, v in scope.get("headers") or []:  # a declared size over the limit is refused before reading anything
             if k == b"content-length":

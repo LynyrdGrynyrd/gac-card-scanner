@@ -530,6 +530,7 @@ async function poll() {
     for (const job of j.jobs) {
       const r = byJob.get(job.id);
       if (!r) continue;
+      r.canRetry = !!job.can_retry;
       if (r.pdf) {
         addKids(r, job);
         if (job.state === "split") {
@@ -636,7 +637,9 @@ function rowHTML(r) {
   if (r.state === "queued" && r.pdf) st = "PDF in line to be read";
   if (r.msg) st += `<span class="why">${esc(r.msg)}</span>`;
   if (r.state === "wait" && AUTH_PAUSED) st += `<span class="why">Paused until you sign in again</span>`;
-  if (r.blob && (r.state === "err" || (r.state === "rej" && r.retry)))
+  if (r.canRetry && r.state === "err")
+    st += ` <button type="button" class="link" data-reread="${r.key}">Try again</button>`;
+  else if (r.blob && (r.state === "err" || (r.state === "rej" && r.retry)))
     st += ` <button type="button" class="link" data-retry="${r.key}">Retry</button>`; // audit 2026-10
   if (r.state === "dup")
     st += ` <span class="why">${r.dupOf ? `<a href="#review/${r.dupOf}">Open card #${r.dupOf}</a> · ` : ""}${r.blob ? `<button type="button" class="link" data-again="${r.key}">Scan it anyway</button>` : ""}</span>`;
@@ -741,6 +744,23 @@ $("#batchList").addEventListener("click", e => {
   const r = S.B.rows.find(x => x.key === k);
   r.msg = "";
   upload(r, true);
+});
+// "Try again" when reading failed: the server still has the photo (for a day), so this needs no copy of it in this tab
+$("#batchList").addEventListener("click", async e => {
+  const r = S.B && S.B.rows.find(x => x.key === e.target.dataset.reread);
+  if (!r) return;
+  try {
+    await post(`/api/jobs/${r.job}/retry`, {});
+    Object.assign(r, {state: "queued", msg: "", canRetry: false});
+    S.B.stopped = false;
+    S.B.stopMsg = "";
+  } catch (x) {
+    r.msg = x.message;
+    r.canRetry = ![404, 409].includes(x.status); // the copy is gone, or the photo is a card by now
+  }
+  saveB();
+  renderBatch();
+  poll();
 });
 // round 19: Cancel stops the cards still waiting (not yet uploaded or in line to be read); cards already added stay.
 async function cancelJobs(rows) {

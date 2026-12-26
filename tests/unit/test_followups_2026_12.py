@@ -75,7 +75,8 @@ def test_a_desktop_that_is_always_short_of_memory_still_reads(monkeypatch):
     monkeypatch.setattr(ui, "mem_free_mb", lambda: 100)
     monkeypatch.setattr(ui, "_MEM_GO", {"until": 0.0})
     monkeypatch.setattr(ui.time, "time", lambda: clock[0])
-    monkeypatch.setattr(ui.time, "sleep", lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s)))
+    # the wait ends at once when the scanner is stopped, so it is a wait for that signal
+    monkeypatch.setattr(reader.STOPPING, "wait", lambda s: (slept.append(s), clock.__setitem__(0, clock[0] + s)))
 
     def waited(max_s=3600):  # an end in any case: with the minute limit broken this must fail, not run forever
         slept.clear()

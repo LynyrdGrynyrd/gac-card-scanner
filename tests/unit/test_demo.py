@@ -111,3 +111,23 @@ def test_demo_off_by_default(monkeypatch):
 
     monkeypatch.delenv("GAC_DEMO", raising=False)
     assert not D.enabled()
+
+
+def test_cap_counts_every_card_of_one_photo(demo, monkeypatch):
+    """One photo or PDF page with many cards used to get past the cap: it was asked once per file, not per card."""
+    import random
+    from PIL import Image
+
+    ui, D = demo["ui"], demo["D"]
+    monkeypatch.setattr(ui, "_line_up", lambda *a: None)  # they stay in line
+    room = D.capacity_left()
+    got = []
+    for i in range(room + 3):
+        b = io.BytesIO()
+        Image.frombytes("L", (60, 34), random.Random(i).randbytes(60 * 34)).resize((600, 340)).save(b, "PNG")
+        got.append(ui._enqueue_one(b.getvalue(), f"c{i}.png", "auto", "demo-many", "", "", "DEMO", None))
+    try:
+        assert room > 0 and [isinstance(r, dict) for r in got] == [True] * room + [False] * 3
+        assert got[-1].status_code == 429 and D.capacity_left() == 0
+    finally:
+        ui.JOBS.clear()

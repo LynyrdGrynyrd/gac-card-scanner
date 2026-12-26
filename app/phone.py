@@ -511,6 +511,8 @@ async def p_upload(
         batch_label=v["batch_label"] or "Phone scans",
         who=v["initials"],
         back=bdata,
+        t0=request.scope.get("gac_started"),
+        uid=v["user"],
     )
     if isinstance(r, Response):
         return r
@@ -538,11 +540,8 @@ def p_jobs(request: Request):
         return JSONResponse({"error": "expired", "need": "pair"}, 401)
     from . import ui
 
+    want = _own_jobs(v)
     with ui.JLOCK:
-        want = set(v["jobs"])
-        for j in ui.JOBS.values():  # round 20: a PDF is one background job that adds its cards as it reads each page
-            if j["id"] in want and j.get("kind") == "pdf":
-                want |= {c["job"] for c in j.get("children") or [] if c.get("job")}
         par = {
             c["job"]: j["id"]
             for j in ui.JOBS.values()
@@ -560,4 +559,34 @@ def p_jobs(request: Request):
             for j in ui.JOBS.values()
             if j["id"] in want
         ]
+    for j in js:
+        if j["state"] == "error":
+            j["can_retry"] = os.path.isfile(ui._inbox(j["id"], ".failed"))
     return {"jobs": js}
+
+
+def _own_jobs(v):
+    """The uploads of this pairing and, of a PDF, the cards it made."""
+    from . import ui
+
+    with ui.JLOCK:
+        want = set(v["jobs"])
+        for j in ui.JOBS.values():  # round 20: a PDF is one background job that adds its cards as it reads each page
+            if j["id"] in want and j.get("kind") == "pdf":
+                want |= {c["job"] for c in j.get("children") or [] if c.get("job")}
+    return want
+
+
+@phone_app.post("/m/api/jobs/{jid}/retry")
+def p_retry(jid: str, request: Request):
+    """'Try again' for a photo that couldn't be read: the phone no longer has it, the computer keeps it for a day."""
+    tok, v = _session(request)
+    if not v:
+        _bad(auth._client(request))
+        return _expired()
+    if not hmac.compare_digest(request.headers.get(CSRF_HEADER, "").encode(), csrf_for(tok).encode()):
+        return JSONResponse({"error": "Security token missing. Reload the page.", "need": "reload"}, 403)
+    from . import ui
+
+    # only what this phone sent; the same answer as for a photo that is no longer kept
+    return ui.read_again(jid if jid in _own_jobs(v) else "", {"id": v["user"], "initials": v["initials"]})
