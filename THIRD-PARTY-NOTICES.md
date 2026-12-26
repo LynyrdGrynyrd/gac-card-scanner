@@ -63,12 +63,12 @@ First listed with `pip-licenses` from a clean install of `requirements.lock.txt`
 | typing-inspection | MIT | pydantic, fastapi |
 
 ### Source code of the GPL and LGPL libraries
-They come inside the ready-made packages (wheels) of OpenCV and pillow-heif from pypi.org, unchanged. The versions below were read from opencv-python 5.0.0.93 (macOS, Apple silicon) and pillow-heif 1.8.1.
+They come inside the ready-made packages (wheels) of OpenCV and pillow-heif from pypi.org, unchanged. The versions below were read from opencv-python 5.0.0.93 (macOS, Apple silicon) and pillow-heif 1.9.0.
 - FFmpeg in the macOS OpenCV wheel: 7.1.1, built by Homebrew: ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
 - x264 (library version 164): code.videolan.org/videolan/x264
 - x265 (library version 215 in OpenCV, 217 in pillow-heif): bitbucket.org/multicoreware/x265_git
 - Rubber Band: breakfastquay.com/rubberband; vid.stab: github.com/georgmartius/vid.stab
-- libheif 1.23.6: github.com/strukturag/libheif; libde265: github.com/strukturag/libde265
+- libheif 1.23.7: github.com/strukturag/libheif; libde265: github.com/strukturag/libde265
 - FFmpeg and Qt 5 in the Windows and Linux wheels: built by the OpenCV project, see github.com/opencv/opencv-python and github.com/opencv/opencv_3rdparty
 - GEOS (in shapely): github.com/libgeos/geos
 
