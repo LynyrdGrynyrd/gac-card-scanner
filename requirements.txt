@@ -1,6 +1,8 @@
 # GAC Card Scanner: runtime dependencies (ranges). Install the tested, fully pinned set instead:  pip install -r requirements.lock.txt
-# Regenerate the lock after changing this file:  uv pip compile requirements.txt --universal --python-version 3.12 -o requirements.lock.txt
+# Regenerate the lock after changing this file:  uv pip compile requirements.txt --universal --python-version 3.12 -o requirements.lock.txt   (exact command: the lock's header)
+# Upper limits are deliberate; .github/dependabot.yml ignores the same versions.
 fastapi>=0.110
+starlette>=1.3.1         # comes with fastapi, but pip keeps an old one it finds: older versions have known security holes
 uvicorn>=0.29
 python-multipart>=0.0.9
 pytesseract>=0.3.10
@@ -8,12 +10,12 @@ phonenumbers>=8.13
 pillow>=13.0           # 13.0 fixes the 2026-10 image-decoder advisories (pip-audit); card photos come from outside
 openpyxl>=3.1
 numpy>=1.26
-opencv-python>=4.8       # NOT the -headless build: rapidocr-onnxruntime depends on opencv-python, and having both installs two packages that overwrite each other's cv2/ folder
+opencv-python>=4.8,<5.1  # 5.1 has no files for macOS 14, which we promise. NOT the -headless build: rapidocr-onnxruntime depends on opencv-python, and having both installs two packages that overwrite each other's cv2/ folder
 onnxruntime>=1.17
-rapidocr-onnxruntime>=1.2.3
+rapidocr-onnxruntime==1.2.3  # reads the cards: another version reads them differently, so it is changed on its own (OSS-SURVEY.md)
 zxing-cpp>=2.2
 cryptography>=42
-rapidfuzz>=3.0
+rapidfuzz>=3.0,<4         # name matching: a new major version is measured on its own first
 qrcode>=7.4              # phone mode pairing QR code (app/phone.py)
 gender-guesser>=0.4.0   # GPL-3.0: first-name lexicon used by app/parser.py (see THIRD-PARTY-NOTICES.md)
 pillow-heif>=0.18     # round 18: HEIC/HEIF input. BSD-3 bindings; binary wheel bundles LGPL-3 libheif/libde265 + GPL-2 x265 (THIRD-PARTY-NOTICES.md)

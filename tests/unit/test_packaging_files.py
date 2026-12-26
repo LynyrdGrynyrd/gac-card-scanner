@@ -56,6 +56,35 @@ def test_lock_is_a_full_pin_set_without_the_headless_opencv():
     assert not missing, missing
 
 
+def test_ranges_hold_back_the_updates_that_do_not_fit():
+    """2026-12: the lock is made from these ranges, and start.command / start.bat fall back to them, so what must not come in
+    is kept out here: other card readings, other name matching, OpenCV files for macOS 15 only, an unsafe Starlette."""
+    from packaging.requirements import Requirement
+
+    lines = (l.split("#", 1)[0].strip() for l in read("requirements.txt").splitlines())
+    spec = {r.name: r.specifier for r in map(Requirement, filter(None, lines))}
+    for name, refused in (
+        ("rapidocr-onnxruntime", "1.4.4"),
+        ("rapidfuzz", "4.0.1"),
+        ("opencv-python", "5.1.0.95"),
+        ("starlette", "1.3.0"),
+    ):
+        assert name in spec and not spec[name].contains(refused), name
+    pins = lock_pins()
+    assert not [n for n, s in spec.items() if not s.contains(pins[n])]
+
+
+def test_ci_checks_the_lock_against_the_macos_we_promise():
+    """2026-12: an OpenCV update needed macOS 15 while the README promises 14, and nothing noticed: CI and the release build
+    on newer Macs. CI now asks PyPI for the files a Mac with the promised version can install."""
+    promised = re.search(r"Apple silicon[^|]*macOS (\d+) or newer", read("README.md")).group(1)
+    runs = [str(st.get("run", "")) for j in _workflow("ci.yml")[1]["jobs"].values() for st in j["steps"]]
+    step = next((r for r in runs if "--platform macosx_" in r), "")
+    assert f"--platform macosx_{promised}_0_arm64" in step and "-r requirements.lock.txt" in step
+    # --ignore-installed: otherwise a package the runner already has counts as found
+    assert "--only-binary=:all:" in step and "--ignore-installed" in step
+
+
 def _workflow(name):
     yaml = pytest.importorskip("yaml")
     return read(".github", "workflows", name), yaml.safe_load(read(".github", "workflows", name))
@@ -142,6 +171,10 @@ def test_installer_and_signing_scripts():
     assert 'if not exist "%SRV%"' in read("start-ai-checker.bat")
 
 
+def _dependabot():
+    return pytest.importorskip("yaml").safe_load(read(".github", "dependabot.yml"))
+
+
 def test_dependabot_does_not_propose_python_image_upgrades():
     """2026-11: the images stay on the Python the lock is compiled for (the FROM check above), so a Dependabot PR that bumps
     the image tag can only fail this suite. Digest updates of the same tag still come."""
@@ -150,3 +183,44 @@ def test_dependabot_does_not_propose_python_image_upgrades():
         r'ignore:\n(?:\s*#.*\n)*\s*- dependency-name: python\n\s*update-types: \["version-update:semver-major", "version-update:semver-minor"\]',
         docker,
     )
+
+
+def test_dependabot_splits_python_updates_and_leaves_the_held_ones_alone():
+    """2026-12: every weekly pull request mixed all updates, so one that could not be installed blocked the rest."""
+    pip = next(u for u in _dependabot()["updates"] if u["package-ecosystem"] == "pip")
+    groups = pip["groups"]
+    assert list(groups) == ["test-tools", "web", "file-readers", "other"]  # the first match wins, so "*" comes last
+    assert groups["test-tools"]["dependency-type"] == "development" and groups["other"]["patterns"] == ["*"]
+    pins = lock_pins()
+    for g in ("web", "file-readers"):
+        assert not [n for n in groups[g]["patterns"] if n not in pins], g
+    ignored = {i["dependency-name"]: i.get("versions") for i in pip["ignore"]}
+    assert ignored["rapidocr-onnxruntime"] is None
+    assert ignored["rapidfuzz"] == [">=4"] and ignored["opencv-python"] == [">=5.1"]  # as in requirements.txt
+    for n in ("pydantic", "pydantic-core", "schemathesis", "jsonschema-rs", "graphql-core", "pyee"):
+        assert n in ignored and ignored[n] is None, n
+    assert pip["versioning-strategy"] == "increase-if-necessary"  # the ranges in requirements.txt stay as written
+
+
+def test_the_certificate_for_phones_is_accepted(tmp_path, capsys):
+    """2026-12: app/make_cert.py is all the app uses `cryptography` for, and nothing ran it, so a new major version could
+    have broken the office Wi-Fi mode unseen. A client that trusts the certificate connects by name and by address."""
+    import ssl
+    from app import make_cert
+
+    make_cert.main(str(tmp_path))
+    cert = str(tmp_path / "cert.pem")
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, str(tmp_path / "key.pem"))
+    client = ssl.create_default_context(cafile=cert)
+    for host in ("localhost", "127.0.0.1"):
+        a, b = ssl.MemoryBIO(), ssl.MemoryBIO()
+        ends = [client.wrap_bio(a, b, server_hostname=host), server.wrap_bio(b, a, server_side=True)]
+        for _ in range(10):
+            for end in list(ends):
+                try:
+                    end.do_handshake()
+                    ends.remove(end)
+                except ssl.SSLWantReadError:
+                    pass
+        assert not ends, host

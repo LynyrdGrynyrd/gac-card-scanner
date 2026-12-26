@@ -182,6 +182,10 @@
 - There is now a page that says how to report a security problem privately and what the scanner is not built for (`SECURITY.md`).
 - Instructions for developers (running from source, Docker, HTTPS, tests, building the installers) moved to `docs/DEVELOPING.md`.
 
+### Newer versions of the parts it is built from
+- The libraries the app uses are up to date, including the ones that open PDF files and iPhone photos (HEIC). How cards are read does not change: on our 57 test cards every detail came out the same as before.
+- The Docker version starts from a newer system image with the latest security fixes.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
