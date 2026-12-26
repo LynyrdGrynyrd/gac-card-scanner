@@ -168,7 +168,7 @@ flowchart LR
   K --> L[Duplicate match vs existing_contacts.csv]
   K -.future, after approval + API key.-> M[(MC Trade API: OAuth2 client_credentials)]
 ```
-Files: `app/ocr.py` (engines), `app/parser.py` (fields+confidence), `app/store.py` (SQLite queue), `app/export.py`, `app/mctrade_sync.py` (stub), `app/main.py` (web UI), `data/existing_contacts.csv` (fake CRM sample), `tests/` (synthetic cards, ground truth, eval).
+Files: `app/ocr.py` (engines), `app/parser.py` (fields+confidence), `app/store.py` (SQLite queue), `app/export.py`, `app/mctrade_sync.py` (compares cards with the MC Trade contacts file), `app/main.py` (web UI), `data/existing_contacts.csv` (fake CRM sample), `tests/` (synthetic cards, ground truth, eval).
 
 
 ## License

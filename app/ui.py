@@ -715,7 +715,20 @@ def payload_problems(fields):
 
 
 def hard_errors(f):
-    """Problems that 'Approve anyway' can NOT override: a blank first name, and values that are certainly not an email / phone number."""
+    """Problems that 'Approve anyway' can NOT override: a blank first name, and values that are certainly not an email / phone number.
+    When the check itself fails, that is a problem too: the lists showed such a card as not blocked."""
+    try:
+        return _hard_errors(f)
+    except Exception as e:  # logged without the error's text: it can hold a person's details
+        import traceback
+
+        at = traceback.extract_tb(e.__traceback__)[-1]
+        print(f"card check failed: {type(e).__name__} at {os.path.basename(at.filename)}:{at.lineno}", flush=True)
+        # 'card' is not a field, so nobody can confirm it with 'This is correct'
+        return {"card": "This card could not be checked. Compare every field with the photo and correct the odd one."}
+
+
+def _hard_errors(f):
     err = {}
     if not (f.get("first_name") or "").strip():
         err["name"] = "First name is required." if f.get("last_name") else "Name is required (at least a first name)."
@@ -1084,8 +1097,11 @@ def overridable(f):
     """Fields whose hard check can be confirmed with 'This is correct': only garbled-looking values, never formula/HTML."""
     from . import mctrade_export as _mx
 
-    g = garbled_errors({**f, "confirmed_ok": {}})
-    cp = _mx.content_problems(f)
+    try:
+        g = garbled_errors({**f, "confirmed_ok": {}})
+        cp = _mx.content_problems(f)
+    except Exception:
+        return []  # hard_errors says the card could not be checked: there is no single value to confirm
     out = []
     for k in g:
         fk = "first_name" if k == "name" else k
@@ -1653,10 +1669,7 @@ def attention(c, d, cards=None, names=None):
     for k, msg in v.items():
         r.append({"code": "invalid", "field": k, "text": msg})
     # round 21 (datamanager/part-timer r20): hard problems are in To check as soon as the card opens, not only at Approve
-    try:
-        hard = {k: m_ for k, m_ in hard_errors(f).items() if k not in v and not (k == "name" and "name" in v)}
-    except Exception:
-        hard = {}
+    hard = {k: m_ for k, m_ in hard_errors(f).items() if k not in v and not (k == "name" and "name" in v)}
     for k, msg in hard.items():
         r.append({"code": "hard", "field": "first_name" if k == "name" else k, "text": "Blocks approval: " + msg})
     hard_f = {"first_name" if k == "name" else k for k in hard} | set(v)
@@ -1969,11 +1982,8 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         "ai_progress": ai_progress(c["id"]) if m.get("ai_status") in ("queued", "checking") else None,
         "needs_admin": _na(m),
     }
-    try:
-        # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
-        out["blocked"] = c["status"] == "pending" and bool(hard_errors(f))
-    except Exception:
-        out["blocked"] = False
+    # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
+    out["blocked"] = c["status"] == "pending" and bool(hard_errors(f))
     if full:
         d = {k: v for k, v in d.items() if k not in ("meta", "_hidden", "_vis")}
         # v0.4.9 #5: 'Exported before' comes from the ONE 'Sent to MC Trade' record (MC Trade import files only): shown only
@@ -2102,27 +2112,34 @@ MEM_MIN_MB = int(os.environ.get("MEM_MIN_MB", "1000"))  # round 21 (skeptic r20)
 
 
 def mem_free_mb():
-    try:
-        with open("/proc/meminfo") as fh:
-            for ln in fh:
-                if ln.startswith("MemAvailable:"):
-                    return int(ln.split()[1]) // 1024
-    except Exception:
-        pass
-    return 10**6
+    from . import reader
+
+    return reader.free_mb() or 10**6  # unknown: don't hold reads back
 
 
 MEM_LONG_S = 900
+# Windows and macOS (reader.SWAPS): a desktop computer can be short of memory all day (the AI helper keeps its model
+# loaded), so a read is held back a minute at most, once per MEM_LONG_S, and then goes ahead. This check never worked
+# there before 2026-12, and it must not stop a scanner that did read.
+MEM_SWAP_WAIT_S = 60
+_MEM_GO = {"until": 0.0}
 
 
 def wait_for_memory(jid=None, max_s=None):
     """Hold a read while the computer is short of memory ('Waiting for memory…'), so the server and AI stay safe.
-    Round 22 (skeptic r21 L4): never reads anyway after 15 min; it keeps waiting with a calm message. With max_s (tests)
-    it gives up (False) instead of reading."""
+    Round 22 (skeptic r21 L4): never reads anyway after 15 min; it keeps waiting with a calm message (Windows and macOS:
+    see MEM_SWAP_WAIT_S). With max_s (tests) it gives up (False) instead of reading."""
+    from . import reader
+
     t0 = time.time()
     while mem_free_mb() < MEM_MIN_MB:
         if max_s is not None and time.time() - t0 >= max_s:
             return False
+        if reader.SWAPS:
+            if time.time() - t0 >= MEM_SWAP_WAIT_S:
+                _MEM_GO["until"] = time.time() + MEM_LONG_S
+            if time.time() < _MEM_GO["until"]:
+                break
         if jid:
             with JLOCK:
                 j = JOBS.get(jid) or {}
@@ -5981,6 +5998,12 @@ def archive(request: Request, body: dict = Body(...)):
 UNDO_WINDOW = int(os.environ.get("GAC_UNDO_MINUTES", "120")) * 60  # v0.4.5 #6: Undo reaches back this far, no further
 
 
+def _undo_span():
+    """UNDO_WINDOW in words, for the message: '2 hours', '45 minutes' (undoTitle in header.js says it the same way)."""
+    m = UNDO_WINDOW // 60
+    return f"{m // 60} hours" if m >= 120 and m % 60 == 0 else f"{m} minutes"
+
+
 def _undo_batches(a):
     try:
         snap = json.loads(a["snapshot"])
@@ -6161,7 +6184,7 @@ def undo(request: Request, body: dict = Body(default={})):
     else:
         a = _undo_pick(user, batch_)
     if not a:
-        return JSONResponse({"error": "Nothing to undo in this batch from the last 2 hours."}, 404)
+        return JSONResponse({"error": f"Nothing to undo in this batch from the last {_undo_span()}."}, 404)
     if time.time() - a["ts"] > 24 * 3600:
         return JSONResponse({"error": "That action is more than a day old and can't be undone here."}, 409)
     snap = json.loads(a["snapshot"])

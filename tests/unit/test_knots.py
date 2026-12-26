@@ -49,6 +49,58 @@ def test_dryrun_reads_the_check_column(tmp_path):
     assert "Scanner flagged this card: APPROVED ANYWAY by DT: mobile smudged" in md, md
 
 
+def test_dryrun_finds_the_companions_under_the_names_the_app_gives(env, tmp_path):
+    """Knot 1 follow-up: the Check notes are in the extra-columns CSV, and the dry run looked for it (and for the UPDATES
+    file) under the names from before v0.4.6 (no IMPORT-ME_ / NOT-FOR-IMPORT_). With the files as downloaded it found
+    neither, so a card approved anyway was still not marked NEEDS REVIEW. The names here come from the app."""
+    from openpyxl import Workbook
+
+    ui = env["ui"]
+
+    def run(folder, name, tag):
+        out = subprocess.run(
+            [sys.executable, os.path.join(ROOT, "mctrade-dryrun", "dryrun.py")]
+            + ["--export", str(folder / name), "--out", str(tmp_path / "o"), "--run", tag],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert out.returncode == 0, out.stderr
+        return out.stdout, open(tmp_path / "o" / tag / "match_report.md", encoding="utf-8").read()
+
+    def book(path, first, last, email):
+        wb = Workbook()
+        wb.active.append(M.FALLBACK)
+        row = {"IndFirstName": first, "IndLastName": last, "OrgName": f"{last} Co", "IndEmail": email}
+        wb.active.append([row.get(h, "") for h in M.FALLBACK])
+        wb.save(path)
+        wb.close()
+
+    for status in ("approved_new", "approved"):  # 'new' is dropped from the name of the UPDATES file, 'approved' is not
+        d = tmp_path / status
+        d.mkdir()
+        main = ui._fname("contacts-for-MC-Trade", status, "xlsx", "Knot Expo")
+        upd = ui.comp_name(main, "-UPDATES.xlsx")
+        assert main.startswith("IMPORT-ME_") and upd.startswith("IMPORT-ME-UPDATES_")
+        book(d / main, "Ann", "Lawson", "ann@lawson.example")
+        book(d / upd, "Bo", "Quill", "bo@quill.example")
+        out, md = run(d, main, status + "1")
+        assert "Ann Lawson" in md and "Bo Quill" in md, md  # the UPDATES file is read along with the main one
+        assert "NOT-FOR-IMPORT_" in out and "not found" in out and "approved anyway" in out, out
+        with open(d / ui.comp_name(main, "-extra-columns.csv"), "w", newline="") as fh:
+            w = csv.writer(fh)
+            w.writerow(["ScanCardID", "InImportFile", "FirstName", "LastName", "AllEmails", "MCTradeAction", "Check"])
+            w.writerow(
+                [26, "yes", "Ann", "Lawson", "ann@lawson.example", "create new", "APPROVED ANYWAY by DT: smudged"]
+            )
+            w.writerow([27, "updates file", "Bo", "Quill", "bo@quill.example", "", "APPROVED ANYWAY by DT: torn"])
+        out, md = run(d, main, status + "2")
+        assert "not found" not in out and "NEEDS REVIEW 2" in out, out
+        assert "Scanner flagged this card: APPROVED ANYWAY by DT: smudged" in md and "DT: torn" in md, md
+        out, md = run(d, upd, status + "3")  # the UPDATES file on its own
+        assert "not found" not in out and "Ann Lawson" not in md and "DT: torn" in md, (out, md)
+
+
 def test_contacts_name_hint_follows_the_loaded_list(env, monkeypatch):
     """Knot 3: the same-name hint cached the MC Trade contacts under id(list) without holding the list, so a later list
     that reused a freed list's id got the old names (people from a removed contacts file). Forcing equal ids shows it."""
@@ -153,9 +205,10 @@ def test_health_reports_memory_on_every_system(env):
     assert isinstance(r, int) and r > 0, r
 
 
-def test_one_name_key():
+def test_one_name_key(env):
     """Knot 5: four 'same name' rules had drifted apart (José = Jose in some and not others, Łukasz lost its ł in two,
-    a name in Chinese had no name at all in the MC Trade match). One rule now, mctrade_sync.name_key, used by every check."""
+    a name in Chinese had no name at all in the MC Trade match). One rule now, mctrade_sync.name_key, used by every check.
+    (env loads app.ui first: app.exporting can't be imported before it, so without env this test fails when run alone.)"""
     from app import exporting, mctrade_export, mctrade_sync as S, ui
 
     k = S.name_key
@@ -163,7 +216,7 @@ def test_one_name_key():
     assert (
         k("Straße") == k("strasse")
         and k("O'Brien") == k("OBrien")
-        and k("Łukasz") == "łukasz"
+        and k("Łukasz") == k("LUKASZ") == "lukasz"
         and k("王伟") != k("李伟")
     )
     assert not hasattr(mctrade_export, "_nm") and not hasattr(S, "_nname")
@@ -179,7 +232,37 @@ def test_one_name_key():
     assert S.match({"first_name": "李", "last_name": "伟"}, crm) == []
 
 
-def test_plain_names_keep_their_keys():
+def test_letters_without_a_separate_accent_still_stop_the_second_approve(env):
+    """Knot 5 follow-up: ł, ø, đ, æ, ı and the like are letters of their own, not a letter plus an accent. While the key
+    kept them, 'Søren Hansen' and 'Soren Hansen' at one company were no longer look-alikes: both could be approved and
+    both went to MC Trade as new contacts. Both spellings give one key now, so the second Approve asks."""
+    from test_app import mk
+    from app import mctrade_sync as S
+
+    ui, st, rev = env["ui"], env["store"], env["rev"]
+    pairs = [
+        ("Søren Hansen", "Soren Hansen"),
+        ("ŁUKASZ NOWAK", "Lukasz Nowak"),
+        ("Đorđe Petrović", "Dorde Petrovic"),
+        ("Ægir Næss", "Aegir Naess"),
+        ("Işık Yıldız", "Isik Yildiz"),
+        ("Þórður Guðmundsson", "Thordur Gudmundsson"),
+    ]
+    for i, (a, b) in enumerate(pairs):
+        assert S.name_key(a) == S.name_key(b) == b.lower(), (a, b)
+        co, bt = f"Knot Letters {'ABCDEF'[i]} Company", f"knot5-letters-{i}"
+        ids = []
+        for n, em in ((a, []), (b, [f"p{i}@knot5l{i}.example"])):  # no shared email or phone: only name + company match
+            fn, ln = n.split()
+            ids.append(mk(ui, st, first_name=fn, last_name=ln, company=co, emails=em, website=""))
+            ui.set_meta(ids[-1], batch=bt, batch_label=bt)
+        ok = {"status": "approved", "override_reason": "no email on the card", "crm_action": "create_new"}
+        assert rev.post(f"/api/cards/{ids[0]}", json=ok).status_code == 200, a
+        r = rev.post(f"/api/cards/{ids[1]}", json=ok)
+        assert r.status_code == 409 and f"#{ids[0]}" in r.json()["error"], (b, r.status_code, r.text[:300])
+
+
+def test_plain_names_keep_their_keys(env):  # env: see test_one_name_key
     """Knot 5: export records store name keys. For a name in plain ASCII the key is byte-identical before and after, so
     'already exported' is unchanged for it; a name of letters and spaces also keeps its hint and MC Trade keys."""
     import json, re
@@ -228,8 +311,8 @@ def _old_export(ui, people, card_ids=(), stored=None):
 
 
 def test_old_export_record_finds_a_cut_short_name_through_its_file(env):
-    """Knot 5: a record written before 2026-12 stored 'Łukasz Nowak' as 'n:ukasznowak|...', and today's key keeps the ł.
-    The record is not rewritten; while its stored file exists, the file's rows give today's keys."""
+    """Knot 5: a record written before 2026-12 stored 'Łukasz Nowak' as 'n:ukasznowak|...', and today's key is
+    'lukasznowak'. The record is not rewritten; while its stored file exists, the file's rows give today's keys."""
     import json
     from openpyxl import Workbook
     from test_app import mk
@@ -258,6 +341,50 @@ def test_old_export_record_finds_a_cut_short_name_through_its_file(env):
         exporting.forget_people()  # the exports id can be reused
 
 
+def test_old_export_record_is_still_found_after_its_file_expired(env):
+    """Knot 5 follow-up: the stored copy of an export is deleted after 30 days and the record keeps only the key an older
+    version wrote ('Łukasz' as 'ukasz'). Only the email matched then, so the same person without one was sent to MC Trade
+    again. The old form is looked up too, but only in records whose file is gone: a file gives today's exact keys."""
+    from openpyxl import Workbook
+    from test_app import mk
+    from app import exporting
+
+    ui, st = env["ui"], env["store"]
+    co = "Knot Five Expired Works"
+    cid = mk(ui, st, first_name="Łukasz", last_name="Weiß", company=co, emails=[])
+    li = mk(ui, st, first_name="李", last_name="Wang", company=co, emails=[])  # the old key was 'wang' for both of them
+    fn = "knot5-expires.xlsx"
+    wb = Workbook()
+    wb.active.append(["IndFirstName", "IndLastName", "OrgName", "IndEmail"])
+    wb.active.append(["Łukasz", "Weiß", co, ""])
+    wb.active.append(["伟", "Wang", co, ""])
+    wb.save(os.path.join(ui.EXP, fn))
+    wb.close()
+    ids = [_old_export(ui, ["n:ukaszwei|knotfiveexpiredworks", "n:wang|knotfiveexpiredworks"], stored=fn)]
+    find = lambda c: (exporting.sent_record(st.get(c), {})[0] or {}).get("id")
+    try:
+        assert find(cid) == ids[0] and find(li) is None  # the file says who was in it
+        os.remove(os.path.join(ui.EXP, fn))  # what privacy.apply_retention does after export_retention_days
+        with ui.db() as x:
+            x.execute("UPDATE exports SET stored=NULL WHERE id=?", (ids[0],))
+        # a later export makes the index read the records again, in the process that had read the file before
+        ids.append(_old_export(ui, ["n:someoneelse|knotfiveothers"]))
+        assert find(cid) == ids[0]
+        exporting.forget_people()  # as after a restart
+        assert find(cid) == ids[0]
+        with ui.db() as x:  # a record of the current version holds today's keys and is matched by those only
+            x.execute(
+                "UPDATE exports SET people=? WHERE id=?",
+                ('["n:lukaszweiss|knotfiveexpiredworks", "n:伟wang|knotfiveexpiredworks"]', ids[0]),
+            )
+        exporting.forget_people()
+        assert find(cid) == ids[0] and find(li) is None
+    finally:
+        with ui.db() as x:
+            x.executemany("DELETE FROM exports WHERE id=?", [(i,) for i in ids])
+        exporting.forget_people()
+
+
 def test_delete_on_request_removes_old_form_keys(env):
     """Knot 5: delete on request finds the person's keys in export records in every form a version stored: today's, the
     one before 2026-12 ('Łukasz' as 'ukasz') and the raw one before v0.4.9. Keys of the record's other cards stay."""
@@ -283,3 +410,18 @@ def test_delete_on_request_removes_old_form_keys(env):
         with ui.db() as x:
             x.execute("DELETE FROM exports WHERE id=?", (eid,))
         exporting.forget_people()
+
+
+def test_same_name_line_shows_the_name_on_the_card(env, monkeypatch):
+    """Knot 5 follow-up: 'Check, same name' in the READ-ME printed the comparison key ('Jose Obrien'), which a search in the
+    file or the CSV can't find. It shows the first card's own name; the cards are still grouped by the key."""
+    from app import crm_source
+
+    ui = env["ui"]
+    c = lambda i, a, b: {"id": i, "fields": {"first_name": a, "last_name": b}}
+    sel = [c(1, "José", "O'Brien"), c(2, "Jose", "OBrien"), c(3, "Mary Ann", "Van der Berg"), c(4, "Søren", "Berg")]
+    assert [(g["name"], g["cards"]) for g in ui.same_names(sel)] == [("José O'Brien", [1, 2])]
+    row = {"profile_id": "K5-1", "first_name": "mary ann", "last_name": "van der berg"}
+    monkeypatch.setattr(crm_source, "real", lambda: [row])
+    g = [x for x in ui.same_names(sel) if x["with"] == "contacts"]
+    assert [(x["name"], x["cards"], x["profiles"]) for x in g] == [("Mary Ann Van der Berg", [3], ["K5-1"])]

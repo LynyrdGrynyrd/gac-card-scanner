@@ -22,9 +22,11 @@
 ```bash
 cd gac-card-scanner
 .venv/bin/python mctrade-dryrun/dryrun.py --export mctrade-dryrun/fixtures/FIXTURE_scanner_export_approved.xlsx
-.venv/bin/python mctrade-dryrun/dryrun.py --export ~/Downloads/GAC-contacts-for-MC-Trade-new-approved-2026-10-15_1430.xlsx
+.venv/bin/python mctrade-dryrun/dryrun.py --export ~/Downloads/IMPORT-ME_GAC-MCTrade-new-Expo-2026-12-15_143000.xlsx
 .venv/bin/python mctrade-dryrun/dryrun.py --export <scanner.xlsx or .csv> --crm "<real MC Trade export.csv>" --template "<GAC Import Profiles template.xlsx>" --affcode CardScan-Pilot
 ```
+Keep the export's `NOT-FOR-IMPORT_…-extra-columns.csv` (and its `IMPORT-ME-UPDATES_…` file, if there is one) in the same folder: the Check notes, such as "approved anyway", are in the CSV. Without it the script says so, and those cards are not marked NEEDS REVIEW.
+
 Output goes to `mctrade-dryrun/out/<date_time>/`:
 - `upload/A_New_organizations_<run>.xlsx`, `upload/B_New_individuals_<run>.xlsx`, `upload/C_Updates_existing_<run>.xlsx`: **the only files to upload.** One sheet each, the template column set only, template order, plain header row, every value a text cell. No READ ME tab, no audit columns, no colours or notes (MemberClicks refuses unknown columns, and the admin tester found the scanner's own Excel, with its READ ME FIRST sheet and 12 extra columns, is not importable: qa/mctrade-r1.md).
 - `READ-ME_not-for-upload.md`: upload order, the column set with each header's status and source, and anything the template couldn't hold.

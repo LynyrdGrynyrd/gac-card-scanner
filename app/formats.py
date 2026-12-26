@@ -70,7 +70,7 @@ def heif_to_jpeg(data: bytes, max_pixels=60_000_000) -> bytes:
             raise FormatError("This picture is far too large (too many pixels). Use a normal phone photo.")
         im.load()
         im = ImageOps.exif_transpose(im)  # bake the EXIF orientation into the pixels
-    except FormatError:
+    except (FormatError, MemoryError):
         raise
     except Exception:
         raise FormatError("This HEIC photo is damaged. Save it as JPG and try again.")
@@ -119,23 +119,29 @@ def pdf_page_count(data: bytes, max_pages=MAX_PDF_PAGES) -> int:
         doc.close()
 
 
+def _render(doc, i, dpi):
+    """Page i (0-based) of an open PDF -> PIL RGB image. The rendered bitmap is gone when this returns."""
+    page = doc[i]
+    try:
+        w, h = page.get_size()  # points (1/72 in)
+        bm = page.render(scale=page_scale(w, h, dpi), may_draw_forms=False)  # no form layer, no JS
+        try:
+            return bm.to_pil().convert("RGB")  # a copy, so the bitmap can go
+        finally:
+            bm.close()
+    except MemoryError:
+        raise  # too little memory is not a damaged page: the reader says so in its own words
+    except Exception:
+        raise FormatError(f"Page {i + 1} of this PDF is damaged and can't be read.")
+    finally:
+        page.close()
+
+
 def render_page(data: bytes, i: int, dpi=PDF_DPI):
     """Round 20: ONE page (0-based) -> PIL RGB image, at most PAGE_MAX_PIXELS."""
     doc = _open_pdf(data)
     try:
-        page = doc[i]
-        try:
-            w, h = page.get_size()
-            bm = page.render(scale=page_scale(w, h, dpi), may_draw_forms=False)  # no form layer, no JS
-            im = bm.to_pil().convert("RGB")
-            bm.close()
-            return im
-        except MemoryError:
-            raise
-        except Exception:
-            raise FormatError(f"Page {i + 1} of this PDF is damaged and can't be read.")
-        finally:
-            page.close()
+        return _render(doc, i, dpi)
     finally:
         doc.close()
 
@@ -189,15 +195,7 @@ def pdf_pages(data: bytes, max_pages=MAX_PDF_PAGES, dpi=PDF_DPI):
     try:
         n = _checked_len(doc, max_pages)
         for i in range(n):
-            page = doc[i]
-            try:
-                w, h = page.get_size()  # points (1/72 in)
-                im = page.render(scale=page_scale(w, h, dpi), may_draw_forms=False).to_pil()  # no form layer, no JS
-            except Exception:
-                raise FormatError(f"Page {i + 1} of this PDF is damaged and can't be read.")
-            finally:
-                page.close()
-            yield i + 1, n, im.convert("RGB")
+            yield i + 1, n, _render(doc, i, dpi)  # no name for the picture here: it would keep it until the next page
     finally:
         doc.close()
 

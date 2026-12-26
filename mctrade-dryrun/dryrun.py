@@ -10,7 +10,7 @@ compares them with an MC Trade profile export (default: the SAMPLE/FAKE file in 
   out/<run>/match_report.xlsx / .md / .html         every card: UPDATE / CREATE / NEEDS REVIEW, with reasons and diffs
 No README tab and no audit columns go into an upload file (qa/mctrade-r1.md: a leading READ ME sheet and extra columns break the import).
 Usage:
-  python3 dryrun.py --export ~/Downloads/GAC-contacts-for-MC-Trade-new-approved-....xlsx
+  python3 dryrun.py --export ~/Downloads/IMPORT-ME_GAC-MCTrade-new-....xlsx
   python3 dryrun.py --export fixtures/FIXTURE_scanner_export_approved.xlsx            (demo)
   python3 dryrun.py --export X.xlsx --crm "/path/to/real MC Trade export.csv" --template "GAC Import Template.xlsx" --affcode CardScan-Pilot
 Rules and column sources: DOCS-NOTES.md, COLUMNS.md, column_map.json."""
@@ -156,6 +156,22 @@ def quality_issues(c):
 
 
 # ---------------------------------------------------------------- read the scanner export
+def beside(path, suffix, prefix):
+    """(path, found) of a file the scanner wrote together with this import file, under any name a version gave it. Since
+    v0.4.6 IMPORT-ME_GAC-MCTrade-new-X.xlsx comes with NOT-FOR-IMPORT_GAC-MCTrade-new-X-extra-columns.csv and
+    IMPORT-ME-UPDATES_GAC-MCTrade-X-UPDATES.xlsx; the names had no prefix before. An UPDATES file never says '-new-', the
+    other two do. Not found: today's name for it."""
+    folder, name = os.path.split(os.path.splitext(path)[0].removesuffix("-UPDATES"))
+    bare = re.sub(r"^IMPORT-ME(?:-UPDATES)?_", "", name)
+    old = bare.replace("-MCTrade-new-", "-MCTrade-")
+    names = [b + suffix for b in (bare, old, old.replace("-MCTrade-", "-MCTrade-new-"))]
+    names = [prefix + n for n in names] + names if bare != name else names
+    for n in names + [name + suffix]:
+        if os.path.isfile(os.path.join(folder, n)):
+            return os.path.join(folder, n), True
+    return os.path.join(folder, names[0]), False
+
+
 def read_export(path):
     """Return approved cards as dicts. Accepts the scanner's .xlsx (Individuals sheet) or .csv export."""
     rows = []
@@ -173,12 +189,9 @@ def read_export(path):
                 f"{path}: not a scanner MC Trade export (expected IndLastName + IndWorkPhone/IndAddress1 columns, got {hdr[:8]}…). Nothing written."
             )
         extra = {}  # round 4+: audit columns live in the companion <name>-extra-columns.csv next to the xlsx
-        base = os.path.splitext(path)[0].removesuffix("-UPDATES")
-        ep = base + "-extra-columns.csv"  # the UPDATES companion shares the main file's extra-columns CSV
-        ep_new = base.replace("-MCTrade-", "-MCTrade-new-") + "-extra-columns.csv"
-        if not os.path.isfile(ep) and "-MCTrade-" in base and "-MCTrade-new-" not in base and os.path.isfile(ep_new):
-            ep = ep_new
-        if new_layout and os.path.isfile(ep):
+        # the UPDATES companion shares the main file's extra-columns CSV
+        ep, have = beside(path, "-extra-columns.csv", "NOT-FOR-IMPORT_")
+        if new_layout and have:
             with open(ep, newline="", encoding="utf-8-sig") as fh:
                 for er in csv.DictReader(fh):
                     er = {k: unguard((v or "").strip()) for k, v in er.items()}
@@ -188,7 +201,11 @@ def read_export(path):
                         extra[(low(er.get("FirstName")), low(er.get("LastName")), em)] = er
                         extra.setdefault((low(er.get("FirstName")), low(er.get("LastName"))), []).append(er)
         elif new_layout:
-            print(f"NOTE: {ep} not found: reviewer/batch/website/extra phones are not available for this run.")
+            print(
+                f"NOTE: {ep} not found. Its Check notes are missing from this run, so a card someone approved anyway is NOT "
+                "marked NEEDS REVIEW. Reviewer, batch, website and extra phones are missing too. Download the extra-columns "
+                "file of the same export into this folder and run again."
+            )
         for v in it:
             if not any(v):
                 continue
@@ -562,18 +579,11 @@ def main(argv=None):
     exports = list(a.export)
     # the scanner writes 'update existing' rows to a separate <name>-UPDATES.xlsx: read it too (mctrade-r3 R3-7a)
     for f in a.export:
-        # the app names it without '-new-' (GAC-MCTrade-new-X.xlsx -> GAC-MCTrade-X-UPDATES.xlsx)
-        b0 = os.path.splitext(f)[0]
-        for u in (b0 + "-UPDATES.xlsx", b0.replace("-MCTrade-new-", "-MCTrade-") + "-UPDATES.xlsx"):
-            if (
-                f.lower().endswith(".xlsx")
-                and not f.endswith("-UPDATES.xlsx")
-                and os.path.isfile(u)
-                and u not in exports
-            ):
+        if f.lower().endswith(".xlsx") and not f.endswith("-UPDATES.xlsx"):
+            u, have = beside(f, "-UPDATES.xlsx", "IMPORT-ME-UPDATES_")
+            if have and u not in exports:
                 exports.append(u)
                 print("Also reading the updates companion:", u)
-                break
     a.export = exports
     cards = [c for f in a.export for c in read_export(f)]
     skipped = [c for c in cards if c["status"] != "approved"]

@@ -14,7 +14,7 @@ def main(a):
     if a[0] == "list":
         for u in auth.list_users():
             print(u["username"], u["role"], "active" if u["active"] else "inactive", u["display"])
-            return 0
+        return 0
     pw = getpass.getpass("New password (10+ characters): ")
     if pw != getpass.getpass("Repeat: "):
         print("Passwords differ.")

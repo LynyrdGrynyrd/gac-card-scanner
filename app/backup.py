@@ -103,7 +103,8 @@ def make(dest=None, data=None, db=None, keep=KEEP):
                     except FileNotFoundError:
                         continue  # deleted meanwhile (retention, a removal request): not an error
                     files.append(rel)
-            sha = hashlib.sha256(open(snap, "rb").read()).hexdigest()
+            with open(snap, "rb") as fh:
+                sha = hashlib.sha256(fh.read()).hexdigest()
             man = json.dumps(
                 {"made": time.time(), "cards": n, "cards_db_sha256": sha, "files": len(files)}, indent=1
             ).encode()

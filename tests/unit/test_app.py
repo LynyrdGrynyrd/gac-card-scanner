@@ -6,7 +6,9 @@ from conftest import Client
 
 import itertools
 
-_PH = itertools.count(2000)
+# the test cards' phone numbers, from 330-555-5000 (no test writes a 5xxx or 6xxx number itself). From 2000 on, the count
+# reached the 330-555-2210 of another test's approved card, and a later Approve was refused as the same person.
+_PH = itertools.count(5000)
 
 
 def mk(ui, store, **f):

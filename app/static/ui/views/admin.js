@@ -121,22 +121,24 @@ async function loadAdmin() {
     $("#sPh").value = st.phone_format || "gac";
     $("#sPhone").checked = st.phone_mode_allowed === "1";
     $("#sUpdChk").checked = st.update_check_enabled === "1";
+    // a request that fails says so: "Checking…" stayed for good, and the AI line stayed empty
+    const notLoaded = el => () => ($(el).textContent = "Couldn't check this now. Reload the page to try again.");
+    let tplNone = false; // manager r8 L-r8-1: with no earlier file, the button removes the (first) template
     call("/api/admin/mctrade-template")
       .then(t => {
         ADMV.tpl = t.version;
-        return t;
+        $("#sTpl").innerHTML =
+          (t.present
+            ? `<span class="chip ok">GAC template</span> ${t.columns.filter(Boolean).length} columns${t.unknown.length ? " · left blank: " + esc(t.unknown.join(", ")) : ""}`
+            : `<span class="chip low">Default columns</span> Upload GAC's template before the first real import.`) +
+          ` <span title="Version ${esc(t.version)}">` +
+          (t.last_change ? `· changed by ${esc(t.last_change.by)}, ${esc(t.last_change.at)}` : "") +
+          "</span>";
+        tplNone = t.present && !t.can_revert;
+        $("#sTplRevert").hidden = !t.present;
+        $("#sTplRevert").textContent = t.can_revert ? `Use previous template` : "Remove template";
       })
-      .then(
-        t =>
-          ($("#sTpl").innerHTML =
-            (t.present
-              ? `<span class="chip ok">GAC template</span> ${t.columns.filter(Boolean).length} columns${t.unknown.length ? " · left blank: " + esc(t.unknown.join(", ")) : ""}`
-              : `<span class="chip low">Default columns</span> Upload GAC's template before the first real import.`) +
-            ` <span title="Version ${esc(t.version)}">` +
-            (t.last_change ? `· changed by ${esc(t.last_change.by)}, ${esc(t.last_change.at)}` : "") +
-            "</span>"),
-      )
-      .catch(() => {});
+      .catch(notLoaded("#sTpl"));
     $("#sTplFile").onchange = async e => {
       const fd = fileForm(e, ADMV.tpl);
       if (!fd) return;
@@ -162,14 +164,6 @@ async function loadAdmin() {
         toast("Not saved: " + x.message, 5000);
       }
     };
-    let tplNone = false; // manager r8 L-r8-1: with no earlier file, the button removes the (first) template
-    call("/api/admin/mctrade-template")
-      .then(t => {
-        tplNone = t.present && !t.can_revert;
-        $("#sTplRevert").hidden = !t.present;
-        $("#sTplRevert").textContent = t.can_revert ? `Use previous template` : "Remove template";
-      })
-      .catch(() => {});
     $("#sTplRevert").onclick = async () => {
       const r = await ask({
         title: tplNone ? "Remove the template?" : "Go back to the previous template?",
@@ -207,7 +201,7 @@ async function loadAdmin() {
             : "");
         $("#sCrmRemove").hidden = !c.real;
       })
-      .catch(() => {});
+      .catch(notLoaded("#sCrm"));
     $("#sCrmFile").onchange = async e => {
       const fd = fileForm(e, ADMV.crm);
       if (!fd) return;
@@ -246,12 +240,14 @@ async function loadAdmin() {
       }
     };
     aiHelperRefresh();
-    call("/api/ai/status").then(a => {
-      $("#sAIStatus").innerHTML =
-        `<span class="chip ${a.available ? "ok" : "low"}">${esc(aiWord(a))}</span>` +
-        (a.available ? "" : " See Help to start it.");
-      if (!((a.queue || {}).waiting || (a.queue || {}).running)) aiHeader(a);
-    });
+    call("/api/ai/status")
+      .then(a => {
+        $("#sAIStatus").innerHTML =
+          `<span class="chip ${a.available ? "ok" : "low"}">${esc(aiWord(a))}</span>` +
+          (a.available ? "" : " See Help to start it.");
+        if (!((a.queue || {}).waiting || (a.queue || {}).running)) aiHeader(a);
+      })
+      .catch(notLoaded("#sAIStatus"));
     $("#sImg").value = st.image_retention_days;
     $("#sExp").value = st.export_retention_days;
     $("#sPrev").textContent =

@@ -631,7 +631,9 @@ def edit_user(uid: int, request: Request, body: dict = Body(...)):
             return JSONResponse({"error": p}, 422)
     if "active" in body and uid == me["id"] and not body["active"]:
         return JSONResponse({"error": "You can't deactivate yourself."}, 422)
-    if "role" in body and body["role"] in ("admin", "reviewer") and uid == me["id"] and body["role"] != "admin":
+    if "role" in body and body["role"] not in ("admin", "reviewer"):
+        return JSONResponse({"error": "Role must be admin or reviewer."}, 422)  # as when a user is added
+    if "role" in body and uid == me["id"] and body["role"] != "admin":
         return JSONResponse({"error": "You can't remove your own admin role."}, 422)
     with db() as c:
         if "password" in body:
@@ -642,7 +644,7 @@ def edit_user(uid: int, request: Request, body: dict = Body(...)):
             c.execute("UPDATE users SET active=? WHERE id=?", (int(bool(body["active"])), uid))
             if not body["active"]:
                 c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
-        if "role" in body and body["role"] in ("admin", "reviewer"):
+        if "role" in body:
             c.execute("UPDATE users SET role=? WHERE id=?", (body["role"], uid))
     what = []
     if "active" in body:  # its own audit row, so "deactivated" can't be misread as "activated"
@@ -657,8 +659,8 @@ def edit_user(uid: int, request: Request, body: dict = Body(...)):
         what.append(f"role set to {body['role']}")
     if "password" in body:
         what.append("password reset (lock lifted)")
-    what += [k for k in body if k not in ("active", "role", "password")]
-    alog(me["username"], f"updated user {r['username']}: {', '.join(what)}", _client(request))
+    if what:  # only what was saved: a field this page can't change is not in the log
+        alog(me["username"], f"updated user {r['username']}: {', '.join(what)}", _client(request))
     return {"ok": True}
 
 

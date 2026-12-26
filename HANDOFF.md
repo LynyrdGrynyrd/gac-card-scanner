@@ -3,7 +3,7 @@ For a developer picking this up later. User-facing docs: QUICKSTART.md, DATA-TEA
 > **Public repository note:** internal pilot material referenced below is **not in this repository** because it contains real or internal data: `PILOT-PLAN.md`, `ITERATIONS.md`, the browser end-to-end suite and its helpers (`qa/e2e_ui.py`, `qa/e2e_r2.py`, `qa/reset_demo.sh`), qa/ reports and screenshots (`shots/`), `audits/*.md` (only `audits/scripts/` is public), `qa/ROUND2-FIXES.md`, pilot.pdf, training/, bench/real and MC Trade docs snapshots. What is here: all application code, `tests/unit` (pytest), the synthetic accuracy sets (`tests/eval.py`, `bench/eval_bench.py` + `tests/synth2`), `qa/fixtures`, `qa/seed_demo.py`, `qa/fake_vlm.py` and `audits/scripts/`.
 
 ## What it is
-A local, CPU-only FastAPI app: card photo → QR/vCard decode + OCR → rule parser → **human review** (/ui) → CSV / vCard / MC Trade-style Excel. A **dry-run** MC Trade sync stub exists (`app/mctrade_sync.py`); there is no live API code. Single SQLite DB, single process.
+A local, CPU-only FastAPI app: card photo → QR/vCard decode + OCR → rule parser → **human review** (/ui) → CSV / vCard / MC Trade-style Excel. There is no MC Trade sync and no live API code: `app/mctrade_sync.py` only compares cards with the contacts file. Single SQLite DB, single process.
 
 ## Architecture
 ```mermaid
@@ -25,7 +25,7 @@ flowchart LR
 | `app/ui.py` | all /ui JSON APIs: async scan jobs, cards, validation, `attention()`, duplicates (CRM sample + in-queue + photo hash), bulk, archive, **undo** (row snapshots in `actions`), exports + history, retention purge, audit | single source of truth for "needs attention" |
 | `app/static/ui/` | `index.html`, `main.js` + ES modules in `core/`, `ui/`, `views/` (no framework, no build step), `ui.css`, `login.html`, `privacy.html` | |
 | `app/pipeline.py`, `ocr.py`, `parser.py`, `qr.py`, `vlm.py`, `merge.py` | recognition pipeline | owned by the accuracy work; UI only calls `pipeline.scan()` and `qr.decode/parse_vcard` (for per-field source) |
-| `app/store.py`, `export.py`, `mctrade_sync.py` | card table, CSV/vCard, duplicate scoring + dry-run plan | `mctrade_sync.match()` is reused for in-queue duplicates |
+| `app/store.py`, `export.py`, `mctrade_sync.py` | card table, CSV/vCard, duplicate scoring | `mctrade_sync.match()` is reused for in-queue duplicates |
 | `app/make_cert.py` | self-signed HTTPS cert with LAN IP SANs | |
 
 ### Data model (SQLite, `data/cards.db`)
