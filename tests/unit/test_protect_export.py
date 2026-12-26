@@ -310,3 +310,26 @@ def test_a_profile_number_only_when_it_is_certain(env):
     c = {"id": 1, "fields": f | {"address": ""}}
     assert exporting.strict_profile_id(c, [a]) == "P-1"
     assert exporting.strict_profile_id(c, [a, b]) is None, "two people it could be"
+
+
+def test_an_update_goes_out_for_somebody_sent_before(env, monkeypatch):
+    """'Already in an earlier import file' keeps a second new row out, not the update of a profile that exists."""
+    from app import auth, crm_source
+
+    f = person()
+    first = card(env, "px-upd1", status="approved", **f)
+    assert record(env, export(env["adm"], "px-upd1"))["cards"] == [first]
+    who = {k: f[k] for k in ("first_name", "last_name", "company")}
+    rows = [_profile("990077", **who, email=f["emails"][0])]
+    info = crm_source.info() | {"real": True, "source": "made-up contacts"}
+    monkeypatch.setattr(crm_source, "info", lambda: info)
+    monkeypatch.setattr(crm_source, "real", lambda: rows)
+    real = auth.get_setting
+    monkeypatch.setattr(auth, "get_setting", lambda k, *a: "1" if k == "mctrade_updates_enabled" else real(k, *a))
+    again = card(env, "px-upd2", **f | {"title": "Director"})
+    # crm_seen: the profile that was on the page, for a server that wants to know which one was meant
+    said = dict(crm_action="update_existing", crm_seen=["990077"], confirm_cross_batch=True)
+    r = save(env["rev"], again, status="approved", **said)
+    assert r.status_code == 200, r.text
+    rec = record(env, export(env["adm"], "px-upd2"))
+    assert [n for n, cells in files(env, rec).items() if n.endswith(".xlsx") and "990077" in [c.value for c in cells]]
