@@ -39,14 +39,32 @@ def test_an_open_page_from_before_the_update_marks_nothing(new_page, server):
     page.unroute("**/api/export/xlsx?status*")
     got = []
     page.on("download", lambda d: got.append(d.suggested_filename))
+    expect(page.locator("#exFormat")).to_have_text("MC Trade import (Excel)")
+    page.set_viewport_size({"width": 1366, "height": 768})
+    page.evaluate("window.scrollTo(0, 0)")
+    for button in ("#exPreview", "#exGo"):
+        expect(page.locator(button)).to_be_in_viewport(ratio=1)
+    expect(page.locator("#exPreview")).to_be_enabled()
+    expect(page.locator("#exSources")).to_contain_text("Default columns")
+    expect(page.locator("#exSources")).to_contain_text("No MC Trade contacts file")
     _export(page)
     expect(page.locator("#exSaved")).to_contain_text("4 files")
+    expect(page.locator("#exDone")).to_contain_text("No MC Trade contacts file")
+    expect(page.locator("#exDone")).to_be_in_viewport()
+    steps = page.locator("#exNext").inner_text()
+    assert steps.index("test 2 rows") < steps.index("Import this one file")
     for _ in range(20):
         if len(got) == 4:
             break
         page.wait_for_timeout(250)
     _whole_set(got)
     assert card_json(page, cid)["exported"]
+    page.locator("#v-export summary", has_text="Format").click()
+    page.get_by_label("Spreadsheet (CSV)").check()
+    expect(page.locator("#exFormat")).to_have_text("Spreadsheet (CSV)")
+    expect(page.locator("#exPreview")).to_be_hidden()
+    expect(page.locator("#exDone")).to_be_hidden()
+    expect(page.locator("#exSources")).to_be_hidden()
 
 
 def test_the_desktop_app_saves_every_file(new_page, server, tmp_path):

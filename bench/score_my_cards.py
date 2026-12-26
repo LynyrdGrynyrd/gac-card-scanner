@@ -86,15 +86,21 @@ def main(argv=None):
     batch = {name: label for name, label in found[folder] if same(label)}
     said = io.StringIO()  # the extraction's own report names folders; only its counts are shown
     db = os.path.join(folder, "cards.db")
+    extracted = []
     with contextlib.redirect_stdout(said):
         for label in sorted(set(batch.values())):  # "Test cards" and "test cards" can both exist
-            X.main(["--data-dir", folder, "--db", db, "--out", OUT, "--batch", label, "--reviewed-only"], keep=known)
+            X.main(
+                ["--data-dir", folder, "--db", db, "--out", OUT, "--batch", label, "--reviewed-only"],
+                keep=known,
+                extracted=extracted,
+                label_only=True,
+            )
     print("\n".join(x for x in said.getvalue().splitlines() if x.startswith(("Approved cards usable", "  skipped"))))
-    try:
-        with open(os.path.join(OUT, "gt.json"), encoding="utf-8") as fh:
-            only = [fn for fn in json.load(fh) if os.path.splitext(fn)[0] in batch]  # not the copies of other batches
-    except FileNotFoundError:
-        only = []
+    # Cached copies can outlive an approval or the photo in the scanner. Score only this extraction.
+    only = [rec["name"] for rec in extracted]
+    times = [rec["review_ms"] / 1000 for rec in extracted if "review_ms" in rec]
+    if times:
+        print(f"Visible time on final approval visit: {X.review_timing(times)}")
     if not only:
         ap.error(f'no cards to score. Scan them into a batch named "{a.batch}" and approve each one on its own page')
     if os.name == "nt":  # start.bat adds this folder for the app only

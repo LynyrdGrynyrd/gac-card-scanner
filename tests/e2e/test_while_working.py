@@ -249,6 +249,44 @@ def test_a_card_that_could_not_be_approved_says_so_on_the_next_page(new_page, se
     assert page.url.endswith(f"#review/{b}") and card_json(page, a)["status"] == "pending"
 
 
+def test_queue_recovers_after_an_interrupted_ai_refresh(new_page, server, browser):
+    signed_in_admin(new_page)
+    with _offline_ok(browser, server) as page:
+        (cid,) = _cards(page, server, "refresh", _person("Gail", "Walnut", 63), show=False)
+        _set(server, cid, ai="checking")
+        page.goto("/ui#queue?batch=refresh")
+        row = page.locator("#qBody tr").filter(has_text="Walnut")
+        expect(row).to_contain_text("AI checking")
+        selected = row.get_by_role("checkbox")
+        selected.check()
+        selected.focus()
+        with page.expect_response(lambda r: "/api/cards?batch=refresh" in r.url and r.status == 304, timeout=12000):
+            pass
+        expect(selected).to_be_focused()
+        page.route("**/api/cards?batch=refresh", lambda r: r.abort(), times=1)
+        _set(server, cid, ai="checked")
+        expect(page.locator("#qStale")).to_be_visible(timeout=12000)
+        expect(row).to_contain_text("AI-checked", timeout=15000)
+        expect(page.locator("#qStale")).to_be_hidden()
+        expect(selected).to_be_checked()
+        expect(selected).to_be_focused()
+
+
+def test_a_single_retrying_card_keeps_the_queue_live(new_page, server):
+    page = signed_in_admin(new_page)
+    (cid,) = _cards(page, server, "retryone", _person("Mira", "Beech", 65), show=False)
+    with contextlib.closing(_db(server)) as conn, conn:
+        conn.execute(
+            "UPDATE card_meta SET ai_status='failed', ai_detail=? WHERE card_id=?",
+            (json.dumps({"retrying": True}), cid),
+        )
+    page.goto("/ui#queue?batch=retryone")
+    row = page.locator("#qBody tr").filter(has_text="Beech")
+    expect(row).to_contain_text("AI check failed")
+    _set(server, cid, ai="checked")
+    expect(row).to_contain_text("AI-checked", timeout=12000)
+
+
 def test_a_lost_answer_never_says_nothing_changed(new_page, server, browser):
     signed_in_admin(new_page)
     with _offline_ok(browser, server) as page:
@@ -287,6 +325,27 @@ def test_j_pressed_twice_while_a_card_loads_moves_two_cards(new_page, server):
 
 
 # ---------------------------------------------------------------- the export
+def test_export_keeps_its_selection_until_save_finishes(new_page, server):
+    page = signed_in_admin(new_page)
+    (cid,) = _cards(page, server, "quietday", _person("Bo", "Willow", 66), show=False)
+    _set(server, cid, status="approved")
+    page.goto("/ui#export")
+    page.locator("#v-export summary", has_text="Format").click()
+    page.get_by_label("Spreadsheet (CSV)").check()
+    save = Held(page, "**/api/export/csv?*", "POST")
+    page.locator("#exGo").click()
+    page.locator("#dlg[open]").get_by_role("button", name="Save", exact=True).click()
+    save.arrived()
+    for control in ("#exStatus", "#exBatch", 'input[name="exKind"][value="xlsx"]'):
+        expect(page.locator(control)).to_be_disabled()
+    with page.expect_download():
+        save.let_go()
+    expect(page.locator("#exDone")).to_contain_text("exported")
+    expect(page.locator("#exBatch")).to_be_enabled()
+    page.locator("#exStatus").select_option("pending")
+    expect(page.locator("#exDone")).to_be_hidden()
+
+
 def test_an_export_whose_answer_is_lost_points_to_the_file(new_page, server, browser):
     signed_in_admin(new_page)
     with _offline_ok(browser, server) as page:

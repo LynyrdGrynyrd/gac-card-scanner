@@ -26,6 +26,12 @@ const when = t =>
   t ? new Date(t * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "numeric", minute: "2-digit"}) : "";
 function fmtEta(s) {
   s = Math.max(1, Math.round(s));
+  if (s >= 3600 && s % 3600 === 0) return plural(s / 3600, "hour");
   return s < 90 ? `${s} s` : `${Math.round(s / 60)} min`;
 }
-export {$, $$, LABEL, SS, esc, fmtEta, plural, when};
+function aiEstimate(q) {
+  if (q.wait_limit_seconds != null)
+    return `Automatic checks may be skipped after ${fmtEta(q.wait_limit_seconds)} in line.`;
+  return q.eta_seconds ? `About ${fmtEta(q.eta_seconds)} left.` : "Estimating time.";
+}
+export {$, $$, LABEL, SS, aiEstimate, esc, plural, when};

@@ -282,6 +282,7 @@ def test_first_time_setup_marks_the_field_the_message_is_about(new_page):
     page.route("**/api/auth/setup", lambda r: r.fulfill(status=422, json=refusal))
     page.goto("/login")
     go = page.get_by_role("button", name="Create admin and sign in")
+    expect(page.locator("#display")).to_be_focused()
 
     def marked(fid):
         expect(page.locator("#" + fid)).to_be_focused()

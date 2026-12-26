@@ -53,10 +53,9 @@ Click **Review batch →**. On each card, compare **every field** with the photo
 
 1. Open **Export**. Your batch is chosen, and **Cards** says **Ready to export**.
 2. **Preview** shows the rows and which cards are left out. **Look up in MC Trade** shows what the import would do for each card. Neither changes anything.
-3. Click the big **Export** button, then **Save**. The files go to your **Downloads** folder.
-4. Import only the file that starts with **`IMPORT-ME_`** in MC Trade; the **Next steps** box names it. If there is also one that starts with `IMPORT-ME-UPDATES_`, that is a separate import. Files that start with `NOT-FOR-IMPORT_` are for reading: open the READ-ME first.
-
-The first time, an admin uploads GAC's own import template (**Admin → Settings → MC Trade files**), and you import **two rows first**. DATA-TEAM-GUIDE.md explains each file.
+3. Check the format, template and contacts shown. Ask your admin about missing checks. Click **Export**, then **Save**. Open the READ-ME in **Downloads** or the folder you chose.
+4. Before the first full import, have an admin test **two rows first** in an approved test environment. Check both profiles in MC Trade. Leave out any rows already imported.
+5. The **Next steps** box names the files with rows. Use **`IMPORT-ME_`** for new contacts and `IMPORT-ME-UPDATES_` for a separate update import. Skip empty files. Never import a preview or a `NOT-FOR-IMPORT_` file. DATA-TEAM-GUIDE.md explains each file.
 
 ![Export](app/static/ui/help-img/19_export_page.webp)
 

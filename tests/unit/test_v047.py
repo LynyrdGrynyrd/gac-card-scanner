@@ -175,10 +175,10 @@ def test_v047_ready_line_never_impossible():
 
     assert (
         E.ready_line({"rows": 3, "clean": 2, "to_check": 1, "outside": 0, "changed": 0})
-        == "Ready to import: 3 rows (2 clean, 1 to check). Test 2 rows first."
+        == "In the file: 3 rows (2 without flags, 1 to check). Test 2 rows first."
     )
     t = E.ready_line({"rows": 1, "clean": 1, "to_check": 0, "outside": 2, "changed": 1})
-    assert t == "Ready to import: 1 row (1 clean, 0 to check). Not in the file: 1 edited after export, 2 to decide."
+    assert t == "In the file: 1 row (1 without flags, 0 to check). Not in the file: 1 edited after export, 2 to decide."
     assert E.ready_line({"rows": 0, "clean": 0, "to_check": 0}) == "Nothing new to import."
 
 

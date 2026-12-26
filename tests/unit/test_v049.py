@@ -34,17 +34,19 @@ def _surfaces(adm, batch, status):
     sm = adm.get(f"/api/export/summary?{q}").json()
     out["summary"] = sm["ready"]["rows"]
     v = adm.get(f"/api/export/xlsx?{q}&preview=1&view=1").json()
-    out["preview_rows"] = len(v["rows"])
+    out["preview_rows"] = len(v["rows"]) + len(v["updates"])
     out["preview_ready"] = v["ready"]["rows"]
     rd = adm.get(f"/api/export/xlsx?{q}&preview=1&companion=readme.txt").text
-    m = re.search(r"Ready to import: (\d+) row", rd)
-    out["readme"] = int(m.group(1)) if m else (0 if "Nothing new to import" in rd else None)
+    # Preview copies give new contacts and updates separately, without any instructions to import them.
+    m = re.search(r"In the file: (\d+) new contacts?(?:, (\d+) updates?)?", rd)
+    assert m, rd
+    out["readme"] = int(m.group(1)) + int(m.group(2) or 0)
     sx = _xlsx_text(adm.get(f"/api/export/xlsx?{q}&preview=1&companion=summary.xlsx").content)
-    m = re.search(r"Ready to import: (\d+) row", sx)
-    out["summary_sheet"] = int(m.group(1)) if m else (0 if "Nothing new to import" in sx else None)
     dr = adm.get(f"/api/export/dryrun?{q}").text
-    m = re.search(r"Ready to import: (\d+) row", dr)
-    out["dryrun"] = int(m.group(1)) if m else (0 if "Nothing new to import" in dr else None)
+    for key, text in (("summary_sheet", sx), ("dryrun", dr)):
+        m = re.search(r"In the file: (\d+) rows? \(\d+ without flags, \d+ to check\)", text)
+        assert m or "Nothing new to import" in text, (key, text)
+        out[key] = int(m.group(1)) if m else 0
     return out, ck, sm, rd
 
 

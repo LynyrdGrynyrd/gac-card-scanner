@@ -6,10 +6,20 @@ import re
 from .parser import EMAIL, clean_email
 
 DOMAIN_LINE = re.compile(r"(?:web(?:site)?\s*:\s*)?(?:https?://)?(?:www\.)?([\w-]+(?:\.[\w-]+)+)/?", re.I)
+HANDLE = re.compile(r"(?:(?:twitter|instagram|ig|x)\s*:\s*)?@[\w.-]+", re.I)
 
 
 def _addresses(text):
     return {clean_email(m.group().casefold().strip(".")) for m in EMAIL.finditer(text)}
+
+
+def email_line(readings):
+    """A handle on its own is no evidence. A second reading with a local part still counts."""
+    for text in readings:
+        text = text.strip()
+        if "@" in text and not HANDLE.fullmatch(text):
+            return True
+    return False
 
 
 def _similar(a, b):
@@ -75,7 +85,7 @@ def apply(fields, full, cropped, text):
         reads = group["reads"]
         sets = [_addresses(t) for t in reads]
         choices = set.union(*sets)
-        if not choices and not any("@" in t for t in reads):
+        if not choices and not email_line(reads):
             continue
         if choices and all(values == choices for values in sets):
             continue

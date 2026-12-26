@@ -205,6 +205,45 @@ def test_a_new_code_with_the_same_name_goes_on_in_the_same_batch(env, phone, clo
     assert [(k["batch"], k["batch_label"]) for k in no_reading] == [(first["batch"], "Autumn Fair")] * 2
 
 
+def test_first_upload_survives_a_restart_before_any_card_is_read(env, phone, clock, tmp_path, monkeypatch):
+    """Only the inbox and the recorded owner survive. Re-pairing must still find this user's batch for 12 hours."""
+    ui = env["ui"]
+    monkeypatch.setattr(ui, "INBOX", str(tmp_path))
+    monkeypatch.setattr(phone, "start_server", lambda: "127.0.0.1")
+    batch = _start(env, phone, "Friday Mixer")["batch"]
+    uid = env["rev"].get("/api/me").json()["id"]
+    ui._save_args("abcd1234abcd", {"batch": batch, "label": "Friday Mixer", "uid": uid})
+    phone.revoke_all()
+    assert _start(env, phone, "Friday Mixer")["batch"] != batch  # metadata without its photo
+    ui._inbox_write("abcd1234abcd", ".bin", _photo())
+    assert _start(env, phone, "Friday Mixer", who="adm")["batch"] != batch
+    assert _start(env, phone, "Saturday Mixer")["batch"] != batch
+    assert _start(env, phone, "friday mixer")["batch"] == batch
+    phone.revoke_all()
+    clock.ahead = 12 * 3600 + 1
+    assert _start(env, phone, "Friday Mixer")["batch"] != batch
+
+
+@pytest.mark.parametrize("name_on_phone", [False, True])
+def test_another_persons_unread_batch_keeps_its_name_after_restart(
+    env, phone, tmp_path, monkeypatch, no_reading, name_on_phone
+):
+    ui = env["ui"]
+    monkeypatch.setattr(ui, "INBOX", str(tmp_path))
+    monkeypatch.setattr(phone, "start_server", lambda: "127.0.0.1")
+    first = _start(env, phone, "County Fair")["batch"]
+    uid = env["rev"].get("/api/me").json()["id"]
+    ui._inbox_write("abcd1234abcd", ".bin", _photo())
+    ui._save_args("abcd1234abcd", {"batch": first, "label": "County Fair", "uid": uid})
+    phone.revoke_all()
+    second = _start(env, phone, "" if name_on_phone else "County Fair", who="adm")
+    assert second["batch"] != first
+    pc = _open(phone, second)
+    assert _send(pc, phone, "County Fair" if name_on_phone else "").status_code == 200
+    assert no_reading[-1]["batch_label"] == "County Fair (2)"
+    assert _start(env, phone, "County Fair")["batch"] == first
+
+
 def test_the_name_a_batch_got_from_the_scanner_counts_too(env, phone):
     _card(env, "B-desktop", "Spring Fair")  # made on the Scan page, so the phone's batch becomes "(2)"
     first = _start(env, phone, "Spring Fair")

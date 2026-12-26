@@ -56,6 +56,29 @@ def _rev_ini(ui):
     return r[0] if r else ""
 
 
+def test_queue_refresh_sends_only_changed_batches(env):
+    ui, store, client = env["ui"], env["store"], env["rev"]
+    cid = mk(ui, store, first_name="Mona", last_name="Rowan", emails=["mona@rowan.example"])
+    ui.set_meta(cid, batch="rowan", batch_label="Rowan", ai_status="queued")
+    url = "/api/cards?batch=rowan"
+    full = client.get(url).json()
+    assert full[0]["ai_progress"] is not None
+    headers = {"X-GAC-Queue": "1"}
+    first = client.get(url, headers=headers)
+    assert first.json() == [full[0] | {"ai_progress": None}]
+    headers["If-None-Match"] = first.headers["ETag"]
+    same = client.get(url, headers=headers)
+    assert same.status_code == 304 and not same.content
+    assert same.headers["Cache-Control"] == "no-store"
+    ui.set_meta(cid, ai_status="checked")
+    changed = client.get(url, headers=headers)
+    assert changed.status_code == 200 and changed.json()[0]["ai_status"] == "checked"
+    assert changed.headers["ETag"] != first.headers["ETag"]
+    headers["If-None-Match"] = changed.headers["ETag"]
+    ui.set_meta(cid, archived=1)
+    assert client.get(url, headers=headers).json() == []
+
+
 def test_validate_rules(env):
     ui = env["ui"]
     assert "name" in ui.validate({"first_name": "", "last_name": "Lee", "emails": ["a@b.co"]})

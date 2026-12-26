@@ -165,7 +165,7 @@ def test_ai_rerequest_not_rate_limited(env, monkeypatch):
     """Asking again for a card already waiting in the AI line is never refused by the per-person limit (it takes no turn)."""
     ui, store, rc = env["ui"], env["store"], env["rev"]
     monkeypatch.setattr(ui, "ai_available", lambda: True)
-    monkeypatch.setattr(ui, "ai_progress", lambda cid: {})
+    monkeypatch.setattr(ui, "ai_progress", lambda cid, detail=None: {})
     a = mk(ui, store, first_name="Rate", last_name="Again")
     b = mk(ui, store, first_name="Rate", last_name="New")
     with store.db() as c:

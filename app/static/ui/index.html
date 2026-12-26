@@ -101,6 +101,7 @@
     <label class="chk" id="fArchL" hidden><input type="checkbox" id="fArch"> Show archived</label>
   </div>
   <div id="archBack" class="alert info" role="region" aria-label="Archived batches" hidden></div>
+  <p id="qStale" class="alert warn" role="status" hidden>Couldn't refresh the queue. AI progress may be out of date. Retrying automatically…</p>
   <div class="tablewrap">
   <table class="q">
     <caption class="sr">Cards in the review queue</caption>
@@ -170,24 +171,43 @@
 <section id="v-export" class="view" aria-labelledby="h-e" hidden>
   <h1 id="h-e">Export</h1>
   <p class="lead">Files are saved on this computer. Nothing is uploaded.</p>
-  <label for="exStatus">Cards</label>
-  <select id="exStatus"><option value="approved_new">Ready to export</option><option value="approved">All approved</option><option value="all">All cards</option><option value="pending">Pending only</option><option value="rejected">Rejected only (admin)</option></select>
-  <label for="exBatch">Batch</label>
-  <input id="exBatchQ" type="search" placeholder="Find a batch…" aria-label="Find a batch by name" size="14"> <select id="exBatch"><option value="__choose__">Loading…</option></select>
-  <label class="small chk" id="exShowAllL"><input type="checkbox" id="exShowAll"><span> Show all my batches</span></label>
+  <fieldset id="exOptions" aria-label="Export options">
+  <div class="exportFilters">
+    <div>
+      <label for="exStatus">Cards</label>
+      <select id="exStatus"><option value="approved_new">Ready to export</option><option value="approved">All approved</option><option value="all">All cards</option><option value="pending">Pending only</option><option value="rejected">Rejected only (admin)</option></select>
+    </div>
+    <div>
+      <label for="exBatch">Batch</label>
+      <div class="exportBatch">
+        <input id="exBatchQ" type="search" placeholder="Find a batch…" aria-label="Find a batch by name" size="14">
+        <select id="exBatch"><option value="__choose__">Loading…</option></select>
+      </div>
+      <label class="small chk" id="exShowAllL"><input type="checkbox" id="exShowAll"><span> Show all my batches</span></label>
+    </div>
+  </div>
   <p id="exInfo" class="muted" aria-live="polite"></p>
   <div id="exDup" class="alert bad" hidden></div>
-  <div class="exgo"><div class="big" id="exBig" aria-hidden="true"></div><p class="muted" id="exBigT">Loading…</p>
-    <button type="button" class="btn primary lg tile" id="exGo" data-ex="xlsx" disabled>Export</button></div>
-  <details class="more small"><summary>Format</summary>
+  <details class="more"><summary>Format · <b id="exFormat">MC Trade import (Excel)</b></summary>
     <label class="chk"><input type="radio" name="exKind" value="xlsx" checked> MC Trade import (Excel)</label>
     <label class="chk"><input type="radio" name="exKind" value="csv"> Spreadsheet (CSV)</label>
     <label class="chk"><input type="radio" name="exKind" value="vcf"> Contacts (vCard)</label></details>
-  <p class="small"><button type="button" class="btn" id="exPreview" title="Nothing is marked as exported">Preview</button>
-    <button type="button" class="link" id="exDryrun" title="Match report. Nothing is sent.">Look up in MC Trade</button></p>
+  </fieldset>
+  <div class="exgo panel">
+    <div class="big" id="exBig"></div>
+    <div>
+      <b id="exBigT">Loading…</b>
+      <p id="exSources" class="small" hidden></p>
+    </div>
+    <div class="exportActions">
+      <button type="button" class="btn lg" id="exPreview" title="Nothing is marked as exported" disabled>Preview</button>
+      <button type="button" class="btn primary lg tile" id="exGo" data-ex="xlsx" aria-describedby="exFormat" disabled>Export</button>
+    </div>
+  </div>
+  <button type="button" class="link" id="exDryrun" title="Match report. Nothing is sent.">Look up in MC Trade</button>
   <p class="small muted" id="exMarks">Export marks these cards as exported. Preview doesn't.</p>
-  <details class="more small"><summary>What's in the download?</summary>The import file, a READ-ME, a summary and a CSV (plus an UPDATES file when cards update existing contacts). "Look up in MC Trade" shows what each card would do, offline.</details>
-  <div id="exDone" class="alert ok" role="status" hidden></div>
+  <details class="more small" id="exContents"><summary>What's in the download?</summary>The new contacts workbook, a READ-ME, a summary and a CSV, plus an UPDATES file for changes to existing contacts. Skip the new contacts workbook when it has no rows. "Look up in MC Trade" shows what each card would do, offline.</details>
+  <div id="exDone" class="alert ok" role="status" tabindex="-1" hidden></div>
   <h2 class="mt">Export history</h2>
   <p class="small">Download again while the copy is kept.</p>
   <p class="small" id="exHistEveryoneL" hidden><label style="display:inline-flex;gap:.4em;align-items:center"><input type="checkbox" id="exHistEveryone" style="width:auto;height:auto"> Show everyone's exports</label></p>

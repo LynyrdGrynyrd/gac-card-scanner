@@ -2259,7 +2259,7 @@ def _shown_conf(f, a, src=None):
     return v
 
 
-def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
+def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None, *, progress=True):
     """vis (v0.4.6 #1): the card ids the viewer may see (None = all). Look-alikes outside it are counts only.
     v0.4.7 #1: for a reviewer the look-alike panels, the merge list, 'exported before' and History name only cards of the
     card's OWN batch (the batch being reviewed). The reviewer's older batches count as 'another batch' too: shared logins
@@ -2277,6 +2277,7 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         src = json.loads(m.get("field_sources") or "{}")
     except Exception:
         src = {}
+    ai_detail = calm_ai_detail(json.loads(m["ai_detail"])) if m.get("ai_detail") else None
     out = {
         "id": c["id"],
         "status": c["status"],
@@ -2301,11 +2302,13 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         "qr": "qr" in src.values(),
         "image_deleted": m.get("image_deleted"),
         "ai_status": m.get("ai_status"),
-        "ai_detail": calm_ai_detail(json.loads(m["ai_detail"])) if m.get("ai_detail") else None,
+        "ai_detail": ai_detail,
         "override": _ov(m) or None,
         "reexport": m.get("reexport"),
         "back_image": m.get("back_image"),
-        "ai_progress": ai_progress(c["id"]) if m.get("ai_status") in ("queued", "checking") else None,
+        "ai_progress": ai_progress(c["id"], ai_detail)
+        if progress and m.get("ai_status") in ("queued", "checking")
+        else None,
         "needs_admin": _na(m),
     }
     # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
@@ -2385,6 +2388,13 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
             ),
             "sources": src,
         }
+        # Older scans can point at a social handle. Filter the displayed crops without rewriting saved confidence.
+        if f.get("email_evidence"):
+            from .email_evidence import email_line
+
+            out["card"]["fields"]["email_evidence"] = [
+                line for line in f["email_evidence"] if email_line(line["readings"])
+            ]
         # approved in bulk: the export sends people here to check these fields, and above the marks of the AI are dropped
         out["low"] += [k for k in unseen_checks(c, out["history"]) if k not in out["low"]]
         for x in d["queue"]:
@@ -3942,6 +3952,7 @@ from .ai_check import (  # noqa: E402,F401  (imported here, not at the end: its 
     _ai_run,
     _ai_settle,
     _ai_thread,
+    _ai_timing,
     _ai_worker,
     _ai_worker_step,
     _it,
@@ -4365,7 +4376,10 @@ def _cards(request, status, batch, archived, q=""):
     if lim > 0:
         lim = min(lim, 500)
         sel = sel[off : off + lim]
-    out = [enrich(c, cs, metas, names=names, vis=vis) for c in sel]
+    # The browser's single-batch table uses AI status, never the per-card countdown.
+    # Omit that changing value and the queue walk it would take for each row.
+    queue = bool(batch and not lim and getattr(request, "headers", {}).get("X-GAC-Queue") == "1")
+    out = [enrich(c, cs, metas, names=names, vis=vis, progress=not queue) for c in sel]
     sent = sent_ids()
     for c, o in zip(sel, out):
         m = metas.get(c["id"]) or {}
@@ -4374,6 +4388,16 @@ def _cards(request, status, batch, archived, q=""):
         o["business_only"] = business_only(c["fields"])  # goes in no such file, so it is not still to do
         if batch:  # the page has the whole batch and searches it by itself
             o["search"] = _search_text(c, m)
+    if queue:
+        # Compare only after applying access rules and building this viewer's exact rows.
+        # No response or contact data is cached on the server or persisted in the browser.
+        r = JSONResponse(out)
+        tag = '"' + hashlib.sha256(r.body).hexdigest() + '"'
+        headers = {"ETag": tag, "Vary": "X-GAC-Queue"}
+        if request.headers.get("If-None-Match") == tag:
+            return Response(status_code=304, headers=headers)
+        r.headers.update(headers)
+        return r
     if lim > 0:
         r = JSONResponse(out)
         r.headers["X-Total"] = str(total)

@@ -17,7 +17,7 @@ How it works
   phone's camera app over plain http on iOS Safari and Android Chrome. See docs/PHONE-MODE.md.
 """
 
-import contextlib, hashlib, hmac, io, os, re, secrets, socket, threading, time
+import contextlib, hashlib, hmac, io, json, os, re, secrets, socket, threading, time
 from fastapi import APIRouter, FastAPI, File, Form, Request, UploadFile, Body
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from starlette.requests import ClientDisconnect
@@ -243,27 +243,66 @@ def _qr_svg(url):
     return "data:image/svg+xml;base64," + base64.b64encode(b.getvalue()).decode()
 
 
-def _own_batch(uid, label, used=()):
-    """(batch, name) of the phone batch this person is filling under this name, or None. 2026-12: every new code started a
-    batch of its own, so one event ended up as "Fair", "Fair (2)" and "Fair (3)". used: the batches its codes have filled; their
-    photos may not be read yet, so there is no card to find them by."""
+def _unread_batches(c):
+    """After a restart a batch with no finished cards yet has its name only in the upload inbox."""
+    from . import ui
+
+    pending = {}
+    for name in os.listdir(ui.INBOX):
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(ui.INBOX, name)) as fh:
+                args = json.load(fh)
+        except (OSError, ValueError):  # a reader may have finished this one meanwhile
+            continue
+        if not isinstance(args, dict):
+            continue
+        batch, label = args.get("batch"), args.get("label")
+        if not isinstance(batch, str) or not batch.startswith("phone-") or batch in pending:
+            continue
+        if not isinstance(label, str) or not label:
+            continue
+        ext = ".pdf" if args.get("kind") == "pdf" else ".bin"
+        if not os.path.isfile(ui._inbox(name[:-5], ext)):
+            continue
+        owner = c.execute(
+            """SELECT user_id, ts FROM batch_owners WHERE batch=?
+               AND NOT EXISTS (SELECT 1 FROM card_meta WHERE batch=?)""",
+            (batch, batch),
+        ).fetchone()
+        if owner and owner[0] == args.get("uid"):
+            pending[batch] = (owner[1], owner[0], batch, label)
+    return sorted(pending.values(), reverse=True)
+
+
+def _batch_options(uid, label, used=()):
+    """Find this person's batch to continue, and names reserved by phones with no finished cards yet."""
     from . import store, ui
 
     label = ui.clean_batch_label(label).lower()
-    if not label:
-        return None
+    taken = [v["batch_label"] for v in TOKENS.values() if v["user"] != uid]
     rows = list(used)
+    since = time.time() - SAME_BATCH
     with contextlib.closing(store.connect()) as c:
+        # Check the inbox first. A photo that finishes during the lookup will be in the query below.
+        for ts, owner, batch, name in _unread_batches(c):
+            taken.append(name)
+            if owner == uid and ts > since:
+                rows.append((batch, name))
+        if not label:
+            return None, taken
         rows += c.execute(
             """SELECT m.batch, m.batch_label FROM card_meta m JOIN cards c ON c.id=m.card_id JOIN batch_owners o ON o.batch=m.batch
                WHERE o.user_id=? AND m.batch LIKE 'phone-%' AND m.archived=0 AND m.batch_label IS NOT NULL
                GROUP BY m.batch HAVING MIN(c.created)>? ORDER BY MAX(c.id) DESC""",
-            (uid, time.time() - SAME_BATCH),
+            (uid, since),
         ).fetchall()
     # " (2)" was added by the scanner because another batch has the name (ui.unique_batch_label); "(2026)" is part of the name
-    return next(
+    own = next(
         (tuple(r) for r in rows if re.sub(r" \(\d{1,2}\)$", "", r[1].lower()) == label or r[1].lower() == label), None
     )
+    return own, taken
 
 
 @router.post("/api/phone/start")
@@ -286,11 +325,11 @@ def phone_start(request: Request, body: dict = Body(default={})):
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
             live = TOKENS.pop(t)  # one live pairing per user
         earlier = live["used"] + live["earlier"] if live else []
-        own = _own_batch(u["id"], label, earlier)
+        own, taken = _batch_options(u["id"], label, earlier)
         if own:
             batch, label = own
         else:
-            label = ui.unique_batch_label(label, batch, [v["batch_label"] for v in TOKENS.values()])
+            label = ui.unique_batch_label(label, batch, taken)
         now = time.time()
         TOKENS[tok] = {
             "user": u["id"],
@@ -592,16 +631,14 @@ async def p_upload(
         name = ui.clean_batch_label(batch_label.strip()[:60])
         with _LOCK:
             if name and name != v["batch_label"]:
-                own = _own_batch(v["user"], name, v["used"] + v["earlier"])
+                own, taken = _batch_options(v["user"], name, v["used"] + v["earlier"])
                 if own:
                     v["batch"], v["batch_label"] = own
                 else:
                     if v["used"]:  # that batch has cards and keeps its name, so another name is another batch
                         v["batch"] = "phone-" + secrets.token_hex(4)
                         ui.claim_batch(v["batch"], {"id": v["user"]})
-                    v["batch_label"] = ui.unique_batch_label(
-                        name, v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
-                    )
+                    v["batch_label"] = ui.unique_batch_label(name, v["batch"], taken)
             now_in = (v["batch"], v["batch_label"])
             if now_in not in v["used"]:
                 v["used"].append(now_in)

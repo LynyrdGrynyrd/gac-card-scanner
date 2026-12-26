@@ -56,6 +56,35 @@ def test_boundary_needs_two_readers_and_retains_original_box():
     assert not unknown["emails"]
 
 
+@pytest.mark.parametrize("handle", ["@gacdemo", " @news.room ", "@my-shop", "Instagram: @myshop", "IG: @news.room"])
+@pytest.mark.parametrize("emails", [[], ["lee@example.org"]])
+def test_a_social_handle_does_not_cast_doubt_on_email(handle, emails):
+    f = {"emails": emails, "confidence": {"emails": 0.96}}
+    lines = [{"readings": [value, value]} for value in [*emails, handle]]
+    email_evidence.apply(f, lines, [], "")
+    assert f == {"emails": emails, "confidence": {"emails": 0.96}}
+
+
+def test_a_handle_does_not_hide_a_real_disagreement_or_damaged_email():
+    f = {"emails": ["lee@example.org"], "confidence": {"emails": 0.96}}
+    disputed = {"readings": ["@example.org", "lee@example.org"], "box": [0.2, 0.5, 0.4, 0.1]}
+    damaged = {"readings": ["lee @ example org"], "box": None}
+    email_evidence.apply(f, [{"readings": ["@myshop"]}, disputed, damaged], [], "")
+    assert f["email_evidence"] == [disputed, damaged]
+    assert "emails" in f["needs_review"]
+
+
+def test_older_scans_show_the_disputed_line_without_rewriting_the_record(env):
+    from test_app import mk
+
+    disputed = {"readings": ["lee@example.org", "lee@example.com"], "box": [0.2, 0.5, 0.4, 0.1]}
+    saved = [{"readings": ["@example"]}, disputed]
+    cid = mk(env["ui"], env["store"], email_evidence=saved, emails=["lee@example.org"])
+    detail = env["rev"].get(f"/api/cards/{cid}").json()
+    assert detail["card"]["fields"]["email_evidence"] == [disputed]
+    assert env["store"].get(cid)["fields"]["email_evidence"] == saved
+
+
 def test_second_email_requires_separate_printed_address_and_domain():
     personal = "jane@example.org"
     role = {"readings": ["infoaexample.org", "info@example.org"]}

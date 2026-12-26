@@ -1628,10 +1628,55 @@ details.more[open] > summary::before,
   padding: 1px 8px;
   margin-left: 6px;
 }
-/* #5 export: one button, summary sheet */
+/* Keep the format, checks and actions together, including at laptop height. */
+#exOptions {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.exportFilters,
+.exportBatch {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 860px) {
+  .exportFilters {
+    grid-template-columns: minmax(13rem, 1fr) minmax(0, 3fr);
+    gap: 16px;
+  }
+  .exportBatch {
+    grid-template-columns: minmax(10rem, 1fr) minmax(0, 3fr);
+  }
+}
 .exgo {
-  text-align: center;
-  padding: 28px 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  margin: 8px 0;
+}
+.exportActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+#exSources {
+  margin: 4px 0 0;
+  color: var(--ink);
+}
+@media (max-width: 859px) {
+  .exgo {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .exportActions {
+    grid-column: 1 / -1;
+  }
+  .exportActions .btn {
+    flex: 1;
+    justify-content: center;
+  }
 }
 .exgo .big {
   font-size: 3.5rem;
@@ -1971,8 +2016,9 @@ details.more[open] {
   justify-content: center;
   align-items: center;
   border: 0;
-  padding: 0 56px;
-  margin-top: 12px;
+  padding: 0 32px;
+  font-size: 1.1rem;
+  font-weight: 700;
   color: var(--card);
   background: var(--teal-d);
 }

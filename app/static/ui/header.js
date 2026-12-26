@@ -1,6 +1,6 @@
 // Header: signed-in user, password, sign-out, Undo, the pending badge, the AI badge and the update banner.
 import {S} from "./core/state.js";
-import {$, $$, SS, esc, fmtEta, plural} from "./core/dom.js";
+import {$, $$, SS, aiEstimate, esc, plural} from "./core/dom.js";
 import {call, onTemporaryPw, post} from "./core/api.js";
 import {clearDrafts, keepDraft} from "./core/store.js";
 import {onCardUndo, toast} from "./ui/toast.js";
@@ -307,10 +307,9 @@ async function aiQueueTick() {
     $("#aiQueue").hidden = false;
     if (!n) aiHeader(a);
     else {
-      $("#aiQueue").textContent = "AI check: busy";
+      $("#aiQueue").textContent = `AI check: ${n} left`;
       $("#aiQueue").classList.remove("warn");
-      $("#aiQueue").title =
-        `AI check: ${plural(n, "card")} ahead, about ${fmtEta(q.eta_seconds || 0)}. You can review them now.`;
+      $("#aiQueue").title = `${plural(n, "AI check")} left. ${aiEstimate(q)} You can review the cards now.`;
     }
     setTimeout(aiQueueTick, n ? 5000 : 20000);
   } catch {

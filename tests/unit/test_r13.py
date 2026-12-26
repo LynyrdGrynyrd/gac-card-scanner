@@ -136,7 +136,7 @@ def test_ai_check_guards(env, monkeypatch):
     assert rc.post(f"/api/cards/{a}/ai-check", json={}).status_code == 409
     assert rc.post("/api/cards/999999/ai-check", json={}).status_code == 404
     monkeypatch.setattr(ui, "maybe_ai_check", lambda cid, force=False: "queued")
-    monkeypatch.setattr(ui, "ai_progress", lambda cid: {})
+    monkeypatch.setattr(ui, "ai_progress", lambda cid, detail=None: {})
     ui.AI_MANUAL.clear()
     b = mk(ui, store)
     codes = [rc.post(f"/api/cards/{b}/ai-check", json={}).status_code for _ in range(ui.AI_MANUAL_MAX + 2)]
