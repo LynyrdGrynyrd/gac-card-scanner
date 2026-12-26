@@ -243,16 +243,16 @@ def _qr_svg(url):
     return "data:image/svg+xml;base64," + base64.b64encode(b.getvalue()).decode()
 
 
-def _own_batch(uid, label, live=None):
+def _own_batch(uid, label, used=()):
     """(batch, name) of the phone batch this person is filling under this name, or None. 2026-12: every new code started a
-    batch of its own, so one event ended up as "Fair", "Fair (2)" and "Fair (3)". live: a pairing whose photos may not be read
-    yet, so there is no card to find the batch by."""
+    batch of its own, so one event ended up as "Fair", "Fair (2)" and "Fair (3)". used: the batches its codes have filled; their
+    photos may not be read yet, so there is no card to find them by."""
     from . import store, ui
 
     label = ui.clean_batch_label(label).lower()
     if not label:
         return None
-    rows = [(live["batch"], live["batch_label"])] if live else []
+    rows = list(used)
     with contextlib.closing(store.connect()) as c:
         rows += c.execute(
             """SELECT m.batch, m.batch_label FROM card_meta m JOIN cards c ON c.id=m.card_id JOIN batch_owners o ON o.batch=m.batch
@@ -260,9 +260,9 @@ def _own_batch(uid, label, live=None):
                GROUP BY m.batch HAVING MIN(c.created)>? ORDER BY MAX(c.id) DESC""",
             (uid, time.time() - SAME_BATCH),
         ).fetchall()
-    # " (2)" was added by the scanner because another batch has the name (ui.unique_batch_label)
+    # " (2)" was added by the scanner because another batch has the name (ui.unique_batch_label); "(2026)" is part of the name
     return next(
-        (tuple(r) for r in rows if re.sub(r" \(\d+\)$", "", r[1].lower()) == label or r[1].lower() == label), None
+        (tuple(r) for r in rows if re.sub(r" \(\d{1,2}\)$", "", r[1].lower()) == label or r[1].lower() == label), None
     )
 
 
@@ -284,7 +284,8 @@ def phone_start(request: Request, body: dict = Body(default={})):
         live = None
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
             live = TOKENS.pop(t)  # one live pairing per user
-        own = _own_batch(u["id"], label, live if live and live["uploads"] else None)
+        earlier = live["used"] + live["earlier"] if live else []
+        own = _own_batch(u["id"], label, earlier)
         if own:
             batch, label = own
         else:
@@ -298,7 +299,8 @@ def phone_start(request: Request, body: dict = Body(default={})):
             "limit": now + MAX_TTL,
             "batch": batch,
             "batch_label": label,
-            "joined": bool(own),
+            "used": [own] if own else [],  # (batch, name) of each batch it goes on in or has filled
+            "earlier": earlier,  # the same of the codes before it
             "uploads": 0,
             "times": [],
             "jobs": [],
@@ -574,29 +576,33 @@ async def p_upload(
         problem = await run_in_threadpool(ui._check_image, bdata)
         if problem:
             return JSONResponse({"error": "Back photo: " + problem}, 422)
-    if batch_label.strip() and ui.clean_batch_label(batch_label.strip()[:60]) != v["batch_label"]:
 
-        def rename():
-            with _LOCK:
-                if not v["uploads"]:
-                    # the page stayed open over a new code and sends the name of the batch it was filling
-                    own = _own_batch(v["user"], batch_label.strip()[:60], v)
-                    if own:
-                        v["batch"], v["batch_label"] = own
-                        return
-                    if v.get("joined"):  # that batch has cards and keeps its name, so another name is another batch
+    def choose():
+        """(batch, name) for this photo. 2026-12: one phone can have two pages open, each with the name of another event."""
+        name = ui.clean_batch_label(batch_label.strip()[:60])
+        with _LOCK:
+            if name and name != v["batch_label"]:
+                own = _own_batch(v["user"], name, v["used"] + v["earlier"])
+                if own:
+                    v["batch"], v["batch_label"] = own
+                else:
+                    if v["used"]:  # that batch has cards and keeps its name, so another name is another batch
                         v["batch"] = "phone-" + secrets.token_hex(4)
                         ui.claim_batch(v["batch"], {"id": v["user"]})
-                v["batch_label"] = ui.unique_batch_label(
-                    batch_label.strip()[:60], v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
-                )
+                    v["batch_label"] = ui.unique_batch_label(
+                        name, v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
+                    )
+            now_in = (v["batch"], v["batch_label"])
+            if now_in not in v["used"]:
+                v["used"].append(now_in)
+            return now_in
 
-        await run_in_threadpool(rename)
+    batch, label = await run_in_threadpool(choose)
     r = await ui.enqueue_upload(
         data,
         image.filename or "phone.jpg",
-        batch=v["batch"],
-        batch_label=v["batch_label"] or "Phone scans",
+        batch=batch,
+        batch_label=label or "Phone scans",
         who=v["initials"],
         back=bdata,
         t0=request.scope.get("gac_started"),

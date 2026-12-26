@@ -245,6 +245,39 @@ def test_another_name_typed_on_the_phone_starts_its_own_batch(env, phone, no_rea
     assert owner and owner[0] == rev
 
 
+def test_two_pages_with_two_names_fill_two_batches(env, phone, no_reading):
+    """The first page still has a photo of the earlier event; the page of the new code goes on with the new event."""
+    pc = _open(phone, _start(env, phone, "Morning Fair"))
+    assert _send(pc, phone, "Morning Fair").status_code == 200
+    _open(phone, _start(env, phone, "Evening Dinner"), pc)
+    # no photo is read meanwhile, so there is no card yet that tells which batch has which name
+    for name in ("Morning Fair", "Evening Dinner", "Evening Dinner", "Morning Fair", "Evening Dinner"):
+        assert _send(pc, phone, name).status_code == 200
+    ids = {}
+    for k in no_reading:
+        ids.setdefault(k["batch_label"], set()).add(k["batch"])
+    assert set(ids) == {"Morning Fair", "Evening Dinner"} and all(len(x) == 1 for x in ids.values()), ids
+    assert ids["Morning Fair"] != ids["Evening Dinner"]
+
+
+def test_another_name_after_the_first_photo_is_another_batch_too(env, phone, no_reading):
+    first = _start(env, phone, "Garden Brunch")
+    _card(env, first["batch"], "Garden Brunch")
+    pc = _open(phone, _start(env, phone, "Garden Brunch"))
+    for name in ("Garden Brunch", "Garden Gala", "", "Garden Gala"):  # no name: the batch the phone is filling
+        assert _send(pc, phone, name).status_code == 200
+    one, *rest = no_reading
+    assert one["batch"] == first["batch"] and {k["batch_label"] for k in rest} == {"Garden Gala"}
+    assert len({k["batch"] for k in rest}) == 1 and rest[0]["batch"] != first["batch"]
+
+
+def test_a_year_in_a_name_is_part_of_the_name(env, phone):
+    first = _start(env, phone, "Annual Meeting (2026)")
+    _card(env, first["batch"], "Annual Meeting (2026)")
+    assert _start(env, phone, "Annual Meeting")["batch"] != first["batch"]
+    assert next(iter(phone.TOKENS.values()))["batch_label"] == "Annual Meeting"
+
+
 def test_other_people_and_old_batches_are_not_joined(env, phone, clock):
     first = _start(env, phone, "Winter Fair")
     _card(env, first["batch"], "Winter Fair", age=13 * 3600)  # the same event again, another day

@@ -5,6 +5,7 @@ Wi-Fi; the phone opens a small page where you photograph the front (and optional
 **Send card to computer**. Cards land in this computer's job queue / review queue, in a batch of their own with the
 batch name typed on *Scan cards* ("(2)" is added if that name is taken), attributed to the person who showed the QR code.
 A new code from the same person with the same batch name goes on in the same batch, for 12 hours after its first card.
+Another name typed on the phone starts another batch, also between two cards.
 
 **How long a code works:** 15 minutes, and each photo that arrives starts the 15 minutes again, up to 4 hours after the code
 was shown. When it has ended, the phone keeps the photo and says so: show a new code, scan it, go back to the first page
@@ -17,7 +18,7 @@ on the phone and tap **Send card to computer** again. If the phone opens the new
   tells the phone to scan a new code.
 - A code expires 15 minutes after the last photo (`PHONE_TOKEN_MINUTES`), at the latest 4 hours after it was shown
   (`PHONE_MAX_MINUTES`). A phone that gets lost can add photos until then, but only from the same network address: click
-  **Stop**.
+  **Stop**. Signing out on the computer does not end the code.
 - That server answers only: the phone page, its icons/manifest/service worker, `POST /m/api/upload`, and the progress
   (state words only) of that phone's own uploads. No card data, queue, exports or admin pages are reachable.
 - Pairing token: 128-bit random, single live code per user, moved into an HttpOnly SameSite=Strict cookie on first open
