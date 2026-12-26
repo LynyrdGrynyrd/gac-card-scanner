@@ -271,8 +271,8 @@ def test_the_weekly_check_opens_no_second_issue_when_it_could_not_look_for_the_f
 # ---- start.command and start.bat ----
 
 
-def start(tmp_path, version, lock_ok=False):
-    """The start script of this system with a Python that says it is `version` and a pip that can't install the lock."""
+def start(tmp_path, version, installable="", says=""):
+    """The start script of this system with a Python that says it is `version` and a pip that can install only that list."""
     name = "start.bat" if WINDOWS else "start.command"
     shutil.copy2(os.path.join(ROOT, name), tmp_path / name)
     venv.create(tmp_path / ".venv", with_pip=False)
@@ -282,11 +282,10 @@ def start(tmp_path, version, lock_ok=False):
         / ("Lib/site-packages" if WINDOWS else "lib/python%d.%d/site-packages" % sys.version_info[:2])
     )
     log = "import os, sys\nopen(os.environ['CALLS'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-    write(lib / "pip" / "__main__.py", log + f"sys.exit(0 if {lock_ok} or '-r' not in sys.argv else 1)\n")
+    write(lib / "pip" / "__main__.py", log + f"sys.exit('-r' in sys.argv and sys.argv[-1] != {installable!r})\n")
     write(lib / "uvicorn" / "__main__.py", log)
-    write(
-        lib / "version.pth", f"import sys; sys.version_info = {version!r}\n"
-    )  # Python runs such a line when it starts
+    # Python runs such a line when it starts
+    write(lib / "version.pth", f"import platform, sys; sys.version_info = {version!r}; {says}\n")
     for tool, does in (("curl", "exit 1"), ("open", ":"), ("sleep", ":")):  # no scanner running, no browser, no waiting
         write(tmp_path / "bin" / tool, f"#!/bin/sh\n{does}\n", 0o755)
     calls = tmp_path / "calls"
@@ -313,5 +312,16 @@ def test_start_scripts_fall_back_only_on_another_python(tmp_path):
 
 @pytest.mark.skipif(WINDOWS, reason="start.bat opens a real browser when it gets this far")
 def test_start_command_starts_with_the_tested_versions(tmp_path):
-    _code, installs, _out, calls = start(tmp_path, (3, 12, 4), lock_ok=True)
+    _code, installs, _out, calls = start(tmp_path, (3, 12, 4), installable="requirements.lock.txt")
     assert installs == ["requirements.lock.txt"] and "app.main:app" in calls
+
+
+@pytest.mark.skipif(WINDOWS, reason="only on a Mac")
+@pytest.mark.parametrize("machine, starts", [("x86_64", True), ("arm64", False)])
+def test_start_command_still_starts_on_an_intel_mac(tmp_path, machine, starts):
+    """The tested onnxruntime has no file for Intel Macs, so there the tested versions never install, with or without
+    internet. The versions in requirements.txt do."""
+    mac = f"sys.platform = 'darwin'; platform.machine = lambda: {machine!r}"
+    _code, installs, _out, calls = start(tmp_path, (3, 12, 4), installable="requirements.txt", says=mac)
+    assert installs == ["requirements.lock.txt", "requirements.txt"][: 1 + starts]
+    assert ("app.main:app" in calls) == starts
