@@ -85,6 +85,14 @@ def test_a_wrong_value_without_a_check_fails_the_gate(run):
     assert run([(ANN, _sure(red))], "--max-unmarked", "0")[0] == 0  # blocks approval, so it is marked
 
 
+def test_what_the_ai_changed_counts_as_marked(run):
+    """The review page asks for a check of every value the AI set, however sure it was."""
+    wrong = _sure(ANN | {"last_name": "Corwen", "phones": [{"type": "fax", "number": "330-555-0142"}]}, name=0.75)
+    assert run([(ANN, wrong)], "--max-unmarked", "1")[0] == 1
+    ai = {"vlm_fields": {"name": "vlm", "phone_types": "vlm"}}
+    assert run([(ANN, wrong | ai)], "--max-unmarked", "0")[0] == 0
+
+
 def test_limits_on_printed_values_and_whole_cards(run):
     cards = [(ANN, _sure(ANN)), (ANN, _sure(ANN | {"title": ""}))]
     assert run(cards, "--min-printed", "15", "--min-cards", "1")[0] == 0

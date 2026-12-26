@@ -109,7 +109,9 @@ def marked(f):
     """The fields the review page marks: a yellow "Check", or a red problem that blocks approval"""
     from app.ui import hard_errors, low_fields, validate
 
-    out = set(low_fields(f)) | set(hard_errors(f)) | set(validate(f))
+    # what the AI changed gets a Check however sure it was; the app keeps that as the field's source ("ai"), merge as vlm_fields
+    ai = {"phones" if k == "phone_types" else k: "ai" for k in f.get("vlm_fields") or {}}
+    out = set(low_fields(f, ai)) | set(hard_errors(f)) | set(validate(f))
     return out | ({"first_name", "last_name"} if "name" in out else set())
 
 
