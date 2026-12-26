@@ -658,6 +658,10 @@ def p_jobs(request: Request):
                 "id": j["id"],
                 "state": j["state"],
                 "file": j.get("file"),
+                # "This photo looks blurred. …": the card is still in the person's hand
+                "note": next(
+                    (a["text"] for a in (j.get("card") or {}).get("attention") or [] if a["code"] == "photo"), None
+                ),
                 **({"parent": par[j["id"]]} if j["id"] in par else {}),
             }
             for j in ui.JOBS.values()

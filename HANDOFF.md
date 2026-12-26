@@ -31,7 +31,7 @@ flowchart LR
 | `app/make_cert.py` | self-signed HTTPS cert with LAN IP SANs | |
 
 ### Data model (SQLite, `data/cards.db`)
-- `cards` (store.py): id, created, status pending/approved/rejected, engine, raw_text, fields JSON, image filename ('' after retention), reviewer (initials), note, decided.
+- `cards` (store.py): id, created, status pending/approved/rejected, engine, raw_text, fields JSON (`photo`: how far the photo was turned to be upright, and why it reads badly), image filename ('' after retention), reviewer (initials), note, decided.
 - `card_meta`: batch, batch_label, filename, sha256, archived, dup_resolution (`keep_both` / `merged_into:N`), crm_action (`update_existing`/`create_new`), exported (first export ts), field_sources JSON (`qr`/`ocr`/`edited:XX`), image_deleted.
 - `card_history`: per-card audit (scanned, edited with from/to, decision with override reason, merged_from, mc_trade_choice, duplicate_kept_both, archived, exported, undo, photo_deleted).
 - `actions`: undo stack: full row snapshots of `cards` + `card_meta` before each change; undo restores them (`UNDO_WINDOW`, default 2 h, `GAC_UNDO_MINUTES`; own actions since the current sign-in, in the current batch, not once a card was exported).

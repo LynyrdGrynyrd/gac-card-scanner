@@ -2,7 +2,7 @@
 Stages: QR/vCard decode -> hybrid OCR (PP-OCR det + Tesseract rec) -> rule parser -> optional local VLM merge."""
 
 import difflib, json, os, re
-from . import email_evidence, ocr, parser, qr, surecheck
+from . import email_evidence, formats, ocr, parser, qr, surecheck
 
 FIX_KEYS = ("title", "company", "emails", "phones", "website", "address")
 
@@ -84,8 +84,17 @@ def mark_read_changes(f, text):
     return f
 
 
+def read_enough(f):
+    """A name and a way to reach the person, or a QR code: a card with a logo on this side, or only two lines on it, is read
+    completely although "hardly any text" was found (app/ocr.py, note "empty"), and a new photo would say the same."""
+    return "qr" in (f.get("sources") or {}) or bool(f.get("first_name") and (f.get("emails") or f.get("phones")))
+
+
 def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     r = ocr.run_ocr(data, engine)
+    photo = r.get("photo") or {}  # how the photo was taken: turned (degrees clockwise to upright), blurred, small
+    if photo.get("turn"):  # the crop, the QR code and the AI get the upright photo, as it is stored (ui.ingest)
+        data = formats.turned(data, photo["turn"])
     lines0 = r.get("lines")  # v0.4: full-frame lines (the crop pass has other coordinates)
     f = parser.from_vlm(r["structured"]) if "structured" in r else parser.parse(r["text"], r.get("lines"))
     crop_lines, cropped, filled = [], None, {}
@@ -136,6 +145,8 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         elif not f["website"] and t.lower().startswith(("http", "www")) and len(t) <= qr.TEXT_MAX:
             f["website"] = t
             qr_fields.add("website")
+    if photo.get("note") == "empty" and read_enough(f):  # asked before the AI, which can make up what it can't see
+        del photo["note"]
     if not qr_email:
         email_evidence.apply(f, lines0, crop_lines, r["text"])
     cons = os.getenv("CONSISTENCY", "1") == "1"
@@ -196,4 +207,6 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         f["boxes"] = boxes.locate(f, lines0)  # v0.4 tap-to-zoom (display only)
     except Exception:
         f["boxes"] = {}
+    if photo:
+        f["photo"] = photo
     return {"engine": r["engine"], "text": r["text"], "fields": f}

@@ -5,6 +5,7 @@ from PIL import Image, ImageOps, ImageFilter
 import pytesseract
 import subprocess
 from functools import lru_cache
+from statistics import median
 
 os.environ.setdefault("OMP_THREAD_LIMIT", "1")  # tesseract: no thread oversubscription (QA P4)
 
@@ -269,6 +270,7 @@ def _line_crops(rgb, detections):
             hm=h,
             ym=int(ys.min()),
             alt=txt,
+            quad=q,
         )
         yield segment, Image.fromarray(g)
 
@@ -307,6 +309,75 @@ def _recognize_lines(batch):
     return out
 
 
+def _sharpness(image):
+    """How steep the letter edges of a line are, for its contrast and at one text size: 1.2 to 3 in a photo in focus, about
+    0.7 when it is badly blurred. None: too little contrast to tell. The whole photo says nothing: a table has edges too."""
+    import numpy as np, cv2
+
+    a = np.array(image, dtype="float32")
+    a = cv2.resize(a, (max(8, a.shape[1] * 48 // a.shape[0]), 48), interpolation=cv2.INTER_AREA)
+    contrast = np.percentile(a, 95) - np.percentile(a, 5)
+    if contrast < 20:
+        return None
+    return float(np.percentile(np.abs(cv2.Sobel(a, cv2.CV_32F, 1, 0, ksize=3)), 95) / contrast)
+
+
+# from generated cards that were blurred and shrunk; a warning only, so better too few than on good photos
+SHARP_MIN = 0.9
+TEXT_MIN_PX = 11
+
+
+def _photo_note(lines, scale):
+    """What makes this photo hard to read: "blurred", "small", "empty" (hardly any text) or None. scale: how much it was
+    enlarged before it was read. Of a very blurred photo only a line or two is found, often a big logo that still looks sharp."""
+    if len(lines) < 3:
+        return "empty"
+    sharp = [l["sharp"] for l in lines if l.get("sharp") is not None]
+    if sharp and median(sharp) < SHARP_MIN:
+        return "blurred"
+    return "small" if median(l["hm"] for l in lines) / scale < TEXT_MIN_PX else None
+
+
+def _agree(lines):
+    """Do the two readers read about the same? PP-OCR reads a turned line all the same, Tesseract doesn't."""
+    return median(l["sim"] for l in lines) >= 0.5
+
+
+def _upside_down(img, lines):
+    """Turns the longest lines over and reads them with Tesseract: two more of them than now have to fit PP-OCR's text,
+    because a wrong turn is worse than none (a blurred or a Japanese card fits neither way)."""
+    import numpy as np
+    from difflib import SequenceMatcher
+
+    latin = [l for l in lines if len(_nospace(l["alt"])) >= 4]  # Tesseract reads no other letters here
+    longest = sorted(latin, key=lambda l: -len(_nospace(l["alt"])))[:5]
+    # the same box, with the opposite corner as its top left
+    crops = _line_crops(np.array(img), [(np.roll(l["quad"], 2, axis=0), l["alt"], 0) for l in longest])
+    texts = _read_batch([im for _, im in crops])
+    fits = [SequenceMatcher(None, _nospace(t), _nospace(l["alt"])).ratio() for t, l in zip(texts, longest, strict=True)]
+    return sum(x >= 0.6 for x in fits) >= sum(l["sim"] >= 0.6 for l in longest) + 2
+
+
+def find_turn(img, lines):
+    """(degrees clockwise that make the text upright, the turned photo, its lines). An upright photo costs nothing."""
+    if len(lines) < 3:
+        return 0, img, lines
+    if median(l["h"] / max(1, l["x1"] - l["x"]) for l in lines) > 1.5:
+        # sideways. The corners of tilted boxes come in another order then: the readers agree on some of those, on others
+        # they can't. So it is turned and read before anything is compared
+        side = img.rotate(-90, expand=True)
+        read = hybrid_segments(side)
+        if len(read) >= 3 and _agree(read):
+            return 90, side, read
+        turn = 270 if len(read) >= 3 and _upside_down(side, read) else 0
+    else:
+        turn = 180 if not _agree(lines) and _upside_down(img, lines) else 0
+    if turn:  # read again: the order of the lines and the columns are worked out from an upright page
+        img = img.rotate(-turn, expand=True)
+        lines = hybrid_segments(img)
+    return turn, img, lines
+
+
 def hybrid_segments(img):
     import numpy as np
 
@@ -318,6 +389,7 @@ def hybrid_segments(img):
         detections = res or []
     out, batch, pixels = [], [], 0
     for line, image in _line_crops(rgb, detections):
+        line["sharp"] = _sharpness(image)
         size = image.width * image.height
         if batch and (len(batch) >= 16 or pixels + size > 4_000_000):
             out.extend(_recognize_lines(batch))
@@ -448,17 +520,23 @@ def hybrid_ocr(data: bytes, crop=False):
     T = int(os.getenv("OCR_TARGET", "1200"))
     # round 20: text detection memory grows with pixels (11 MP used >1.6 GB; 4 MP keeps the server under ~1.2 GB, same accuracy on 12 MP phone-size photos)
     mp = float(os.getenv("OCR_MAX_MP", "4")) * 1e6
+    width = img.width
     if img.width * img.height > mp:
         s = (mp / (img.width * img.height)) ** 0.5
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
     if max(img.size) < T:
         s = T / max(img.size)
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
-    return _finish(
+    scale = img.width / width
+    lines = hybrid_segments(img)
+    turn, img, lines = (0, img, lines) if crop else find_turn(img, lines)  # the photo is cropped after it was turned
+    note = _photo_note(lines, scale)
+    r = _finish(
         img,
-        arrange(hybrid_segments(img), img, reocr=False),
+        arrange(lines, img, reocr=False),
         "ppocr-v6+tesseract" if _model() == "v6" else "ppocr+tesseract",
     )
+    return r | {"photo": {k: v for k, v in (("turn", turn), ("note", note)) if v}}
 
 
 def tesseract_ocr(data: bytes):

@@ -9,6 +9,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 
 - **Sign-in, sessions, roles, CSRF, security headers:** `test_app.py` (3), `test_audit_p0.py` (3), `test_audit_p1_backend.py` (3), `test_demo.py` (2), `test_r5.py` (2), `test_r6_features.py` (2), `test_r22.py` (1), `test_r23.py` (1)
 - **Several cards on one photo or page:** `test_multicard.py` (all), `test_r18.py` (3), `tests/e2e/test_several_cards.py`
+- **Turned, blurred and small photos:** `test_turned_photos.py` (all), `tests/e2e/test_blurred_photo.py`
 - **Uploads, scan jobs, cancel, recovery, PDF/HEIC:** `test_queue_server.py` (38: closing, crashes, PDFs, try again, cancel, turns, the AI line after a restart), `test_r18.py` (11), `test_r20.py` (9), `test_audit_p1_backend.py` (5), `test_frontend_desktop.py` (3), `test_r21.py` (3), `test_r23.py` (3), `test_app.py` (2), `test_audit_p0.py` (2)
 - **AI reads and fills the review form (AIFILL):** `test_queue_server.py` (the AI line after a restart), `test_aifill.py` (unit, stubbed model), `tests/e2e/test_aifill.py` (browser, stub model server)
 - **Recognition: OCR, parser, QR, AI merge:** `test_reading_rules.py` (55), `test_check_marks.py` (which fields get the "Check" mark), `test_r15_realcard_rules.py` (16), `test_accuracy_parser.py` (10), `test_r7.py` (10), `test_r10.py` (8), `test_r11.py` (8), `test_r8.py` (8), `test_plausibility.py` (7), `test_r6.py` (7)
