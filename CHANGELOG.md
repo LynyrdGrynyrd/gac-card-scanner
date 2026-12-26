@@ -186,6 +186,13 @@
 - The libraries the app uses are up to date, including the ones that open PDF files and iPhone photos (HEIC). How cards are read does not change: on our 57 test cards every detail came out the same as before.
 - The Docker version starts from a newer system image with the latest security fixes.
 
+### An honest accuracy score
+- The accuracy score now counts only what is printed on a card. Before, an empty field on the card gave a point for reading nothing, which made the score look better than it was.
+- The automatic checks now also stop a change that makes the scanner fill in more wrong values without a "Check" mark, or read fewer whole cards correctly.
+- 36 new made-up test cards show how well the scanner reads cards its rules were not written for: 258 of 293 printed values right, against 374 of 387 on the older test cards.
+- New: one command measures how well the scanner reads your own cards (`bench/score_my_cards.py`, steps in `bench/README.md`). It prints totals only, for the batch you choose. The photos and names stay on your computer, and a card you deleted from the app is removed from the test folder at the next run.
+- The accuracy scripts no longer write details of real cards to the computer's shared temporary folder.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

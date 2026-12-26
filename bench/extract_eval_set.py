@@ -25,7 +25,7 @@ correction examples (<data folder>/corrections), so the app's photo retention an
 script refuses to write inside the git repository unless the folder is git-ignored (bench/corrections/ and bench/real/ are).
 """
 
-import argparse, json, os, shutil, sqlite3, subprocess, sys, time
+import argparse, json, os, pathlib, shutil, sqlite3, subprocess, sys, time
 from collections import Counter, defaultdict
 from statistics import median
 
@@ -55,10 +55,29 @@ def inside_repo_unignored(path):
         return False  # Windows: another drive than the checkout
     probe = os.path.join(os.path.relpath(p, ROOT), "probe.jpg")
     try:
-        r = subprocess.run(["git", "-C", ROOT, "check-ignore", "-q", probe], capture_output=True, timeout=10)
+        rc = subprocess.run(
+            ["git", "-C", ROOT, "check-ignore", "-q", probe], capture_output=True, timeout=10
+        ).returncode
     except (OSError, subprocess.SubprocessError):
-        return True  # can't ask git: assume tracked
-    return r.returncode != 0  # 0 = ignored
+        rc = 128
+    if rc != 128:
+        return rc != 0  # 0 = ignored
+    # git can't say. A downloaded copy without .git has nothing to commit to; a checkout on a computer without the git program
+    # (GitHub Desktop keeps its own) may use only the two folders .gitignore names.
+    known = [os.path.join("bench", "real"), os.path.join("bench", "corrections")]
+    return os.path.exists(os.path.join(ROOT, ".git")) and os.path.relpath(p, ROOT) not in known
+
+
+def connect(db):
+    """The app's database, read-only"""
+    con = sqlite3.connect(pathlib.Path(db).absolute().as_uri() + "?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def copy_name(cid, sha):
+    """The copy's file name without its ending: the card and which photo it was"""
+    return f"card{cid}_{(sha or 'nohash')[:8]}"
 
 
 def gt_entry(f):
@@ -230,7 +249,8 @@ def report(recs, skipped, out=None):
     return out_
 
 
-def main(argv=None):
+def main(argv=None, keep=()):
+    """keep: names (without ending) of copies that stay although a card with the same number is written: another scanner's"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument(
         "--data-dir",
@@ -257,8 +277,7 @@ def main(argv=None):
             f"{out} is inside the git repository and not git-ignored: real cards must never be committed. Use bench/corrections/ or a folder outside the repo."
         )
     since = time.mktime(time.strptime(a.since, "%Y-%m-%d")) if a.since else None
-    con = sqlite3.connect(f"file:{os.path.abspath(db)}?mode=ro", uri=True)
-    con.row_factory = sqlite3.Row
+    con = connect(db)
     try:
         cards, meta, hist = load(con, since, a.batch)
     finally:
@@ -275,9 +294,7 @@ def main(argv=None):
             skipped[why] += 1
             continue
         rec["image"] = c["image"]
-        sha = (m.get("sha256") or "nohash")[:8]
-        ext = os.path.splitext(c["image"])[1] or ".jpg"
-        rec["name"] = f"card{c['id']}_{sha}{ext}"
+        rec["name"] = copy_name(c["id"], m.get("sha256")) + (os.path.splitext(c["image"])[1] or ".jpg")
         recs.append(rec)
     stats = report(recs, skipped)
     if a.dry_run or not recs:
@@ -290,9 +307,10 @@ def main(argv=None):
     except (FileNotFoundError, ValueError):
         gt = {}
     for r in recs:  # one entry per card: replaces an earlier extraction or app capture of the same card
-        gt = {k: v for k, v in gt.items() if not k.startswith(f"card{r['gt']['card_id']}_")}
+        old = lambda fn, c=f"card{r['gt']['card_id']}_": fn.startswith(c) and os.path.splitext(fn)[0] not in keep
+        gt = {k: v for k, v in gt.items() if not old(k)}
         for fn in os.listdir(out):
-            if fn.startswith(f"card{r['gt']['card_id']}_") and fn != r["name"] and not fn.endswith(".json"):
+            if old(fn) and fn != r["name"] and not fn.endswith(".json"):
                 os.remove(os.path.join(out, fn))
         # copy2: keeps the file date (retention)
         shutil.copy2(os.path.join(up, os.path.basename(r["image"])), os.path.join(out, r["name"]))

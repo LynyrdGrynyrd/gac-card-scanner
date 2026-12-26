@@ -169,7 +169,15 @@ jobs:
           --ignore-vuln CVE-2026-137940
 
   accuracy:
-    # Recognition accuracy gate on the synthetic sets (fails when accuracy drops below the floor).
+    # Recognition accuracy gate on the synthetic sets (fails when reading gets worse).
+    # The limits are the result of 2026-12-26 minus about one card: one whole card, 3 printed values (what a card that goes
+    # wrong usually loses), one card per field, and one more wrong value without a "Check". Results that day, printed values
+    # right / whole cards right / wrong without a Check: synth2 374 of 387 / 38 of 48 / 0, unseen 258 of 293 / 18 of 36 / 5.
+    # On synth2, whole cards (38) and first names (46) are at their limit: there one more misread card fails the job.
+    # To raise them after an improvement: take the new numbers from this job's log, apply the same margins and update the line
+    # above in the same pull request. Never lower a limit just to get a change through.
+    # tests/unseen says how the app reads cards nobody wrote rules for. Don't adjust a rule to its cards and don't copy its
+    # words into the code: then it measures nothing any more. Look for the cause on newly generated cards instead.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -185,5 +193,13 @@ jobs:
       - run: pip install -r requirements.lock.txt
       - name: OCR + parser on tests/cards (must stay 100 %)
         run: python tests/eval.py --min 108   # all 108 fields of tests/cards
-      - name: Full pipeline on synth2 (480 fields)
-        run: python bench/eval_bench.py tests/synth2_gt.json tests/synth2 --min-overall 96
+      - name: Full pipeline on synth2 (48 cards the rules were developed on)
+        run: >-
+          python bench/eval_bench.py tests/synth2_gt.json tests/synth2 --require-complete
+          --min-printed 372 --min-cards 38 --max-unmarked 1
+          --min first_name=46 --min last_name=45 --min title=47 --min company=47 --min department=47 --min emails=43
+          --min phones=47 --min phone_types=47 --min website=44 --min address=45
+      - name: Full pipeline on unseen (36 cards no rule is adjusted to)
+        run: >-
+          python bench/eval_bench.py tests/unseen_gt.json tests/unseen --require-complete
+          --min-printed 255 --min-cards 17 --max-unmarked 6
