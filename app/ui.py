@@ -1489,9 +1489,11 @@ def _crm_part(c, m, others):
     crm = [d | {"sample": sample} for d in _exporting.crm_hits(c["fields"], rows, sample)]
     on = _updates_on(others)
     out = {"crm": crm, "updates_enabled": on, "crm_state": "", "crm_chosen": m.get("crm_action") or ""}
-    out["crm_sure"] = None
+    out["crm_sure"], out["crm_same"] = None, False
     if crm and not sample:
-        out["crm_state"], out["crm_chosen"], out["crm_sure"] = _exporting.crm_state(c, m, rows, crm, on)
+        out["crm_state"], out["crm_chosen"], out["crm_sure"], out["crm_same"] = _exporting.crm_state(
+            c, m, rows, crm, on
+        )
         crm.sort(key=lambda d: str(d["profile_id"]) != out["crm_sure"])
     return out
 

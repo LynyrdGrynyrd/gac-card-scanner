@@ -342,9 +342,9 @@ def crm_seen(m):
 
 def crm_state(c, m, rows, hits, updates_on):
     """What the MC Trade file does with a card that may be one of the real contacts, for the page and the queue: the export's
-    own decision. -> (state, choice, profile an update would go to or None). state: 'new' | 'update' | 'ask' (left out until a
-    person says who it is) | 'same' (left out: this is the contact, by name and email). choice: what a person chose, '' when
-    it was about other contacts than today's."""
+    own decision. -> (state, choice, profile an update would go to or None, is it the contact itself by name and email).
+    state: 'new' | 'update' | 'ask' (left out until a person says who it is) | 'same' (left out: this is the contact).
+    choice: what a person chose, '' when it was about other contacts than today's."""
     from . import mctrade_export as mx
 
     seen, act = crm_seen(m), m.get("crm_action") or ""
@@ -356,7 +356,7 @@ def crm_state(c, m, rows, hits, updates_on):
         fits = {*lk["email"], *lk["strong"], *lk["name"]} <= set(seen or ())
     if cat == mx.REVIEW:
         cat = "same" if lk["same"] else "ask"
-    return cat, act if seen is not None and fits else "", lk["sure"]
+    return cat, act if seen is not None and fits else "", lk["sure"], bool(lk["same"])
 
 
 def crm_hits(f, rows, sample=False):

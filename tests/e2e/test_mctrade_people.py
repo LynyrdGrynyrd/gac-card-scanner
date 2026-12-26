@@ -148,6 +148,17 @@ def test_updates_on_asks_at_approval_and_keeps_the_contact(admin, server):
     assert _decision(page, "mct-c", ann) == "update"
     expect(_open(page, ann)).to_contain_text("Decision: update the existing contact")
 
+    # she is this contact: "Change" doesn't offer "as new" either, the file would leave her out
+    c = _db(server)
+    with c:
+        c.execute("UPDATE cards SET status='pending' WHERE id=?", (ann,))
+    c.close()
+    page.reload()
+    wait_card(page, ann)
+    page.locator("#cChange").click()
+    expect(page.locator("#cUpd")).to_be_visible()
+    expect(page.locator("#cNew")).to_have_count(0)
+
     # only a possible match: the file would add him as new, so there is no "decide later"
     _open(page, bob)
     wait_card(page, bob)

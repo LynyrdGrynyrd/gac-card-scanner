@@ -1561,14 +1561,14 @@ function crmFate(d) {
 }
 // updating is offered only for a contact the export would really update; "as new" never for the contact itself
 function crmBtns(d) {
-  const {crm, crm_state: st, crm_sure: sure, updates_enabled: on} = d.dupes,
+  const {crm, crm_state: st, crm_sure: sure, crm_same: same, updates_enabled: on} = d.dupes,
     real = !crm[0].sample,
     b = [];
   // v0.3.2: one 'Different person' button on the page (the look-alike box has it)
   // v0.4.1 newcomer-v040 #2: one duplicate question only (Same/Different above)
   if (on && (!real || sure))
     b.push(`<button type="button" class="btn small" id="cUpd">Same person: update their MC Trade contact</button>`);
-  if (st === "ask" || !real || (on && st !== "same"))
+  if (st === "ask" || !real || (on && !same))
     b.push(
       `<button type="button" class="btn small" id="cNew">${st === "ask" ? "Somebody else: add as new" : "Add as new contact"}</button>`,
     );
