@@ -120,13 +120,76 @@ def test_a_newer_search_does_not_wait_for_an_older_one(cards):
     expect(rows).to_have_count(200)
     slow = Held(page, "**/api/cards?*q=filler&*")
     page.locator("#fText").fill("filler")
-    slow.arrived()
-    page.locator("#fText").fill("quill")
-    expect(rows).to_have_count(1)
-    slow.let_go()
+    try:
+        slow.arrived()
+        page.locator("#fText").fill("quill")
+        expect(rows).to_have_count(1)
+    finally:
+        slow.let_go()  # also when this fails: closing the browser waits for held requests
     page.wait_for_timeout(300)
     expect(rows).to_have_count(1)  # the late answer is about another search
     expect(rows.first).to_have_attribute("data-id", str(old))
+
+
+def test_a_slip_corrected_while_the_list_loads(cards):
+    """The list of batches comes first, and the cards are asked for with what is typed by then: here the slip."""
+    page, old = cards
+    rows, box = page.locator("#qBody tr"), page.locator("#fText")
+    page.goto("/ui#queue?s=pending&batch=all")
+    expect(rows).to_have_count(200)
+    batches, slip = Held(page, "**/api/batches"), Held(page, "**/api/cards?*q=quillx&*")
+    try:
+        box.fill("quill")
+        batches.arrived()
+        box.fill("quillx")
+        batches.let_go()
+        slip.arrived()
+        box.fill("quill")
+        expect(rows).to_have_count(1)
+    finally:
+        batches.let_go()
+        slip.let_go()
+    page.wait_for_timeout(300)
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_have_attribute("data-id", str(old))
+
+
+def test_review_queue_clicked_twice_shows_the_cards(cards):
+    page, _ = cards
+    page.goto("/ui#upload")
+    slow = Held(page, "**/api/cards?*")
+    link = page.get_by_role("link", name=re.compile("^Review queue"))
+    try:
+        link.click()
+        slow.arrived()
+        link.click()
+        page.wait_for_timeout(200)
+    finally:
+        slow.let_go()
+    expect(page.locator("#qBody tr").first).to_be_visible()
+
+
+def test_a_csv_only_card_is_not_in_an_mc_trade_file(cards, server):
+    """The page's filter goes by the MC Trade file, not by the "exported" mark, which a CSV also sets."""
+    page, _ = cards
+    c, now, ids = _db(server), time.time(), []
+    with c:
+        for i, name in enumerate(("Csvonly", "Filed")):
+            q = "INSERT INTO cards(created,status,engine,raw_text,fields,image,note) VALUES(?,'approved','test','',?,?,'')"
+            f = json.dumps({"first_name": name, "last_name": "Export", "emails": [f"{name.lower()}@export.example"]})
+            ids.append(c.execute(q, (now + i, f, f"x-{i}.jpg")).lastrowid)
+            q = "INSERT INTO card_meta(card_id,batch,batch_label,filename,exported) VALUES(?,'files','files',?,?)"
+            c.execute(q, (ids[i], f"x-{i}.jpg", now))
+        q = "INSERT INTO exports(ts,username,initials,kind,filter,count,filename,card_ids) VALUES(?,?,?,?,?,?,?,?)"
+        c.execute(q, (now, "admin", "AD", "csv", "approved", 2, "cards.csv", json.dumps(ids)))
+        c.execute(q, (now, "admin", "AD", "xlsx", "approved", 1, "IMPORT-ME_test.xlsx", json.dumps(ids[1:])))
+    c.close()
+    rows = page.locator("#qBody tr")
+    page.goto("/ui#queue?s=approved&batch=files")
+    expect(rows).to_have_count(2)
+    page.get_by_label("Not in an MC Trade file yet").check()
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_have_attribute("data-id", str(ids[0]))
 
 
 def test_the_needs_admin_badge_opens_those_cards(cards):

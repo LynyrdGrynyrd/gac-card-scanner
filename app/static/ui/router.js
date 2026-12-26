@@ -30,7 +30,7 @@ function route() {
   });
   if (view === "queue") {
     applyQueueState(q);
-    loadQueue(); // a re-click while the same list is loading does nothing (round 15)
+    loadQueue(); // does nothing while the same list is on its way (round 15)
   }
   if (view === "review") openCard(+id);
   else endReviewVisit();

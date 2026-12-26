@@ -278,6 +278,9 @@ async function loadQueue(force) {
     const want = Q.batch,
       qs = queueQs(want),
       key = qs.toString();
+    // what this load really asks for: the batch was just chosen, or the search text has changed since it started
+    Q.loadingFor = want;
+    Q.loadingQs = key;
     if (Q.cardsFor !== want) {
       $$("#statusTabs button span").forEach(x => (x.textContent = ""));
       $("#qBody").innerHTML = "";
