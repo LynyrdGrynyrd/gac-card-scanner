@@ -1838,7 +1838,8 @@ def attention(c, d, cards=None, names=None):
                 "code": "several",
                 "field": None,
                 "text": f"This photo seems to hold more than one card: it shows {several}. "
-                "Scan each card on its own, then reject this one.",
+                "Scan each card on its own, then reject this one. If it really is one card, check it against the photo "
+                "and approve it here.",
             }
         )
     # round 22: ONE line for 'hard to read' and 'missing' (they used to be several lines)
@@ -6656,7 +6657,8 @@ def _bulk(request, body):
                     {
                         "id": i,
                         "need": "several",
-                        "why": "the photo seems to hold more than one card (open it: scan each card on its own)",
+                        "why": "the photo seems to hold more than one card (open it: scan each card on its own, or approve "
+                        "it there if it is one)",
                     }
                 )
                 continue
