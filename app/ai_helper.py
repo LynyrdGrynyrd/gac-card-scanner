@@ -7,7 +7,7 @@ Admin-only routes (the auth middleware guards /api/admin/*):
   POST /api/admin/ai-helper/remove   delete the downloaded files"""
 
 import errno, hashlib, os, platform, secrets, shutil, signal, socket, subprocess, sys, tarfile, threading, time
-import urllib.request, zipfile
+import urllib.error, urllib.request, zipfile
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from . import paths, reader
@@ -60,7 +60,7 @@ RESERVE = 2_000_000_000  # free disk space that is left alone: on a full disk th
 # (a bit less than what is built in), so a computer sold with 12 GB does not get the warning.
 MIN_MEMORY = 12_000_000_000
 
-_state = {"phase": "idle", "file": "", "done": 0, "total": 0, "error": ""}
+_state = {"phase": "idle", "file": "", "done": 0, "total": 0, "error": "", "note": ""}
 _proc = {"p": None}
 _lock = threading.Lock()
 
@@ -148,11 +148,12 @@ def _sha256(path):
     return h.hexdigest()
 
 
-def _fetch(url, dest, sha, label):
-    """Download with resume (.part) and sha256 check; skip if a verified copy already exists."""
-    if os.path.exists(dest) and os.path.exists(dest + ".ok"):
-        return
-    part = dest + ".part"
+RETRIES = 5  # connections in a row that brought nothing new
+RETRY_WAIT = 3  # s before the first new try, longer each time
+
+
+def _receive(url, part, label, size):
+    """One connection: continues the partial file, or starts it. -> the size the whole file must have, 0 if not told."""
     have = os.path.getsize(part) if os.path.exists(part) else 0
     req = urllib.request.Request(
         url, headers={"User-Agent": "gac-card-scanner", **({"Range": f"bytes={have}-"} if have else {})}
@@ -160,14 +161,19 @@ def _fetch(url, dest, sha, label):
     with urllib.request.urlopen(req, timeout=60) as r:
         if have and r.status != 206:
             have = 0  # server ignored the range: start over
-        total = have + int(r.headers.get("Content-Length") or 0)
-        _state.update(file=label, done=have, total=total)
+        length = int(r.headers.get("Content-Length") or 0)
+        total = have + length if length else size
+        if size and total != size:  # the sign-in page of a Wi-Fi network, say: nothing of it may end up in the file
+            raise RuntimeError(
+                f"{label}: the website sent something else than the expected file; please try again later"
+            )
+        _state.update(file=label, done=have, total=total, note="")
         try:
             with open(part, "ab" if have else "wb") as f:
                 while True:
                     b = r.read(1 << 20)
                     if not b:
-                        break
+                        return total
                     f.write(b)
                     _state["done"] += len(b)
         except OSError as e:
@@ -177,7 +183,40 @@ def _fetch(url, dest, sha, label):
             raise RuntimeError(
                 "the disk is full. The unfinished download was deleted. Free some space, then try again."
             )
-    _state.update(phase="verifying")
+
+
+def _fetch(url, dest, sha, label, size=0):
+    """Download with resume (.part) and sha256 check; skip if a verified copy already exists. size: of the finished file, if
+    known. A connection that ends early often looks like the normal end of the file, so a file is complete by its size; the
+    checksum of a short one says nothing, and deleting it threw away up to 3 GB."""
+    if os.path.exists(dest) and os.path.exists(dest + ".ok"):
+        return
+    part = dest + ".part"
+    on_disk = lambda: os.path.getsize(part) if os.path.exists(part) else 0
+    tries, again, went_on = 0, False, False
+    # complete already (the app was closed while it checked the file): only checked, not asked for again
+    while not (size and on_disk() >= size):
+        before = on_disk()
+        try:
+            total = _receive(url, part, label, size)
+            if on_disk() >= total:
+                break
+        except urllib.error.HTTPError as e:
+            if e.code != 416 or again:
+                raise
+            os.remove(part)  # nothing left to send, but the size was not known here: once more from the start
+            again = True
+            continue
+        except OSError:
+            if not went_on and on_disk() == before:
+                raise  # no connection at all: say so now
+        tries = 0 if on_disk() > before else tries + 1
+        went_on = True
+        if tries >= RETRIES:
+            raise RuntimeError("the connection was lost. Try again: it goes on where it stopped.")
+        _state.update(note="Connection lost, continuing")
+        time.sleep(RETRY_WAIT * (tries + 1))
+    _state.update(phase="verifying", file=label, done=on_disk(), total=on_disk(), note="")
     got = _sha256(part)
     if got != sha:
         os.remove(part)
@@ -194,7 +233,7 @@ def _download():
         a = llama_asset()
         if not a:
             raise RuntimeError(f"No llama.cpp build for {platform.system()} {platform.machine()}")
-        _state.update(phase="downloading", error="")
+        _state.update(phase="downloading", error="", note="")
         arc = os.path.join(DIR, a[0])
         _fetch(_GH + a[0], arc, a[1], "llama.cpp runtime")
         dst = os.path.join(DIR, "llama")
@@ -217,8 +256,8 @@ def _download():
             os.chmod(sp, 0o755)
         with open(os.path.join(dst, "build"), "w", encoding="utf-8") as f:
             f.write(LLAMA_BUILD)
-        for name, sha, _ in (MMPROJ, MODEL):
-            _fetch(_HF + name + "?download=true", os.path.join(DIR, name), sha, name)
+        for name, sha, size in (MMPROJ, MODEL):
+            _fetch(_HF + name + "?download=true", os.path.join(DIR, name), sha, name, size)
         _state.update(phase="installed", file="", error="")
         if not update:  # an update leaves the admin's choice alone
             try:
@@ -421,6 +460,7 @@ def status():
     left = bool(_leftover())
     s.update(
         installed=inst,
+        files=os.path.isdir(DIR) and bool(os.listdir(DIR)),  # Remove clears an unfinished download too
         running=run,
         leftover=left,  # running, but started by an earlier run of the app
         port_taken=inst and not run and not left and _port_answers(),

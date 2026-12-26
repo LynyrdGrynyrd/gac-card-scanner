@@ -1,6 +1,7 @@
 """The desktop AI helper around the model: does this computer suit it, what a crash leaves behind, the computer's proxy
 settings. No model and nothing from the internet: small files, stand-in servers and stand-in programs."""
 
+import hashlib
 import http.server
 import io
 import json
@@ -35,7 +36,7 @@ def box(monkeypatch, tmp_path):
     }.items():
         monkeypatch.setattr(AH, k, v)
     monkeypatch.setitem(AH._proc, "p", None)
-    monkeypatch.setattr(AH, "_state", {"phase": "idle", "file": "", "done": 0, "total": 0, "error": ""})
+    monkeypatch.setattr(AH, "_state", {"phase": "idle", "file": "", "done": 0, "total": 0, "error": "", "note": ""})
     yield d
     AH.stop()
 
@@ -165,6 +166,119 @@ def test_a_disk_that_fills_up_loses_the_partial_file(box, monkeypatch):
     assert not (box / "model.gguf.part").exists()
 
 
+# ---------------------------------------------------------------- the download
+FILE = bytes(range(256)) * 40  # 10 KB
+SHA = hashlib.sha256(FILE).hexdigest()
+
+
+def website(cuts=(), page=None):
+    """Sends FILE and understands Range, as the real sites do. cuts: how many bytes the first answers send before the
+    connection ends as if the file were complete. page: another page that is sent instead of the file."""
+    cuts = list(cuts)
+
+    def do(h):
+        a = int((h.headers.get("Range") or "bytes=0-")[6:-1])
+        h.server.ranges = getattr(h.server, "ranges", []) + [a]
+        if page is not None:
+            return reply(h, page)
+        if a >= len(FILE):
+            return reply(h, b"", 416)
+        h.send_response(206 if a else 200)
+        h.send_header("Content-Length", str(len(FILE) - a))
+        h.end_headers()
+        h.wfile.write(FILE[a : a + cuts.pop(0)] if cuts else FILE[a:])
+
+    return Web(do)
+
+
+@pytest.fixture
+def fetch(box, monkeypatch):
+    waits, notes = [], []
+    monkeypatch.setattr(AH, "RETRY_WAIT", 0)
+    sleep = lambda s: waits.append(s) or notes.append(AH._state["note"])
+    monkeypatch.setattr(AH, "time", types.SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+
+    def run(web, size=10240):
+        AH._fetch(web.url + "/f", str(box / "f"), SHA, "model", size)
+        assert (box / "f").read_bytes() == FILE and (box / "f.ok").exists() and not (box / "f.part").exists()
+
+    run.notes, run.part = notes, box / "f.part"
+    return run
+
+
+@pytest.mark.parametrize("size", [len(FILE), 0])
+def test_a_connection_that_drops_twice_goes_on_by_itself(fetch, size):
+    with website(cuts=(3000, 2000)) as web:
+        fetch(web, size)
+        assert web.srv.ranges == [0, 3000, 5000], "every try goes on where the last one stopped"
+    assert fetch.notes == ["Connection lost, continuing"] * 2 and AH._state["note"] == ""
+
+
+def test_a_connection_that_stays_away_keeps_what_there_is(fetch):
+    with website(cuts=(3000,) + (0,) * 9) as web:
+        with pytest.raises(RuntimeError, match="goes on where it stopped"):
+            fetch(web)
+        assert len(web.srv.ranges) == 1 + AH.RETRIES and fetch.part.stat().st_size == 3000
+    with website() as web:
+        fetch(web)
+        assert web.srv.ranges == [3000]
+
+
+def test_no_connection_at_all_is_said_at_once(fetch):
+    fetch.part.write_bytes(FILE[:100])
+    with website() as web:
+        pass
+    with pytest.raises(OSError):
+        fetch(web)
+    assert not fetch.notes and fetch.part.stat().st_size == 100
+
+
+def test_the_app_was_closed_while_it_checked_the_finished_file(fetch):
+    """Every later try asked for the bytes after the end and got 'nothing left to send', for ever."""
+    fetch.part.write_bytes(FILE)
+    with website() as web:
+        fetch(web)
+        assert web.seen == []
+
+
+def test_nothing_left_to_send_starts_over_once(fetch):
+    fetch.part.write_bytes(FILE)
+    with website() as web:
+        fetch(web, 0)  # the size is not known here
+        assert web.srv.ranges == [len(FILE), 0]
+    (fetch.part.parent / "f.ok").unlink()
+    fetch.part.write_bytes(FILE)
+    with Web(lambda h: reply(h, b"", 416)) as web:
+        with pytest.raises(OSError, match="416"):
+            fetch(web, 0)
+        assert len(web.seen) == 2
+
+
+def test_only_a_complete_file_with_a_wrong_checksum_is_deleted(fetch):
+    fetch.part.write_bytes(b"?" + FILE[1:4000])
+    with website() as web:
+        with pytest.raises(RuntimeError, match="checksum"):
+            fetch(web)
+    assert not fetch.part.exists()
+
+
+def test_the_sign_in_page_of_a_network_is_not_taken_for_the_file(fetch):
+    fetch.part.write_bytes(FILE[:4000])
+    with website(page=b"<html>Welcome to the Wi-Fi</html>") as web:
+        with pytest.raises(RuntimeError, match="something else"):
+            fetch(web)
+    assert fetch.part.read_bytes() == FILE[:4000]
+
+
+def test_an_unfinished_download_can_be_removed(box):
+    (box / "llama").rmdir()
+    assert AH.status()["files"] is False
+    (box / "model.gguf.part").write_bytes(b"x")
+    s = AH.status()
+    assert s["files"] is True and s["installed"] is False
+    assert AH.api_remove(None)["files"] is False and not box.exists()
+
+
 # ---------------------------------------------------------------- a server that a crash left behind
 def test_the_program_of_a_running_process(sleeper):
     prog = AH._program(sleeper.pid)
@@ -273,7 +387,6 @@ def test_an_installed_older_build_offers_the_update(box, monkeypatch):
 
 
 def test_the_update_replaces_the_program_and_keeps_model_and_choice(box, monkeypatch):
-    import hashlib
     import zipfile
     from app import auth
 
