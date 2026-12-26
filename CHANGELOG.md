@@ -223,6 +223,15 @@
 - When a new phone code has another batch name on the computer, the phone shows that name. Before, it went on showing the name typed on the phone for the earlier event.
 - When you take a photo again on the phone, Send waits until the new one is ready, so the old one is never sent. While a card is being sent, the photo buttons wait too.
 
+### Approving many cards at once
+- **Bulk approve says how many cards still need a check.** Before it approves, it tells you how many of the selected cards have a field marked **Check** (and how many of those the AI filled in), with a list. **Approve the other …** approves the rest and leaves those pending. You can still approve all of them. Before, it only asked "Approve 6 cards?".
+- Bulk approve also says which cards may already be in MC Trade and are added as new. The line about people approved in another batch now says that; before, it said "may already be in MC Trade".
+- **The export counts those cards as "to check".** A card approved in bulk with a field still marked Check is no longer counted as clean. The CSV names the fields, and the READ-ME has one line with the number. Open the card and the fields are still marked. Correcting the card, or moving it back to pending and approving it by itself, clears it.
+- The history of a card says which fields were still marked Check when it was approved in bulk, and when "add as new MC Trade contact" was automatic and not somebody's choice.
+- **A detail copied from another card keeps its Check.** When you merge two cards or add the back of a card, a doubtful email or phone number stays marked. Before, it looked checked on the card you kept.
+- **"All done" is only shown when it is true.** When a batch is finished and your other batches still have pending cards, the queue says so, with a link to each, and the number next to Review queue stays. Before, the number went away.
+- The queue shows **AI check failed** or **AI check skipped** on a pending card, so "Looks good" is not mistaken for the AI's answer.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
