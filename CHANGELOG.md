@@ -142,6 +142,15 @@
 - If the desktop app can't start, it now says why in its window. Before, it waited 30 seconds and showed an empty page.
 - A card that was moved back to Pending after an export, without any edit, is no longer marked "Edited after export" when the scanner restarts.
 
+### Accounts and batches
+- **Batches belong to a person, not to initials.** A batch from before v0.4.3 whose scanner is unknown now stays with the admins for good. Before, someone added later with the same initials could get it, with the contact details on its cards. Phone batches belong to the person who showed the code right away, not only after the next start.
+- **AI, API and SYS are kept for the scanner itself**, which signs its own work with them. A new Andrew Ingram becomes AI2, and choosing one of these initials is refused with the reason. Someone who has them already gets a number at the next start (it is in the sign-in log) and keeps their batches. Before, the audit log could show the AI's work under that person's name.
+- Resetting a password on the command line (`python -m app.admin reset-password`) now does what **Reset password** in Admin does: at least 10 characters, everyone signed in to that account is signed out, the person chooses a new password at the next sign-in, and a lock after wrong passwords is lifted. A deactivated account stays deactivated, and the command says so.
+- Phone scanning follows the computer to another network. Before, a new QR code could still point to the old address, which no phone could open.
+- A phone link or code with special characters in it gets the normal "not valid" answer instead of an error page.
+- Public demo: photos sent at the same moment no longer get past the card limit, and `/api/scan` is off there.
+- Cards added by a script through `/api/scan` belong to no batch: admins find them under "Earlier cards (no batch)", and reviewers don't see them. This was already so and is now written down.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

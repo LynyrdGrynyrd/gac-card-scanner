@@ -3,13 +3,31 @@
 filled with the scanner's FICTIONAL synthetic test people (tests/ground_truth.json, tests/synth2_gt.json).
 Used to exercise dryrun.py without real member data. Does not touch the app or its database."""
 
-import json, os, sys
+import json, os
 from openpyxl import Workbook
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-sys.path.insert(0, ROOT)
-from app.mctrade_sync import to_mctrade_profile  # read-only reuse of the app's own column mapping
+
+
+def to_mctrade_profile(f):
+    """Maps to MC Trade import-template style columns ('Ind' prefix for individual profiles)."""
+    ph = {p["type"]: p["number"] for p in f.get("phones", [])}
+    return {
+        "OrgInd": "Ind",
+        "IndFirstName": f["first_name"],
+        "IndLastName": f["last_name"],
+        "IndTitle": f["title"],
+        "OrgName": f["company"],
+        "IndEmail": (f["emails"] or [""])[0],
+        "IndPhone": ph.get("work", ""),
+        "IndCellPhone": ph.get("mobile", ""),
+        "IndFax": ph.get("fax", ""),
+        "WebAddress": f["website"],
+        "Address": f["address"],
+        "AffCode1": "CardScan-Pilot",
+    }
+
 
 XCOLS = [
     "IndFirstName",

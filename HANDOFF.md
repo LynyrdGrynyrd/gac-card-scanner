@@ -39,7 +39,7 @@ flowchart LR
 - **Version:** `PRAGMA user_version` = the number of entries in `STEPS` (store.py). At start, the missing steps run in one transaction (0 = made by v0.4.15 or older). If that changes more than the number, the database from before is kept next to it as `cards.db.before-upgrade` for 30 days, or until a card is deleted on request; it is not in the backups. A database with a higher number than the app knows is refused at start. v0.4.15 and older don't look at the number. To go back to an older version: close the scanner, delete `cards.db`, `cards.db-wal` and `cards.db-shm`, rename the copy to `cards.db` (work done since the upgrade is lost).
 
 ### Key rules (server-enforced; the UI only mirrors them)
-- Every request except `/login`, `/setup`, `/static/*`, `/api/auth/*`, `/health`, `/privacy` needs a session. `/api/scan` is open **from loopback only** (scripts/benchmarks on the same machine; not behind a proxy, see `GAC_ALLOWED_HOSTS`).
+- Every request except `/login`, `/setup`, `/static/*`, `/api/auth/*`, `/health`, `/privacy` needs a session. `/api/scan` is open **from loopback only** (scripts/benchmarks on the same machine; not behind a proxy, see `GAC_ALLOWED_HOSTS`). It knows no person, so its cards have no batch and only admins see them; it is off in the public demo.
 - Reviewer identity = signed-in user's initials (client-supplied reviewer is ignored).
 - Approve requires `validate()` to pass or an `override_reason`; re-deciding needs `confirm_redecide`; approve is refused if an approved card is the same person (unless keep_both) or a CRM match has no `crm_action`.
 - Exports return 409 while the export set contains unresolved in-set duplicates.

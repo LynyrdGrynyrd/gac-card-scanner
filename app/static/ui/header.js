@@ -3,7 +3,7 @@ import {S} from "./core/state.js";
 import {$, $$, SS, esc, fmtEta, plural} from "./core/dom.js";
 import {call, post} from "./core/api.js";
 import {clearDrafts, keepDraft} from "./core/store.js";
-import {toast} from "./ui/toast.js";
+import {onCardUndo, toast} from "./ui/toast.js";
 import {ask} from "./ui/dialog.js";
 import {parseHash} from "./router.js";
 import {Q, loadQueue} from "./views/queue.js";
@@ -219,6 +219,7 @@ async function doUndo() {
   } // v0.4.4 #10: a refused action is closed; the button moves on
 }
 $("#undoBtn").onclick = doUndo;
+onCardUndo(doUndo, refreshUndo);
 async function refreshCounts() {
   // round 15 (part-timer r14): the badge counts YOUR pending cards (batches you scanned), from a cheap server count; it never
   // touches the queue's tabs (those always come from the batch shown, see renderQueue)

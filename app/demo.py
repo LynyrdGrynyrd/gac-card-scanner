@@ -10,7 +10,7 @@ What changes when it is on:
 - no audit of visitors: IP addresses are not stored in sessions or the sign-in log, and the corrections dataset is off
 Never turn this on for real member data."""
 
-import os, json, glob, shutil, time, uuid, threading, html
+import contextlib, os, json, glob, shutil, time, uuid, threading, html
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 BANNER_TEXT = "Public demo — don't upload real cards"
@@ -45,17 +45,15 @@ def seed_count():
     return int(os.environ.get("GAC_DEMO_SEED", "12"))
 
 
-UPLOAD_PATHS = ("/api/jobs", "/api/scan")
-
-
 def is_upload(p):
-    return p in UPLOAD_PATHS or (p.startswith("/api/cards/") and p.endswith("/back"))
+    return p == "/api/jobs" or (p.startswith("/api/cards/") and p.endswith("/back"))
 
 
 # audit 2026-10 P1: no phone pairing (it would show the container's LAN address)
 BLOCKED_PREFIX = ("/api/admin/", "/api/phone/")
-# one shared login: a visitor could cancel everyone's uploads
-BLOCKED = {"/api/me/password", "/api/auth/setup", "/api/jobs/cancel"}
+# one shared login: a visitor could cancel everyone's uploads. /api/scan is for scripts on the scanner's own computer: it has
+# no waiting line, so many calls at once would pass the card limit
+BLOCKED = {"/api/me/password", "/api/auth/setup", "/api/jobs/cancel", "/api/scan"}
 
 _STATE = {"last_wipe": 0.0}
 _LOCK = threading.Lock()
@@ -121,13 +119,14 @@ def refuse(request):
     return None
 
 
-def capacity_left():
+def capacity_left(locked=False):
     """Audit 2026-10 P1 (F09): cards that exist PLUS uploads still queued or being read count toward the cap (parallel
-    uploads, or one PDF with many pages, used to get past it)."""
+    uploads, or one PDF with many pages, used to get past it). locked: the caller holds ui.JLOCK and adds its job before
+    letting go, so nobody else gets the same place."""
     from . import store, ui
 
-    n = store.db().execute("SELECT COUNT(*) FROM cards").fetchone()[0]
-    with ui.JLOCK:
+    with contextlib.nullcontext() if locked else ui.JLOCK:
+        n = store.db().execute("SELECT COUNT(*) FROM cards").fetchone()[0]
         n += sum(1 for j in ui.JOBS.values() if j.get("state") in ("queued", "reading") and j.get("kind") != "pdf")
         n += sum(
             max(0, (j.get("pages") or 0) - (j.get("page") or 0))

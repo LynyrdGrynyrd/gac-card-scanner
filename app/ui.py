@@ -93,9 +93,10 @@ def _no_batch_mine(u):
     return {
         r[0]
         for r in db().execute(
-            """SELECT c.id FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id WHERE m.batch IS NULL
+            """SELECT c.id FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id WHERE m.batch IS NULL AND c.created>=?
           AND (SELECT h.reviewer FROM card_history h WHERE h.card_id=c.id AND h.action='scanned' ORDER BY h.id LIMIT 1)=?""",
-            (u.get("initials") or "",),
+            # 2026-12: scanned before this account was made = by somebody else who had the same initials
+            (u.get("created") or 0, u.get("initials") or ""),
         )
     }
 
@@ -378,22 +379,24 @@ def _init_ui(c):
 
 
 def _migrate_batch_owners(c):
-    """v0.4.5 #9: older batches (before v0.4.3) get a user-id owner once: the one active user whose initials scanned the
-    batch's first card. Batches with no such single user stay unowned (admins only)."""
+    """v0.4.5 #9: older batches (before v0.4.3) get a user-id owner once: the one user whose initials scanned the batch's
+    first card. 2026-12: a batch with no such single user is written down as nobody's (user_id 0, admins only). It used to be
+    looked at again at every start, and went to whoever had those initials by then."""
     try:
-        rows = c.execute("""SELECT m.batch, (SELECT h.reviewer FROM card_history h JOIN card_meta m2 ON m2.card_id=h.card_id
-                              WHERE m2.batch=m.batch AND h.action='scanned' ORDER BY h.id LIMIT 1) ini
-                            FROM card_meta m WHERE m.batch IS NOT NULL AND m.batch NOT IN (SELECT batch FROM batch_owners) GROUP BY m.batch""").fetchall()
+        rows = c.execute("""SELECT m.batch, h.reviewer, h.ts, MIN(h.id) FROM card_meta m
+                              JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
+                            WHERE m.batch IS NOT NULL AND m.batch NOT IN (SELECT batch FROM batch_owners) GROUP BY m.batch""").fetchall()
         now = time.time()
-        n = 0
-        for b_, ini in rows:
-            if not ini:
-                continue
-            u = c.execute("SELECT id FROM users WHERE UPPER(initials)=UPPER(?)", (ini,)).fetchall()
-            if len(u) == 1:
-                c.execute("INSERT OR IGNORE INTO batch_owners(batch,user_id,ts) VALUES(?,?,?)", (b_, u[0][0], now))
-                n += 1
-        if n:
+        for b_, ini, scanned, _ in rows:
+            # an account made after the scan is somebody else with the same initials
+            u = c.execute(
+                "SELECT id FROM users WHERE UPPER(initials)=UPPER(?) AND created<=?", (ini, scanned)
+            ).fetchall()
+            c.execute(
+                "INSERT OR IGNORE INTO batch_owners(batch,user_id,ts) VALUES(?,?,?)",
+                (b_, u[0][0] if len(u) == 1 else 0, now),
+            )
+        if rows:
             c.commit()
     except Exception:
         pass
@@ -1548,11 +1551,7 @@ def _dupes(c, others, metas, crm):
         # v0.4.3 #8: Same (merge) toward your own OLDER batch only on a strong match (same photo, email or phone)
         # v0.4.5 #3: Same (merge) only inside the current batch. Never into a rejected card: a merge rejects this one, so
         # the good rescan of a rejected photo would be lost with it
-        x["can_same"] = x["same_user"] and x["same_batch"] and not other_rej
-        # v0.4.4 #1: both batches must have the same owner (user id), as the server checks
-        if x["can_same"] and not x["same_batch"]:
-            o1, o2 = batch_owner_id(m.get("batch")), batch_owner_id(om.get("batch"))
-            x["can_same"] = o1 is not None and o1 == o2
+        x["can_same"] = x["same_user"] and x["same_batch"] and not other_rej  # and the batch is yours: card_route
     open_q = [x for x in q if not x["kept_apart"]]
     return {
         "crm": crm,
@@ -1674,12 +1673,12 @@ def merge_refusal(c, f2, tgt, user=None):
     if user is not None:
         for cid_ in (tgt["id"], c["id"]):
             oid = batch_owner_id(_batch_of(cid_))
-            if oid is not None and oid != user.get("id"):
+            if oid and oid != user.get("id"):
                 return {
                     "error": f"Card #{cid_} is in someone else's batch, so it can't be merged. Use Different.",
                     "need": "merge_other_user",
                 }
-            if oid is None and _batch_of(cid_) and cid_ == tgt["id"]:
+            if not oid and _batch_of(cid_) and cid_ == tgt["id"]:
                 return {
                     "error": f"Card #{tgt['id']} has no known owner, so it can't be merged into. Use Different.",
                     "need": "merge_other_user",
@@ -2794,6 +2793,7 @@ def _cancelled_since(who, batch, t0=None):
 
 def batch_owner_id(batch):
     """v0.4.3 #8 (skeptic L2, mctrade-admin L2): who owns a batch, by user id (not initials, which can change or be reused).
+    0 = nobody we know of, for admins only (_migrate_batch_owners); None = no owner written down, e.g. a new batch.
     Older batches (before the table): the user whose initials scanned the first card, if exactly one user has them."""
     if not batch:
         return None
@@ -3149,6 +3149,10 @@ def _enqueue_one(  # noqa: PLR0913
         # round 23: Cancel was pressed while this upload was on its way
         if t0 is not None and _cancelled_since(who, batch, t0):
             return JSONResponse(NOT_SCANNED, 409)
+        # audit 2026-10 F09, again 2026-12: asked where the job is added. Photos sent at the same moment had all passed the
+        # check at the door (demo.refuse) before the first of them counted
+        if demo.enabled() and demo.capacity_left(locked=True) <= 0:
+            return JSONResponse({"error": f"Public demo is full ({demo.max_cards()} cards)."}, 429)
         mine = sum(1 for j in JOBS.values() if _in_line(j) and _person(j) == me)
         ahead = mine + _others_ahead(me, mine + 1)
         JOBS[jid] = {
@@ -5127,8 +5131,11 @@ def batches(request: Request, archived: bool = False):
             u_["initials"]: (u_["display"] or u_["initials"])
             for u_ in auth.db().execute("SELECT initials, display FROM users")
         }
+        nobody = {
+            r[0] for r in db().execute("SELECT batch FROM batch_owners WHERE user_id=0")
+        }  # initials prove nothing there
         for r in out:
-            if r["batch"] in firsts:
+            if r["batch"] in firsts and r["batch"] not in nobody:
                 ini_ = firsts[r["batch"]]
                 r["owner"] = names.get(ini_, ini_)
     except Exception:
@@ -5187,6 +5194,10 @@ def _na(m):
 def card_route(cid: CardId, request: Request):
     out = card(cid, getattr(request.state, "user", None))
     u = getattr(request.state, "user", None) or {}
+    # a merge in somebody else's batch, or in one of nobody's, is refused (merge_refusal), so no "Same" button for an admin
+    if u.get("id") and batch_owner_id(out["batch"]) != u["id"]:
+        for x in out["dupes"]["queue"]:
+            x["can_same"] = False
     # v0.4.5 #9: a reviewer never sees other people's export file names or batch names in History
     if u.get("role") != "admin":
         for h in out.get("history") or []:
@@ -7473,7 +7484,6 @@ from .exporting import (  # noqa: E402,F401
     _filter_refused,
     _batch_refused,
     BATCH_MSG,
-    batch_owner,
     _fname,
     _note,
     _slug,

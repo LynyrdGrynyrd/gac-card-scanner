@@ -57,7 +57,7 @@ def valid_session(sess):
         return None, None
     with _LOCK:
         for t, v in TOKENS.items():
-            if v.get("sess") and hmac.compare_digest(v["sess"], sess):
+            if v.get("sess") and auth.same_text(v["sess"], sess):
                 return (t, v) if v["expires"] > time.time() else (None, None)
     return None, None
 
@@ -146,7 +146,7 @@ def valid(tok):
         return None
     with _LOCK:
         for t, v in TOKENS.items():
-            if hmac.compare_digest(t, tok):
+            if auth.same_text(t, tok):
                 return v if v["expires"] > time.time() else None
     return None
 
@@ -178,11 +178,16 @@ def start_server():
     """Audit 2026-10 P1: one start at a time (two concurrent starts could orphan a listener nobody stops), and a listener
     that didn't come up (port taken, address gone) is an error, not a QR code pointing at nothing."""
     with _SRV_LOCK:
-        if _SRV["server"] and _SRV["thread"] and _SRV["thread"].is_alive():
-            return _SRV["host"]
+        host = lan_ip()
+        if running():
+            # 2026-12: a computer that moved to another network kept showing the old address, which no phone could open any
+            # more. While the old one is still one of this computer's addresses, phones paired on it stay connected
+            if _SRV["host"] == host or _SRV["host"] in lan_candidates():
+                return _SRV["host"]
+            _SRV["server"].should_exit = True
+            _SRV.update(server=None, thread=None, host=None)
         import uvicorn
 
-        host = lan_ip()
         srv = uvicorn.Server(
             uvicorn.Config(phone_app, host=host, port=PORT, log_level="warning", access_log=False, lifespan="off")
         )
@@ -197,7 +202,7 @@ def start_server():
             srv.should_exit = True
             raise RuntimeError(f"phone listener did not start on {host}:{PORT}")
         _SRV.update(server=srv, thread=th, host=host)
-        threading.Thread(target=_reaper, daemon=True).start()
+        threading.Thread(target=_reaper, args=(srv,), daemon=True).start()
         return host
 
 
@@ -213,8 +218,8 @@ def running():
     return bool(_SRV["server"] and _SRV["thread"] and _SRV["thread"].is_alive())
 
 
-def _reaper():
-    while running():
+def _reaper(srv):
+    while running() and _SRV["server"] is srv:  # a listener that replaced this one has its own
         time.sleep(15)
         try:
             _purge()
@@ -269,6 +274,8 @@ def phone_start(request: Request, body: dict = Body(default={})):
         with _LOCK:
             TOKENS.pop(tok, None)
         return JSONResponse({"error": "Couldn't start phone scanning. Restart the scanner or ask IT."}, 500)
+    # owned by user number, like a batch started on the Scan page. 2026-12: it went by initials until the next start
+    ui.claim_batch(batch, u)
     url = f"http://{host}:{PORT}/m?t={tok}"
     auth.alog(
         u["username"], f"phone mode: pairing QR shown (LAN {host}:{PORT}, {TTL // 60} min)", auth._client(request)
@@ -483,7 +490,7 @@ def _upload_refused(request):
     if not v:
         _bad(auth._client(request))
         return _expired()
-    if not hmac.compare_digest(request.headers.get(CSRF_HEADER, ""), csrf_for(tok)):
+    if not auth.same_text(request.headers.get(CSRF_HEADER, ""), csrf_for(tok)):
         return JSONResponse({"error": "Security token missing. Reload the page.", "need": "reload"}, 403)
     return None
 

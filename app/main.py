@@ -93,6 +93,8 @@ os.makedirs(UP, exist_ok=True)
 
 
 def _ingest(data: bytes, engine: str, ext=".jpg"):
+    # The card gets no batch: a script says neither who scanned it nor at which event. Admins find it in the review queue
+    # under "Earlier cards (no batch)"; reviewers don't see it.
     # Audit 2026-10 P2: the same ingest as the /ui upload queue (ui.ingest -> ui.scan_limited: QR/vCard + OCR + rules, the
     # vision model NOT run here), so a card added through /api/scan also gets its photo hash, file name and history row
     # (the duplicate-photo check used to miss these cards).

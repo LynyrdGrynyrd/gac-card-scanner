@@ -68,20 +68,6 @@ def _filter_refused(status, user):
     return status not in REVIEWER_FILTERS
 
 
-def batch_owner(batch):
-    """Initials of whoever scanned the batch's first card ('' if unknown)."""
-    r = (
-        U.db()
-        .execute(
-            """SELECT h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-        WHERE m.batch=? ORDER BY h.id LIMIT 1""",
-            (batch,),
-        )
-        .fetchone()
-    )
-    return str(r[0] or "") if r else ""
-
-
 BATCH_MSG = "You can export only your own batch. Ask an admin to export other batches or all batches."
 
 
@@ -97,7 +83,7 @@ def _batch_refused(batch, user):
     if not batch or batch == "__none__":
         return True
     oid = U.batch_owner_id(batch)  # v0.4.3 #8: by user id
-    return oid != user.get("id") if oid is not None else batch_owner(batch) != user.get("initials")
+    return oid is None or oid != user.get("id")  # a batch nobody owns is for admins
 
 
 PLAINNUM = re.compile(r"[+-]\d+(?:\.\d+)?")

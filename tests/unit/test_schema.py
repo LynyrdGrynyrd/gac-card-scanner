@@ -125,7 +125,7 @@ def test_a_batch_that_two_people_may_have_scanned_gets_no_owner(db):
     _old_db(db)
     _sql(db, "INSERT INTO users(username,display,initials,created) VALUES('rob','Rob R','RR',0.3)")
     assert ui.db() and auth.db()
-    assert _sql(db, "SELECT * FROM batch_owners") == []
+    assert _sql(db, "SELECT batch, user_id FROM batch_owners") == [("b1", 0)], "nobody's: for admins only"
     assert _sql(db, "SELECT initials FROM users ORDER BY id") == [("AA",), ("RR",), ("RR2",)]
 
 
