@@ -401,3 +401,101 @@ def test_undo_on_the_export_page_undoes_what_the_button_names(new_page, server):
     expect(page.locator("#v-export")).to_be_visible()
     page.locator("#undoBtn").click()
     _status(page, old, "pending")
+
+
+# ---------------------------------------------------------------- the phone
+@contextlib.contextmanager
+def _paired(browser):
+    """An app of its own with a phone connected to it: (the phone's page, a function that makes a new code, one that stops it)."""
+    with serve(PHONE_HOST="127.0.0.1", PHONE_PORT=str(_free_port())) as s:
+        desk, h = browser.new_context(), {"Origin": s["base"]}
+        r = desk.request.post(s["base"] + "/api/auth/setup", data=ADMIN, headers=h)
+        assert r.ok, r.text()
+        h["X-CSRF-Token"] = next(c["value"] for c in desk.cookies() if c["name"] == "gac_csrf")
+
+        def code():
+            return desk.request.post(s["base"] + "/api/phone/start", data={"batch_label": "Fair"}, headers=h).json()
+
+        def stop():
+            assert desk.request.post(s["base"] + "/api/phone/stop", data={}, headers=h).ok
+
+        ctx = browser.new_context()
+        ctx.set_default_timeout(20000)
+        page, errors = ctx.new_page(), []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(code()["url"])
+        expect(page.locator("#who")).to_contain_text("Connected to")
+        try:
+            yield page, code, stop
+        finally:
+            ctx.close()
+            desk.close()
+        assert not errors, errors
+
+
+AGAIN = "Scan a new code, then come back to this page and press Send again."
+
+
+def test_a_photo_is_kept_when_the_pairing_has_ended(browser):
+    with _paired(browser) as (page, code, stop):
+        send, msg = page.get_by_role("button", name="Send card"), page.locator("#msg")
+        page.set_input_files("#fFront", os.path.join(CARDS, "card1_left.jpg"))
+        code()  # a new code ends the one this phone has
+        send.click()
+        expect(msg).to_contain_text(AGAIN)
+        expect(page.locator("#exp")).to_have_text("Code ended")
+        assert page.locator("#pFront").get_attribute("src") and send.is_enabled()
+        # the camera app opens the new code in a page of its own
+        other = page.context.new_page()
+        other.goto(code()["url"])
+        expect(other.locator("#who")).to_contain_text("Connected to")
+        send.click()
+        expect(msg).to_contain_text("Card 1 sent")
+        expect(page.locator("#exp")).to_have_text("15 min left")
+
+        # the code is stopped and nothing answers any more: no "Failed to fetch"
+        page.set_input_files("#fFront", os.path.join(CARDS, "card2_center.jpg"))
+        stop()
+        page.wait_for_timeout(1000)
+        send.click()
+        expect(msg).to_contain_text("Can't reach the computer. Check the Wi-Fi.")
+        expect(msg).to_contain_text("scan a new one, then come back to this page and press Send again.")
+        assert page.locator("#pFront").get_attribute("src") and send.is_enabled()
+        other.goto(code()["url"])
+        send.click()
+        expect(msg).to_contain_text("Card 2 sent")
+        # the new code knows nothing about the first photo, so the page doesn't wait for it for ever
+        expect(page.locator("#list li")).to_have_count(2)
+        expect(page.locator("#list")).not_to_contain_text("waiting", timeout=60000)
+
+
+def test_send_waits_for_the_new_photo(browser):
+    with _paired(browser) as (page, code, stop):
+        send = page.get_by_role("button", name="Send card")
+        page.set_input_files("#fFront", os.path.join(CARDS, "card1_left.jpg"))
+        expect(send).to_be_enabled()
+        page.evaluate(
+            """() => { const real = window.createImageBitmap;
+                       window.createImageBitmap = async (...a) => { await new Promise(r => (window.goOn = r)); return real(...a) } }"""
+        )
+        page.set_input_files("#fFront", os.path.join(CARDS, "card2_center.jpg"))
+        page.wait_for_timeout(300)
+        assert send.is_disabled() and not page.locator("#pFront").get_attribute("src")
+        page.evaluate("() => goOn()")
+        expect(send).to_be_enabled()
+
+        # the front of the next card, taken while this one is on its way, is still there afterwards
+        up = Held(page, "**/m/api/upload")
+        send.click()
+        up.arrived()
+        page.set_input_files("#fFront", os.path.join(CARDS, "card1_left.jpg"))
+        page.wait_for_timeout(300)
+        page.evaluate("() => goOn()")
+        page.wait_for_timeout(300)
+        assert send.is_disabled()  # one at a time
+        up.let_go()
+        expect(page.locator("#msg")).to_contain_text("Card 1 sent")
+        expect(send).to_be_enabled()
+        assert page.locator("#pFront").get_attribute("src")
+        send.click()
+        expect(page.locator("#msg")).to_contain_text("Card 2 sent")
