@@ -228,6 +228,21 @@ def test_a_title_the_merge_had_replaced_comes_back(p):
     assert st.get(c)["fields"]["address"] == "Akron, OH" and found(p, "quixworth") == []
 
 
+def test_the_check_mark_of_a_merged_value_goes_with_it(p):
+    st = p["store"]
+    low = {"needs_review": ["title"], "confidence": {"title": 0.4}}
+    a = person(p, "pre", first_name="Zebulon", title="Zinnobermeister", **low)
+    p["ui"].set_meta(a, field_sources=json.dumps({"title": "ai"}))
+    b = person(p, "pre", first_name="Ida", title="")
+    merge(p, a, b)
+    f = st.get(b)["fields"]
+    assert f["title"] and "title" in f["needs_review"] and p["ui"].sources(b) == {"title": "ai"}
+    delete(p, a)
+    f = st.get(b)["fields"]
+    assert not f["title"] and "title" not in f["needs_review"] and "title" not in f["confidence"]
+    assert p["ui"].sources(b) == {}
+
+
 def test_a_merge_undone_before_the_next_one_carries_nothing_on(p):
     ui, st, rev = p["ui"], p["store"], p["rev"]
     a = person(p, "prf", first_name="Zebulon", phones=ZEB["phones"])

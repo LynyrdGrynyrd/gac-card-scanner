@@ -571,7 +571,7 @@ def _unmerge(x, tid, added, cid, replaced=None):
         return 0
     # both sides cleaned alike: history written before 2026-12 can hold a character the card's own text no longer has
     f, added, replaced = (textclean.clean(x) for x in (json.loads(r["fields"]), added, replaced or {}))
-    n = 0
+    n, src = 0, U.sources(tid)
     for k, v in added.items():
         if k == "note":
             x.execute("UPDATE cards SET note=? WHERE id=?", (_clean_note(r["note"] or "", cid, [added]), tid))
@@ -594,7 +594,12 @@ def _unmerge(x, tid, added, cid, replaced=None):
         for ok in ("confirmed_ok", "confirmed_meta", "confirmed_by"):  # 'confirmed as correct' quotes the value
             if isinstance(f.get(ok), dict):
                 f[ok].pop(k, None)
+        if not f.get(k):  # nothing left to check: the mark and the source the merge brought along go too
+            f["confidence"] = {n: c for n, c in (f.get("confidence") or {}).items() if n != k}
+            f["needs_review"] = [n for n in f.get("needs_review") or [] if n != k]
+            src.pop(k, None)
     x.execute("UPDATE cards SET fields=? WHERE id=?", (json.dumps(f), tid))
+    U.set_meta(tid, field_sources=json.dumps(src))
     return n
 
 
