@@ -4206,8 +4206,10 @@ def ai_available():
 
 def ai_coming():
     """The model doesn't answer yet, but its server is there and loading it."""
-    from . import vlm, ai_helper
+    from . import cloud, vlm, ai_helper
 
+    if cloud.selected():
+        return False  # the model on this computer isn't asked
     return ai_helper.running() or vlm.loading()
 
 
@@ -4401,7 +4403,10 @@ def _ai_run(cid, why):
     det = {}  # when it was put in the line, and who asked: kept if it has to go back there
     try:
         started = time.time()
-        det = json.loads(meta(cid).get("ai_detail") or "{}")
+        try:
+            det = json.loads(meta(cid).get("ai_detail") or "{}")
+        except ValueError:
+            pass
         set_meta(cid, ai_status="checking", ai_detail=json.dumps({"why": why, "started": started}))
         c = store.get(cid)
         p = os.path.join(UP, os.path.basename(c.get("image") or ""))

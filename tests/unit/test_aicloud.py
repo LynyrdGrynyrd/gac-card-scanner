@@ -1149,3 +1149,39 @@ def test_reading_a_card_without_the_app_makes_no_database(env, provider, monkeyp
     monkeypatch.setattr(vlm, "URL", provider + "/llama")
     assert vlm.available() and vlm.extract(open(CARD1, "rb").read(), "x")["first_name"] == "Maria"
     assert os.listdir(tmp_path) == []
+
+
+def test_the_line_does_not_wait_for_the_local_model_while_the_cloud_is_chosen(env, provider, monkeypatch):
+    """The AI helper can run on this computer without being asked: then nothing would ever have ended the waiting."""
+    from app import ai_helper, cloud, vlm
+
+    ui = env["ui"]
+    monkeypatch.setattr(ai_helper, "running", lambda: True)
+    monkeypatch.setattr(vlm, "loading", lambda *a, **k: True)
+    assert ui.ai_coming() is True
+    turn_on(provider)
+    cloud.clear_key()
+    assert ui.ai_coming() is False and ui.maybe_ai_check(card_in(env, "clcome")) == "unavailable"
+
+
+def test_a_note_that_is_not_json_does_not_stop_the_reading(env, provider):
+    ui = env["ui"]
+    turn_on(provider)
+    cid = card_in(env, "clnote")
+    ui.set_meta(cid, ai_status="queued", ai_detail="{broken")
+    ui._ai_run(cid, ["read"])
+    assert state(env, [cid])[0] in ("checked", "suggested")
+
+
+def test_a_service_whose_certificate_is_refused_has_not_got_the_card(env, monkeypatch):
+    import ssl, urllib.error
+    import urllib.request as ur
+    from app import cloud
+
+    def bad(*a, **k):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("self-signed certificate"))
+
+    monkeypatch.setattr(ur.OpenerDirector, "open", bad)
+    with pytest.raises(cloud.CloudError) as e:
+        cloud.post("http://127.0.0.1:9", "/chat/completions", {}, KEY, 1)
+    assert e.value.sent is False

@@ -6,6 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from playwright.sync_api import expect
 from conftest import ADMIN, serve
+from test_flows import scan
 
 KEY = "sk-e2e-0123456789abcdef"
 SEEN = []
@@ -182,3 +183,32 @@ def test_the_settings_page_says_that_the_saved_key_can_not_be_read(admin, server
     expect(admin.locator("#sCKeyNote")).to_have_text("No key saved.")
     assert not os.path.exists(os.path.join(server["data"], "cloud", "api-key"))
     switch(server, "local")
+
+
+def test_the_question_before_a_delete_names_the_service(admin, server):
+    scan(admin, "card1_left.jpg", batch="delete")
+    with sqlite3.connect(os.path.join(server["data"], "cards.db")) as c:
+        cid = c.execute("SELECT MAX(id) FROM cards").fetchone()[0]
+    c.close()
+
+    def question():
+        admin.goto(f"/ui#review/{cid}")
+        admin.reload()
+        expect(admin.get_by_role("heading", name=f"Review card #{cid}")).to_be_visible(timeout=20000)
+        expect(admin.locator("#rForm")).not_to_have_class(re.compile("loading"))
+        admin.locator("details:has(#bDelete) > summary").click()
+        admin.locator("#bDelete").click()
+        dialog = admin.get_by_role("dialog")
+        expect(dialog).to_contain_text("For removal requests")
+        text = dialog.inner_text()
+        dialog.get_by_role("button", name="Cancel").click()
+        return text
+
+    assert "was sent to" not in question()
+    with sqlite3.connect(os.path.join(server["data"], "cards.db")) as c:
+        c.execute(
+            "INSERT INTO card_history(card_id,ts,reviewer,action,detail) VALUES(?,?,?,?,?)",
+            (cid, 1.0, "AI", "ai_checked", json.dumps({"changed": {}, "failed": True, "service": "<i>ai.example.com"})),
+        )
+    c.close()
+    assert "This card was sent to <i>ai.example.com. Ask that service to delete" in question()  # also with cloud off

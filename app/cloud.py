@@ -10,7 +10,7 @@ Everything about the key and the on/off rule is in this file, so it can be revie
   follows a redirect (urllib would copy the Authorization header to the other host) and sends a 127.0.0.1 address past any proxy.
 app/vlm.py asks active() before every request and builds the request; this module never builds a card request."""
 
-import email.utils, json, os, re, socket, time, urllib.error, urllib.request
+import email.utils, json, os, re, socket, ssl, time, urllib.error, urllib.request
 from urllib.parse import urlsplit
 from . import demo, paths
 
@@ -48,6 +48,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a 3xx becomes an HTTPError: the key is never handed to another address
 
 
+# no such name, nobody there, not who it says it is: the connection ended before the card was sent
+NOT_SENT = (socket.gaierror, ConnectionRefusedError, ssl.SSLCertVerificationError)
 LIMITED = (429, 503)  # "too many requests" and "busy": the service's documentation says to wait and ask again for both
 
 
@@ -100,7 +102,7 @@ def post(base, path, body, key, timeout):
         raise CloudError(
             "cloud service connection failed" if isinstance(e, OSError) else "cloud service answer unusable",
             "unreachable",
-            sent=not isinstance(getattr(e, "reason", None), (socket.gaierror, ConnectionRefusedError)),
+            sent=not isinstance(getattr(e, "reason", None), NOT_SENT),
         ) from None
     try:
         out = json.loads(raw) if len(raw) <= ANSWER_MAX else None
