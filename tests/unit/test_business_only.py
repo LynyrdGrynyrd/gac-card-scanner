@@ -349,6 +349,20 @@ def test_the_company_of_the_website_is_not_replaced_by_a_person(lines, want):
     assert "name" in f["needs_review"]
 
 
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["Tom Kitchen", "Hartwell & Sons", *A, "www.hartwellsons.example"],
+        ["Grace Flowers", "Blooming Buds", *A, "hello@bloomingbuds.example"],
+    ],
+)
+def test_the_company_of_the_website_below_the_name(lines):
+    """That line had been read as the job title; name and company were both lost."""
+    f = _read(*lines)
+    assert (f"{f['first_name']} {f['last_name']}", f["title"], f["company"]) == (lines[0], "", lines[1])
+    assert {"name", "company"} <= set(f["needs_review"])
+
+
 def test_a_shop_card_with_a_person_on_it_reads_the_person():
     f = _read("Rose Garden", "Fine Chinese Dining", "Maria Lopez, Manager", *A, "www.rosegarden.example")
     assert (f["first_name"], f["last_name"], f["title"], f["company"]) == ("Maria", "Lopez", "Manager", "Rose Garden")

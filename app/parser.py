@@ -1566,6 +1566,9 @@ def parse(text: str, meta=None) -> dict:
     if names_nobody and SHOP.search(f"{f['first_name']} {f['last_name']}"):
         near = lambda s: max((SequenceMatcher(None, _letters(s), d).ratio() for d in shop - {""}), default=0)
         whole = " ".join(lines[bi : name_i + 1])  # a name can be set on two lines, 'VIRGINIA / BAKERY'
+        if not f["company"] and near(f["title"]) >= 0.8:  # the firm below the name was read as the job title
+            f["company"], f["title"] = f["title"], ""
+            conf["company"] = 0.5
         firm = COMPANY.search(f["company"]) or near(f["company"]) >= 0.8
         names_shop = near(whole) == 1 or not firm
     else:
