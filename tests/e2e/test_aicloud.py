@@ -170,3 +170,15 @@ def test_the_badge_says_that_the_service_is_limiting_requests(admin):
     badge = admin.locator("#aiQueue")
     expect(badge).to_have_text("AI check: cloud, waiting")
     expect(badge).to_have_attribute("title", re.compile("limiting requests: the next try is in about 60 s"))
+
+
+def test_the_settings_page_says_that_the_saved_key_can_not_be_read(admin, server):
+    switch(server, "cloud")
+    with open(os.path.join(server["data"], "cloud", "api-key"), "wb") as f:
+        f.write(b"\xff\xfe")
+    settings(admin)
+    expect(admin.locator("#sCKeyNote")).to_contain_text("can't be read on this computer. Enter it again")
+    admin.locator("#sCKeyClear").click()
+    expect(admin.locator("#sCKeyNote")).to_have_text("No key saved.")
+    assert not os.path.exists(os.path.join(server["data"], "cloud", "api-key"))
+    switch(server, "local")

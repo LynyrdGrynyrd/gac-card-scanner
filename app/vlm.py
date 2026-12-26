@@ -96,9 +96,9 @@ def _headers():
 
 
 def available(timeout=1.5):
-    if cloud.selected():
-        return cloud.active()  # on and a key is set; no request to the provider per card
     try:
+        if cloud.selected():
+            return cloud.active()  # on and a key is set; no request to the provider per card
         return json.loads(_open(URL + "/health", timeout).read()).get("status") == "ok"
     except Exception:
         return False
@@ -207,6 +207,9 @@ def extract(
     LAST.clear()
     # audit 2026-10: card crop by default (VLM_CROP=0: whole photo)
     img = _prep(data, max_side or MAX_SIDE, os.getenv("VLM_CROP", "1") == "1")
+    to_cloud = cloud.selected()  # an admin chose the cloud service: the same request, to a different address
+    if to_cloud:
+        img.info = {}  # a comment hidden in the photo would be written into the copy that leaves this computer
     b = io.BytesIO()
     img.save(b, "JPEG", quality=90)
     prompt = _prompt_for(keys, ocr_text, hints)
@@ -233,7 +236,7 @@ def extract(
             else {"type": "json_object"}
         ),
     }
-    if cloud.selected():  # an admin chose the cloud service: the same request, to a different address
+    if to_cloud and cloud.selected():  # asked again: it can be switched off while the photo is prepared
         resp = _cloud_post(body)
     else:
         req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(), _headers())

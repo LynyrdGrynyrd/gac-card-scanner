@@ -729,7 +729,11 @@ def edit_user(uid: int, request: Request, body: dict = Body(...)):
 @router.get("/api/admin/settings")
 def get_settings():
     # the key itself is never returned, only whether one is set
-    return {k: get_setting(k) for k in DEFAULTS} | {"cloud_key_set": cloud.key_set()}
+    key = cloud.key_state()
+    return {k: get_setting(k) for k in DEFAULTS} | {
+        "cloud_key_set": key == "set",
+        "cloud_key_unreadable": key == "unreadable",
+    }
 
 
 @router.get("/api/admin/backup-status")
@@ -888,9 +892,10 @@ def _save_settings(request, body):
                 },
                 422,
             )
-        key_event = "replaced" if cloud.key_set() else "set"
-    elif body.get("cloud_clear_key") is True and cloud.key_set():
+        key_event = "replaced" if cloud.key_state() != "none" else "set"
+    elif body.get("cloud_clear_key") is True and cloud.key_state() != "none":
         key_event = "removed"
+    old_key = cloud.get_key()
     try:  # the key file FIRST: if it fails nothing else is saved and nothing is audited
         if key_event in ("set", "replaced"):
             cloud.set_key(key_in)
@@ -903,9 +908,14 @@ def _save_settings(request, body):
             },
             500,
         )
-    with db() as c:
-        for k, v in new.items():
-            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+    try:
+        with db() as c:
+            for k, v in new.items():
+                c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (k, v))
+    except Exception:
+        if key_event:  # nothing was saved, so the key stays the old one too
+            cloud.put_back(old_key)
+        raise
     if get_setting("phone_mode_allowed") != "1":
         from . import phone
 

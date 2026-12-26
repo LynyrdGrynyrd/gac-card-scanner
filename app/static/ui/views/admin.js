@@ -133,8 +133,12 @@ async function loadAdmin() {
       pv = await call("/api/admin/retention/preview");
     if (!keep) fillSettings(st);
     // AICLOUD: the key is never sent back, only whether one is set
-    $("#sCKeyNote").textContent = st.cloud_key_set ? "A key is saved (it is not shown)." : "No key saved.";
-    $("#sCKeyClear").hidden = !st.cloud_key_set;
+    $("#sCKeyNote").textContent = st.cloud_key_unreadable
+      ? "The saved key can't be read on this computer. Enter it again."
+      : st.cloud_key_set
+        ? "A key is saved (it is not shown)."
+        : "No key saved.";
+    $("#sCKeyClear").hidden = !st.cloud_key_set && !st.cloud_key_unreadable;
     call("/api/admin/backup-status")
       .then(b => {
         const w = $("#sBackupWarn");

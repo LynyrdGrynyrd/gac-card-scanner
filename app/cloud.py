@@ -3,7 +3,7 @@ switches "Where cards are read" to "Cloud service", ticks the consent box and en
 
 Everything about the key and the on/off rule is in this file, so it can be reviewed in one place:
 - the key lives ONLY in <data>/cloud/api-key (owner read/write only), never in the settings table, an API answer, a log line,
-  the audit log or an error text; the only thing that ever leaves this module about it is "a key is set" (key_set());
+  the audit log or an error text; the only thing that ever leaves this module about it is whether there is one (key_state());
 - active() is the one question "may a card go to the cloud?": setting says cloud AND not demo mode AND a key is set AND the
   address is https (http only for 127.0.0.1, so tests can use a stand-in server);
 - post() is the ONLY function that sends anything to the cloud (the card request and the save-time check both use it): it never
@@ -17,16 +17,18 @@ from . import demo, paths
 DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_MODEL = "gemini-3.8-flash"
 KEY_FILE = paths.data("cloud", "api-key")
-ERROR_MAX = 64_000  # bytes of an error answer that are looked at
+ANSWER_MAX, ERROR_MAX = 1_000_000, 64_000  # bytes read of an answer (a card is about 1 KB), and of an error
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 BASE_RE = re.compile(r"(?i:https?)://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:-]+)*/?")
 
 
 def _settings():
     """read_source, cloud_base_url and cloud_model in ONE read, so a save in between can never give a mix of old and new."""
-    from . import auth
+    from . import auth, store
 
     keys = ("read_source", "cloud_base_url", "cloud_model")
+    if not os.path.exists(store.DB):  # a test run of the reader alone: nothing is switched on, and no database is made
+        return {k: auth.DEFAULTS[k] for k in keys}
     got = dict(auth.db().execute("SELECT key, value FROM settings WHERE key IN (?,?,?)", keys).fetchall())
     return {k: got.get(k, auth.DEFAULTS[k]) for k in keys}
 
@@ -81,7 +83,8 @@ def post(base, path, body, key, timeout):
         base + path, json.dumps(body).encode(), {"Content-Type": "application/json", "Authorization": "Bearer " + key}
     )
     try:
-        raw = opener.open(req, timeout=timeout).read()
+        with opener.open(req, timeout=timeout) as r:
+            raw = r.read(ANSWER_MAX + 1)
     except urllib.error.HTTPError as e:
         if 300 <= e.code < 400:
             raise CloudError("cloud service answered with a redirect", "redirect", e.code) from None
@@ -100,8 +103,8 @@ def post(base, path, body, key, timeout):
             sent=not isinstance(getattr(e, "reason", None), (socket.gaierror, ConnectionRefusedError)),
         ) from None
     try:
-        out = json.loads(raw)
-    except ValueError:
+        out = json.loads(raw) if len(raw) <= ANSWER_MAX else None
+    except (ValueError, RecursionError):  # not JSON, or brackets in brackets without end
         raise CloudError("cloud service answer unusable", "format") from None
     if not isinstance(out, dict):
         raise CloudError("cloud service answer unusable", "format")
@@ -126,16 +129,24 @@ def safe_base(url):
 
 
 # ---- the key: one owner-only file
-def get_key():
+def _read_key():
+    """-> (the key or "", "set" | "none" | "unreadable")"""
     try:
         with open(KEY_FILE, encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
+            key = f.read().strip()
+    except FileNotFoundError:
+        return "", "none"
+    except (OSError, ValueError):  # no permission, a damaged file: there IS one, and saying "no key" would hide it
+        return "", "unreadable"
+    return key, "set" if key else "none"
 
 
-def key_set():
-    return bool(get_key())
+def get_key():
+    return _read_key()[0]
+
+
+def key_state():
+    return _read_key()[1]
 
 
 def set_key(key):
@@ -163,6 +174,16 @@ def clear_key():
         os.remove(KEY_FILE)
     except FileNotFoundError:
         pass
+
+
+def put_back(key):
+    """The settings that belong to a new key could not be saved: the old key again, or none at all."""
+    try:
+        if key:
+            return set_key(key)
+    except OSError as e:
+        print("the old cloud key could not be put back:", type(e).__name__, flush=True)
+    clear_key()  # never the new key with the old address
 
 
 # ---- on / off
@@ -199,6 +220,8 @@ def check(timeout=15):
     """-> {"ok": bool, "note": str}. No image, no card data. The provider's own text is never passed on."""
     cfg = config()
     if not cfg:
+        if key_state() == "unreadable":
+            return {"ok": False, "note": "The saved API key can't be read. Enter it again."}
         return {"ok": False, "note": "Cloud reading is not set up yet (needs a key)."}
     base, model, key = cfg
     body = {

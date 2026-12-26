@@ -2,7 +2,7 @@
 the computer unless an admin switches it on with the consent tick and a key. A stand-in HTTP server on 127.0.0.1 plays the
 provider: no test ever calls a real service. Cards are the generated test cards."""
 
-import json, os, queue, stat, threading, time
+import base64, io, json, os, queue, sqlite3, stat, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 import pytest
@@ -209,7 +209,7 @@ def test_only_an_admin_can_change_the_cloud_settings(env, provider):
     assert r.status_code == 403 and auth.get_setting("read_source") == "local"
     from app import cloud
 
-    assert not cloud.key_set() and env["rev"].get("/api/admin/settings").status_code == 403
+    assert cloud.key_state() == "none" and env["rev"].get("/api/admin/settings").status_code == 403
 
 
 def test_cloud_needs_the_consent_tick(env, provider):
@@ -223,7 +223,7 @@ def test_cloud_needs_the_consent_tick(env, provider):
         r.status_code == 422
         and r.json()["need"] == "cloud_consent"
         and auth.get_setting("read_source") == "local"
-        and not cloud.key_set()
+        and cloud.key_state() == "none"
         and not Stub.log
     )
     r = save(
@@ -321,7 +321,7 @@ def test_the_key_is_never_returned_logged_or_shown(env, provider, capsys):
     assert KEY not in out.out + out.err and RAW not in out.out + out.err
     assert (
         save(adm, cloud_clear_key=True).status_code == 200
-        and not cloud.key_set()
+        and cloud.key_state() == "none"
         and not os.path.exists(cloud.KEY_FILE)
     )
     assert "API key removed" in audit_text(adm) and KEY not in audit_text(adm)
@@ -460,7 +460,7 @@ def test_https_only(env, provider):
     for u in bad:
         r = save(env["adm"], read_source="cloud", cloud_base_url=u, cloud_api_key=KEY, cloud_consent=True)
         assert r.status_code == 422, u
-    assert auth.get_setting("read_source") == "local" and not cloud.key_set()
+    assert auth.get_setting("read_source") == "local" and cloud.key_state() == "none"
     turn_on("http://api.example.com/v1")  # even if a bad address got into the settings, no request is made
     assert not cloud.active() and vlm.available() is False
     with pytest.raises(vlm.CloudError):
@@ -602,19 +602,19 @@ def test_k4_the_key_file_goes_first_and_a_failure_saves_nothing(env, provider, m
     assert r.status_code == 500 and "Nothing was saved" in r.json()["error"] and KEY not in r.text
     assert (
         auth.get_setting("read_source") == "local"
-        and not cloud.key_set()
+        and cloud.key_state() == "none"
         and not os.path.exists(cloud.KEY_FILE + ".tmp")
         and audit_text(adm) == audit0
         and not Stub.log
     )
     monkeypatch.setattr(cloud.os, "replace", real_replace)
-    assert save(adm, **body).status_code == 200 and cloud.key_set()
+    assert save(adm, **body).status_code == 200 and cloud.key_state() == "set"
     audit1 = audit_text(adm)  # removing: the file operation fails, the key stays and so do the settings
     monkeypatch.setattr(cloud.os, "remove", lambda p: (_ for _ in ()).throw(PermissionError("no")))
     r = save(adm, cloud_clear_key=True, read_source="local")
     assert (
         r.status_code == 500
-        and cloud.key_set()
+        and cloud.key_state() == "set"
         and auth.get_setting("read_source") == "cloud"
         and audit_text(adm) == audit1
     )
@@ -965,3 +965,157 @@ def test_the_audit_log_names_only_the_host(env, provider):
     assert "now go to 127.0.0.1" in text and "→ 127.0.0.1" in text
     for secret in ("USERMARK", "PWMARK", "PATHMARK", ":" + port, KEY):
         assert secret not in text, secret
+
+
+class NoSave:
+    """The settings database refuses the new values, e.g. because the disk is full."""
+
+    def __init__(self, c):
+        self.c = c
+
+    def execute(self, sql, *a):
+        if sql.startswith("INSERT OR REPLACE INTO settings"):
+            raise sqlite3.OperationalError("database or disk is full")
+        return self.c.execute(sql, *a)
+
+    def __enter__(self):
+        self.c.__enter__()
+        return self
+
+    def __exit__(self, *a):
+        return self.c.__exit__(*a)
+
+    def __getattr__(self, k):
+        return getattr(self.c, k)
+
+
+@pytest.mark.parametrize("old", [KEY, None])
+@pytest.mark.parametrize("change", [{"cloud_api_key": "sk-new-0123456789"}, {"cloud_clear_key": True}])
+def test_the_old_key_comes_back_when_the_settings_can_not_be_saved(env, provider, monkeypatch, old, change):
+    from app import auth, cloud
+
+    adm = env["adm"]
+    if old:
+        cloud.set_key(old)
+    audit0 = audit_text(adm)
+    real = auth.db
+    with monkeypatch.context() as m:
+        m.setattr(auth, "db", lambda: NoSave(real()))
+        with pytest.raises(sqlite3.OperationalError):
+            save(adm, cloud_base_url=provider, cloud_consent=True, **change)
+    assert cloud.get_key() == (old or "") and audit_text(adm) == audit0
+
+
+@pytest.mark.parametrize("how", ["not text", "not allowed"])
+def test_a_key_file_that_can_not_be_read_is_not_called_no_key(env, provider, monkeypatch, how):
+    import builtins
+    from app import cloud
+
+    adm = env["adm"]
+    turn_on(provider)
+    if how == "not text":
+        with open(cloud.KEY_FILE, "wb") as f:
+            f.write(b"\xff\xfe\x00key")
+    else:
+        real = builtins.open
+
+        def refuse(p, *a, **k):
+            if p == cloud.KEY_FILE:
+                raise PermissionError(13, "Permission denied")
+            return real(p, *a, **k)
+
+        monkeypatch.setattr(builtins, "open", refuse)
+    s = adm.get("/api/admin/settings").json()
+    assert s["cloud_key_set"] is False and s["cloud_key_unreadable"] is True
+    assert not cloud.active() and "can't be read" in cloud.check()["note"] and not Stub.log
+    r = save(adm, cloud_clear_key=True)  # it was answered "removed", and the file stayed
+    assert r.status_code == 200 and not os.path.exists(cloud.KEY_FILE)
+    assert "API key removed" in audit_text(adm)
+    monkeypatch.undo()
+    s = adm.get("/api/admin/settings").json()
+    assert s["cloud_key_set"] is False and s["cloud_key_unreadable"] is False
+
+
+@pytest.mark.parametrize("status", [200, 400, 429])
+def test_an_endless_answer_is_not_read_to_the_end(env, provider, monkeypatch, status):
+    from app import cloud
+    import urllib.request as ur
+
+    turn_on(provider)
+    sizes = []
+    real = ur.OpenerDirector.open
+
+    def watch(*a, **k):
+        try:
+            r = real(*a, **k)
+        except ur.HTTPError as e:
+            r = e
+        read = r.read
+        r.read = lambda n=-1: sizes.append(n) or read(n)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(ur.OpenerDirector, "open", watch)
+    big = b'{"choices": [' + b" " * cloud.ANSWER_MAX + b"]}"
+    if status == 200:
+        Stub.raw = big
+    else:
+        Stub.limit = (0, status, {}, big.decode())
+    with pytest.raises(cloud.CloudError) as e:
+        cloud.post(provider, "/chat/completions", {}, KEY, 10)
+    assert e.value.kind == {200: "format", 400: "http", 429: "limited"}[status]
+    assert all(0 < n <= cloud.ANSWER_MAX + 1 for n in sizes)
+
+
+def test_an_answer_of_very_many_brackets_is_a_calm_error(env, provider):
+    from app import cloud
+
+    Stub.raw = b'{"choices": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+    with pytest.raises(cloud.CloudError) as e:
+        cloud.post(provider, "/chat/completions", {}, KEY, 10)
+    assert e.value.kind == "format"
+
+
+def sent_photo():
+    url = json.loads(Stub.log[-1][2])["messages"][0]["content"][0]["image_url"]["url"]
+    return base64.b64decode(url.split(",", 1)[1])
+
+
+def test_a_hidden_comment_in_the_photo_is_not_sent(env, provider, monkeypatch):
+    from PIL import Image
+    from app import vlm
+
+    b = io.BytesIO()
+    exif = Image.Exif()
+    exif[0x010E] = "EXIFMARK"
+    Image.open(CARD1).save(b, "JPEG", comment=b"COMMENTMARK", exif=exif, quality=90)
+    monkeypatch.setattr(vlm, "URL", provider + "/llama")
+    for crop in ("0", "1"):
+        monkeypatch.setenv("VLM_CROP", crop)
+        turn_on(provider)
+        vlm.extract(b.getvalue(), "x")
+        cloud_photo = sent_photo()
+        assert b"COMMENTMARK" not in cloud_photo and b"EXIFMARK" not in cloud_photo
+        from app import auth
+
+        auth.set_setting("read_source", "local")
+        vlm.extract(b.getvalue(), "x")  # the same picture stays on this computer as it always was
+        assert Image.open(io.BytesIO(cloud_photo)).tobytes() == Image.open(io.BytesIO(sent_photo())).tobytes()
+
+
+def test_no_settings_no_reading(env, monkeypatch):
+    from app import cloud, vlm
+
+    monkeypatch.setattr(cloud, "_settings", lambda: 1 / 0)
+    assert vlm.available() is False
+
+
+def test_reading_a_card_without_the_app_makes_no_database(env, provider, monkeypatch, tmp_path):
+    """The scripts in bench/ use the reader alone."""
+    from app import store, vlm
+
+    monkeypatch.setattr(store, "DB", str(tmp_path / "none.db"))
+    monkeypatch.setattr(vlm, "URL", provider + "/llama")
+    assert vlm.available() and vlm.extract(open(CARD1, "rb").read(), "x")["first_name"] == "Maria"
+    assert os.listdir(tmp_path) == []
