@@ -2424,7 +2424,7 @@ $("#bDelete").onclick = async () => {
       (copies
         ? `<p><b>Copies of this card stay, with the photo and the details: ${esc(copies)}.</b> Delete each of them too.</p>`
         : "") +
-      `<p>For removal requests. Deletes the photo, details and stored export copies. This can't be undone. The audit log keeps who did what and when, with personal details removed. Files already in MC Trade must be removed there.</p><details class="more small"><summary>More</summary>Details it gave to another card in a merge are deleted there too. Export files already downloaded to a computer must be deleted there as well.</details>`,
+      `<p>For removal requests. Deletes the photo, details and stored export copies. This can't be undone. The audit log keeps who did what and when, with personal details removed. Files already in MC Trade must be removed there.</p><details class="more small"><summary>More</summary>Details it gave to another card in a merge are deleted there too. Export files already downloaded to a computer must be deleted there as well. The scanner's backups still hold the card for up to 30 days; restoring one doesn't bring it back.</details>`,
     buttons: [
       {label: "Delete permanently", cls: "danger", value: 1},
       {label: "Cancel", value: null, primary: true},
@@ -2442,7 +2442,8 @@ $("#bDelete").onclick = async () => {
       (copies ? ` Copies still here: ${copies}. Delete them too.` : "") +
       (x.files_left
         ? ` ${plural(x.files_left, "file")} could not be removed yet; the scanner tries again every hour.`
-        : "");
+        : "") +
+      (x.backups.text ? " " + x.backups.text : "");
     location.hash = SS.queueHash || "queue";
     setTimeout(() => toast(msg, Math.max(4500, msg.length * 70)), 400); // after the route change (it clears toasts)
     refreshCounts();

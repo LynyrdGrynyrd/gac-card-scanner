@@ -30,6 +30,39 @@ def _tombstones():
         return {}
 
 
+def _in_backups(x, created):
+    """What the scanner's own backups still hold of a card that is being deleted. They are left alone: they run out
+    (backup.prune), and restoring one deletes the card again (apply_tombstones). -> (how many, sentences for the person)"""
+    from . import backup, restore
+
+    folder, made = backup.backup_dir(), []
+    try:
+        made = [
+            t for t in map(backup.made_at, backup.listing()) if t > created - 60
+        ]  # (dated just before the copy starts)
+        missing = not os.path.isdir(folder) and (backup._saved().get("last_ok") or 0) > created
+    except OSError:
+        missing = True
+    text = ""
+    if missing:
+        text = f"The backup folder {folder} can't be opened now: the backups in it still hold these details."
+    elif made:
+        text = (
+            f"{U.plural(len(made), 'backup')} from before still {'holds' if len(made) == 1 else 'hold'} these details"
+        )
+        runs = os.environ.get("GAC_BACKUP", "1") == "1" and backup.KEEP > 0
+        if runs and x.execute("SELECT 1 FROM cards LIMIT 1").fetchone():
+            day = time.strftime("%Y-%m-%d", time.localtime(max(made) + backup.KEEP_S))
+            text += f", the last one until the first new backup after {day}."
+        else:  # no new backups, or none with cards: then the newest one with cards stays
+            text += (
+                f". The scanner does not delete {'it' if len(made) == 1 else 'them'} by itself: do that in {folder}."
+            )
+    if restore.safety_copies(U.DATA):
+        text += " The data kept from before a restore can hold them too: Admin > Settings says where it is."
+    return len(made), text.strip()
+
+
 def _add_tombstone(cid, created=None):
     """Audit 2026-10 P1 (F07): remember every card deleted on request, so restoring an older backup can't bring it back
     (backup.restore keeps this file; apply_tombstones() deletes such cards again at the next start)."""
@@ -225,6 +258,7 @@ def _hard_delete(cid, user):
                 (json.dumps([k for k in ppl if k not in out or others(k)]), e["id"]),
             )
         x.execute("DELETE FROM drafts WHERE card_id=?", (cid,))
+        backups, held = _in_backups(x, c["created"])
         merged_into, moved = _tell_kept_cards(cid, before, with_back, user["initials"])
         # with the delete itself: a file that is in use now, or a crash after this, is caught up on by the clean-up
         x.executemany("INSERT OR IGNORE INTO files_to_delete(path, ts) VALUES(?,?)", [(f, time.time()) for f in files])
@@ -246,7 +280,8 @@ def _hard_delete(cid, user):
             (
                 time.time(),
                 user["username"],
-                f"deleted card #{cid} on request (photo, details; history kept without personal data; {removed_exports} stored export file(s))",
+                f"deleted card #{cid} on request (photo, details; history kept without personal data; {removed_exports} stored export file(s))"
+                + (f". {held}" if held else ""),
                 None,
             ),
         )
@@ -296,6 +331,7 @@ def _hard_delete(cid, user):
         "merged_into": merged_into,
         "moved_to_pending": moved,
         "files_left": left,
+        "backups": {"count": backups, "text": held},
     }
 
 

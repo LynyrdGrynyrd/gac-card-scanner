@@ -577,6 +577,53 @@ def test_undo_that_comes_second(p, monkeypatch, what):
 
 
 # ---------------------------------------------------------------- copies merged into the card
+@pytest.fixture
+def backups(p, tmp_path, monkeypatch):
+    """Backups made 40, 10 and 2 days ago."""
+    from app import backup
+
+    monkeypatch.setenv("GAC_BACKUP_DIR", str(tmp_path / "b"))
+    os.makedirs(tmp_path / "b")
+    t0 = time.time()
+    for days in (40, 10, 2):
+        n = time.strftime("%Y%m%d-%H%M%S", time.localtime(t0 - days * 86400))
+        (tmp_path / "b" / f"gac-backup-{n}.tgz").write_bytes(b"x")
+    until = time.strftime("%Y-%m-%d", time.localtime(t0 - 2 * 86400 + backup.KEEP_S))
+    return until, tmp_path / "b"
+
+
+def test_the_answer_says_how_many_backups_still_hold_the_person_and_until_when(p, backups):
+    from app import auth
+
+    until, _ = backups
+    a, b, c = (person(p, "prw", first_name=n) for n in ("Zeb", "Orla", "Ida"))
+    _old(p["ui"], a, 20)
+    _old(p["ui"], b, 5)
+    r = delete(p, a)["backups"]
+    text = f"2 backups from before still hold these details, the last one until the first new backup after {until}."
+    assert r == {"count": 2, "text": text}
+    ev = auth.db().execute("SELECT event FROM auth_log ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert ev.startswith(f"deleted card #{a} on request") and text in ev
+    assert delete(p, b)["backups"]["text"].startswith(
+        "1 backup from before still holds these details, the last one until"
+    )
+    assert delete(p, c)["backups"] == {"count": 0, "text": ""}  # scanned after the last backup
+
+
+def test_no_date_is_promised_when_backups_are_off_or_out_of_reach(p, backups, monkeypatch):
+    from app import backup
+
+    _, folder = backups
+    a, b = (person(p, "prx", first_name=n) for n in ("Zeb", "Orla"))
+    _old(p["ui"], a, 20)
+    _old(p["ui"], b, 20)
+    with monkeypatch.context() as m:
+        m.setenv("GAC_BACKUP", "0")
+        text = delete(p, a)["backups"]["text"]
+    assert "does not delete them by itself" in text and str(folder) in text and "until" not in text
+    monkeypatch.setenv("GAC_BACKUP_DIR", str(folder / "unplugged"))
+    monkeypatch.setattr(backup, "_saved", lambda: {"last_ok": time.time()})
+    assert "can't be opened now" in delete(p, b)["backups"]["text"]
 
 
 def test_the_page_lists_the_copies_merged_into_a_card(p):
