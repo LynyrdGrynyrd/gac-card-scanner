@@ -49,7 +49,7 @@ fill in the form yet.
    best guess, and the file has not been tried in the Chamber's own MC Trade yet. The scanner never writes to MC Trade itself.
 
 Under the hood: Python (FastAPI), SQLite and plain JavaScript, with Tesseract and RapidOCR for the text. Architecture, tests, Docker and
-the public demo mode: [docs/DEVELOPING.md](docs/DEVELOPING.md).
+demo mode: [docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 ## How this was built
 The project owner set the goals, the rules and the trade-offs. Most of the code was written by AI coding agents (Claude Code) working

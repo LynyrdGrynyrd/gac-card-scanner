@@ -8,7 +8,7 @@ What the app is and how to install it: [README.md](../README.md). Data model, se
 - [Run with Docker](#run-with-docker)
 - [HTTPS](#https)
 - [Settings and backups](#settings-and-backups)
-- [Public demo](#public-demo)
+- [Demo mode](#demo-mode)
 - [Architecture](#architecture)
 - [Endpoints](#endpoints)
 - [Tests](#tests)
@@ -35,9 +35,6 @@ docker compose up -d            # http://localhost:8765 (published on 127.0.0.1 
 # or
 docker build -t gac-card-scanner . && docker run -p 127.0.0.1:8765:8765 -e GAC_ALLOW_REMOTE_SETUP=1 -v gac-data:/srv/gac/data gac-card-scanner
 ```
-`Dockerfile.space` is the image of the [public demo](#public-demo); it builds from the repository root too:
-`docker build -f Dockerfile.space .`
-
 ## HTTPS
 The scanner listens on this computer only and uses plain http there. When `certs/cert.pem` and `certs/key.pem` exist,
 `start.command`, `start.bat` and the Docker image serve https instead.
@@ -82,24 +79,25 @@ double-check". The model server used up to 6.4 GB of memory in a test on Linux, 
 16 GB (at least 12 GB; below that the Admin page warns) and 5 GB of free disk space. After a crash the server stays behind; the
 next start of the app ends it (`ai_helper._leftover`: only a program in our own `ai-helper` folder).
 
-## Public demo
-`GAC_DEMO=1` turns the app into a shared public demo, made for a Hugging Face Space:
-- red banner on every page: **"Public demo — don't upload real cards"**; one shared demo login is printed on the sign-in page (`GAC_DEMO_USER` / `GAC_DEMO_PASSWORD`)
-- synthetic sample cards are seeded (from `tests/synth2`); setup, password changes and all admin calls are refused
-- every export is a **preview** (MC Trade Excel = dry-run file); nothing is stored or marked exported
-- uploads are capped (`GAC_DEMO_MAX_MB`, default 5 MB per photo; `GAC_DEMO_MAX_CARDS`, default 60) and **everything is wiped every `GAC_DEMO_WIPE_HOURS` (default 6) hours**, then re-seeded
-- no audit of visitors: no IP addresses in sessions or the sign-in log; the corrections dataset is off
-
-Try it locally:
+## Demo mode
+`GAC_DEMO=1` opens the scanner with made-up cards, to try it on your own computer. There is no hosted demo: don't put this on
+a public server. Give it an empty data folder of its own:
 ```bash
-GAC_DEMO=1 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765   # login: demo / try-the-demo-2026
+GAC_DEMO=1 GAC_DATA_DIR="$(mktemp -d)" .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765   # login: demo / try-the-demo-2026
 ```
-Demo mode uses the normal `data/` folder and **wipes it** (cards, photos, exports) at start: use a separate checkout (or
-set `GAC_DATA_DIR` to an empty folder), never your real install. **Don't upload real cards to a public demo.**
-
-The Space image (`Dockerfile.space`, `space/start.sh`, `space/README.md`) runs on the free CPU tier, downloads
-Qwen3-VL-4B-Instruct GGUF (Apache-2.0) from Hugging Face at start and runs `llama-server` with 2 threads; if the download or
-the server fails, the demo runs rules-only. `GAC_RULES_ONLY=1` skips the model. How to publish: [PUBLISH.md](../PUBLISH.md).
+On Windows (PowerShell):
+```powershell
+$env:GAC_DEMO=1; $env:GAC_DATA_DIR="$env:TEMP\gac-demo"; .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+- The demo **wipes its data folder** (cards, photos, exports) at start and every `GAC_DEMO_WIPE_HOURS` (default 6) hours. It
+  does not start in a folder that has accounts of its own.
+- Red banner on every page: **"Public demo — don't upload real cards"**. The demo login is printed on the sign-in page
+  (`GAC_DEMO_USER` / `GAC_DEMO_PASSWORD`). It works in the demo only: a normal start in the same folder switches the login off,
+  unless you gave it a password of your own.
+- Synthetic sample cards are filled in (from `tests/synth2`); setup, password changes and all admin calls are refused.
+- Every export is a **preview** (MC Trade Excel = dry-run file); nothing is stored or marked exported.
+- Uploads are capped (`GAC_DEMO_MAX_MB`, default 5 MB per photo; `GAC_DEMO_MAX_CARDS`, default 60).
+- No IP addresses in sessions or the sign-in log; the corrections dataset is off.
 
 ## Architecture
 ```mermaid

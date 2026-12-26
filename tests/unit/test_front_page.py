@@ -8,7 +8,7 @@ import pytest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DOCS = sorted(
     os.path.relpath(p, ROOT).replace(os.sep, "/")
-    for d in ("", "docs", "mctrade-dryrun", "space", "tests/unit")
+    for d in ("", "docs", "mctrade-dryrun", "tests/unit")
     for p in glob.glob(os.path.join(ROOT, d, "*.md"))
 )
 # help pictures the two printed guides still name but that are not in the repository; remove a line when its guide is fixed

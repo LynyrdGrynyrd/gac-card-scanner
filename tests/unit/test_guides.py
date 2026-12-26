@@ -13,7 +13,6 @@ GUIDES = STAFF + (
     "docs/PHONE-MODE.md",
     "docs/SIGNING.md",
     "THIRD-PARTY-NOTICES.md",
-    "PUBLISH.md",
     "HANDOFF.md",
     "mctrade-dryrun/README.md",
     "mctrade-dryrun/DAY-ONE-CHECKLIST.md",
@@ -46,6 +45,12 @@ def test_no_pointers_to_files_outside_the_repository(p):
     assert "/workspace/" not in text
     for gone in ("docs-snapshots/", "qa/mctrade-r1.md", "qa/reset_demo.sh", "qa/e2e_", "qa/unit_tests.py"):
         assert gone not in text, gone
+
+
+def test_the_demo_commands_use_a_folder_of_their_own():
+    """The demo wipes its data folder at start. The command to copy named none, so it wiped the normal one."""
+    commands = [l for l in read("docs/DEVELOPING.md").splitlines() if "GAC_DEMO=1" in l and "uvicorn" in l]
+    assert len(commands) == 2 and all("GAC_DATA_DIR=" in l for l in commands), commands
 
 
 def test_undo_time():

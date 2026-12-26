@@ -22,7 +22,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Backups and restore:** `test_backups.py` (all), `test_recovery.py` (from the desktop app), `test_audit_p1_backend.py` (4), `test_r8.py` (2), `test_audit_p0.py` (1), `test_r15_realcard_rules.py` (1), `test_r7.py` (1), `test_r9.py` (1)
 - **Phone mode:** `test_phone_pairing.py` (how long a code works, new codes), `test_identity.py` (4), `test_queue_server.py` (1: try again), `test_r6_features.py` (4), `test_r9.py` (2), `test_audit_p1_backend.py` (1), `test_r13.py` (1), `test_r15ui.py` (1), `test_r16.py` (1), `test_r18.py` (1), `test_r6.py` (1)
 - **Admin settings, users, audit log:** `test_identity.py` (who owns what, command-line reset and list), `test_audit_p1_backend.py` (3), `test_r15ui.py` (2), `test_audit_p0.py` (1), `test_demo.py` (1), `test_dm1.py` (1), `test_r16.py` (1), `test_r17.py` (1), `test_r22.py` (1)
-- **Public demo:** `test_identity.py` (2), `test_audit_p1_backend.py` (2), `test_demo.py` (2), `test_desktop_v021.py` (1)
+- **Demo mode:** `test_demo.py` (all; also: a folder in use, the login after the demo), `test_identity.py` (2), `test_audit_p1_backend.py` (2), `test_desktop_v021.py` (1)
 - **Desktop app, launcher, packaging, CI:** `test_recovery.py` (the window "Backups and passwords", also `tests/e2e/test_recovery_window.py`; the daily version check), `test_audit_p1_backend.py` (4), `test_packaging_files.py` (4), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
 - **Database version, upgrades, a database from a newer app:** `test_schema.py`
 - **Frontend static checks:** `test_desktop_v021.py` (3), `test_frontend_static.py` (2), `test_r8.py` (1)

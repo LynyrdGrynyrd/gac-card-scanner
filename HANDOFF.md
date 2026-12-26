@@ -50,7 +50,7 @@ flowchart LR
 - The browser signs a person out after 30 minutes without a click (`GAC_IDLE_MINUTES`, `auth.idle_minutes`; not during uploads). On the server a session slides by 12 h and ends 7 days after sign-in at the latest (`SESSION_HOURS`, `GAC_SESSION_MAX_HOURS`).
 
 ## Run
-Step by step, with Docker, HTTPS (`certs/`), the public demo, tests, benchmarks and releases: docs/DEVELOPING.md. In short:
+Step by step, with Docker, HTTPS (`certs/`), demo mode, tests, benchmarks and releases: docs/DEVELOPING.md. In short:
 ```bash
 # dev (Linux/Mac)
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock.txt   # + system tesseract-ocr; Python 3.12 (CI/release) or 3.13
@@ -93,17 +93,17 @@ The real-card benchmark (`bench/eval_bench.py <set>/gt.json <set>`) needs real c
 After a change to `help.html` or `help-admin.html`, make the two printable guides again: `python scripts/build_help_pdf.py` (needs the Playwright Chromium).
 
 ## Packaging
-Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see docs/DEVELOPING.md "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker, the Space and start.command / start.bat all install it.
+Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see docs/DEVELOPING.md "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker and start.command / start.bat all install it.
 
 ## Known limits / next steps
-1. **Not hardened for the internet.** Intended for one office computer / office Wi-Fi. No rate limiting beyond login lockout (CSP, Origin check + CSRF token and body limits exist; see the audit round below and docs/AUDIT-2026-10-15.md). Put it behind proper HTTPS + SSO before wider use.
+1. **Not hardened for the internet.** There is no hosted version. Intended for one office computer / office Wi-Fi. No rate limiting beyond login lockout (CSP, Origin check + CSRF token and body limits exist; see the audit round below and docs/AUDIT-2026-10-15.md). Put it behind proper HTTPS + SSO before wider use.
 2. **Single process.** Uploads waiting to be read persist in `data/inbox/` and are read after a restart, but the job list itself is in memory. SQLite (WAL mode) is fine for a few users; move to Postgres for more.
 3. **Duplicate check vs MC Trade uses a file.** Until an admin uploads an MC Trade export (Admin → Settings → Contacts file, `app/crm_source.py`), it is the bundled sample (`data/existing_contacts.csv`) and no Profile IDs are assigned. The read-only API search is still to do (RESEARCH.md §2, `mctrade_sync.py`).
 4. **Excel column names are unverified** against GAC's Import Profiles template. Upload the real template (Admin → Settings → Import template; stored as `mctrade_template.xlsx` in the data folder) and its header row is used exactly. Non-template data goes to the companion `…-extra-columns.csv`.
 5. **Accuracy:** ~85% field accuracy rules-only on 26 real cards, ~93% with the AI double-check (Qwen3-VL-4B, Apache-2.0: 241–242/260 = 92.7–93.1%; see ITERATIONS.md iteration 10 and OSS-SURVEY.md) (synthetic cards 97–100%) (ITERATIONS.md). Human review stays mandatory.
 6. Undo covers card changes only (not exports, user admin, or retention deletions): your own changes since you signed in, up to 2 hours back.
 7. Retention deletes photos and export copies, not the typed contact data (by design; archive handles that). For a removal request an admin uses **Delete permanently** on the card (`POST /api/admin/cards/{id}/delete`; audited, see the audit round below).
-8. The Windows and macOS desktop apps are built and smoke-tested (bundle, installer/DMG) by the release workflow, and CI runs the unit tests and a from-source launcher smoke test on Windows and macOS. The Docker images, `start.bat` and `start.command` are **not** exercised by CI: try them by hand after changing them.
+8. The Windows and macOS desktop apps are built and smoke-tested (bundle, installer/DMG) by the release workflow, and CI runs the unit tests and a from-source launcher smoke test on Windows and macOS. The Docker image, `start.bat` and `start.command` are **not** exercised by CI: try them by hand after changing them.
 9. Choosing a whole folder works on iPhones and iPads only from iOS 18.4; on older ones choose the photos. The phone page (Scan with phone) needs no HTTPS: it opens the phone's own camera app over plain http (docs/PHONE-MODE.md).
 10. Browser support tested: Chromium (desktop + mobile emulation). Spot-check Safari/Edge before the pilot.
 

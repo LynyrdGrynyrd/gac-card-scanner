@@ -32,7 +32,7 @@ LLAMA = {  # (asset, sha256) pinned so the download is reproducible and verifiab
     ),
 }
 # pinned repo revision (not "main"), so a later upload to the model repo can't change what gets downloaded; the files are
-# also sha256-checked. Dockerfile.space / space/start.sh use the same revision and hashes (keep them in step).
+# also sha256-checked.
 HF_REVISION = "1cd86afb9a95c410a6038ab3b40d8b578c892266"
 _HF = f"https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct-GGUF/resolve/{HF_REVISION}/"
 MODEL = (

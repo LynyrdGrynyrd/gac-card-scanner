@@ -74,9 +74,8 @@ qa/**/*.jpg
 bench/real_gt.json
 bench/*real*.json
 mctrade-dryrun/out/qa-*/
-# --- demo / space build
+# --- build
 models/
-../gac-card-scanner-space/
 packaging/build/
 packaging/windows/MicrosoftEdgeWebview2Setup.exe
 build/
