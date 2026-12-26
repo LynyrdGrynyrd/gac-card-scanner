@@ -12,7 +12,7 @@ Stopped before 2, nothing has changed. Stopped after it, the next start of the s
 """
 
 import contextlib, errno, glob, hashlib, json, os, shutil, sqlite3, tarfile, time, zlib
-from . import backup, paths
+from . import backup, paths, store
 
 WORK, JOURNAL, SAFETY = ".restore-", ".restore.json", "before-restore-"
 FOLDERS = ("uploads", "exports", "inbox", "jobs_done", "thumbs")  # the scanner expects these
@@ -157,6 +157,11 @@ def _count_cards(db):
         if ok != "ok":
             raise _damaged(ok)
         n = c.execute("SELECT COUNT(*) FROM cards").fetchone()[0]
+        store.version(c)
+    except store.NewerDatabase as e:  # the scanner would not start with it
+        raise RestoreError(
+            "This backup was made by a newer version of the scanner. Nothing was changed. Install the newest version first."
+        ) from e
     except sqlite3.DatabaseError as e:
         raise _damaged(e) from e
     finally:
@@ -164,6 +169,13 @@ def _count_cards(db):
     if not n:
         raise RestoreError("This backup has no cards in it. Nothing was changed. Choose another backup.")
     return n
+
+
+def _waiting(data):
+    """Photos sent but not read yet belong to the data from before, so nobody reads them now. The message says so."""
+    n = len(glob.glob(os.path.join(glob.escape(data), "inbox", "*.json")))
+    what = "1 photo or PDF that was" if n == 1 else f"{n} photos or PDFs that were"
+    return f" {what} still waiting to be read did not become a card: scan again." if n else ""
 
 
 # ---------------------------------------------------------------- the restore itself
@@ -202,7 +214,7 @@ def _restore(archive, data, db, keep_current=True):
                 "cards": cards,
                 "made_at": man["made"],
                 "message": f"Restored {cards} {'card' if cards == 1 else 'cards'} from the backup of {when}. "
-                "Cards and changes made after that are not in it." + notes,
+                "Cards and changes made after that are not in it." + _waiting(data) + notes,
             }
             if not inside:
                 kept = db + "." + SAFETY + t

@@ -375,8 +375,6 @@ def _init_ui(c):
         ("ix_exports_file", "exports(filename)"),
     ):
         c.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {ix}")
-    _repair_pending_exported(c)
-    _migrate_batch_owners(c)
 
 
 def _migrate_batch_owners(c):

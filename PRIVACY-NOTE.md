@@ -25,6 +25,7 @@ Each person should use their own login and their own browser (or browser profile
 | A photo or PDF that couldn't be read | Kept **1 day** so it can be tried again without sending it again, then deleted (whatever the setting above is) |
 | Copies of exported files kept for re-download | Deleted after **30 days** |
 | "Undo" copies of card details | Cleared after **2 days** |
+| The copy of the card database made when a new version of the scanner changes it | Deleted after **30 days**, and at once when a card is deleted permanently |
 | Typed contact details | Kept, because they become part of the Chamber's contact records. Old batches can be archived (hidden), or a card can be **deleted permanently** |
 | Audit log and sign-in records | Kept for accountability. After a removal request the card's audit rows stay (who, what action, when, card number) but the personal details in them are removed |
 | Test examples (`bench/corrections`) | **Off by default.** If an admin turns on "Keep corrected cards as test examples", a copy of the photo and approved details of each card a person corrected is saved there to measure accuracy. Those photos follow the card-photo period (30 days), and are deleted with the card on a removal request. |

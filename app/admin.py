@@ -4,7 +4,7 @@ python -m app.admin reset-password <username>                     (prompts for p
 python -m app.admin list"""
 
 import sys, getpass
-from . import auth
+from . import auth, store
 
 
 def main(a):
@@ -33,4 +33,7 @@ def main(a):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except store.NewerDatabase as e:
+        sys.exit(str(e))

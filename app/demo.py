@@ -195,6 +195,7 @@ def wipe(reseed=True):
                     shutil.rmtree(p)
                 else:
                     os.remove(p)
+        store.drop_safety_copy()
         _STATE["last_wipe"] = time.time()
         return seed() if reseed else 0
 

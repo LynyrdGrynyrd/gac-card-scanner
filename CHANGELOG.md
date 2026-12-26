@@ -136,6 +136,12 @@
 - **At most two uploaded photos are prepared at the same moment, for everyone together.** Before, five people uploading stacks of photos could start 15 at once and use about 2 GB of memory. The other photos wait their turn; none is refused. Set `GAC_PHOTO_PARALLEL` to change the number.
 - With "update existing contact" switched off, approving several cards at once adds people who are already in MC Trade as new. That choice is now saved only when the cards are really approved, and Undo takes it back. Before, it was already saved, with a History line, while the page was still asking you to confirm.
 
+### Safer updates of the card database
+- **The card database now knows which version of the scanner it belongs to.** If you start an older version of the scanner on a computer where a newer one was used (or restore a backup from a newer one), it says so and does not open the cards. Nothing is changed; install the newest version to go on. Before, the older version opened them without a word and could lose details it didn't know. Version 0.4.15 and older don't have this check.
+- When a new version needs to change the database, it does so once, at the first start, and keeps the database from before next to it as `cards.db.before-upgrade`. If the computer is switched off or the disk is full halfway, your cards stay as they were and the next start tries again. The copy is deleted after 30 days, or at once when a card is deleted permanently, and it is not part of the backups.
+- If the desktop app can't start, it now says why in its window. Before, it waited 30 seconds and showed an empty page.
+- A card that was moved back to Pending after an export, without any edit, is no longer marked "Edited after export" when the scanner restarts.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

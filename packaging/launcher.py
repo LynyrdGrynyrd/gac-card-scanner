@@ -6,7 +6,7 @@ Data: %LOCALAPPDATA%\\GAC Card Scanner (Windows), ~/Library/Application Support/
   --headless   no window (CI smoke tests); stops on SIGTERM/Ctrl+C
   --port N     fixed port instead of a random free one"""
 
-import argparse, base64, json, mimetypes, os, secrets, socket, sys, threading, time, urllib.request, webbrowser
+import argparse, base64, contextlib, html, json, mimetypes, os, pathlib, secrets, socket, sys, threading, time, urllib.request, webbrowser
 
 APP = "GAC Card Scanner"
 if not getattr(sys, "frozen", False):
@@ -94,6 +94,46 @@ def _ping_existing(d):
         return urllib.request.urlopen(req, timeout=2).status == 200
     except Exception:
         return False
+
+
+def _watch_start(app):
+    """-> a list that gets the error if the scanner can't start: the server runs in a thread and only logs it."""
+    problem, lifespan = [], app.router.lifespan_context
+
+    @contextlib.asynccontextmanager
+    async def watched(a):
+        try:
+            async with lifespan(a) as state:
+                yield state
+        except Exception as e:
+            problem.append(e)
+            raise
+
+    app.router.lifespan_context = watched
+    return problem
+
+
+def _show_problem(problem, d):
+    """Say in a window why the scanner did not start. It used to wait 30 seconds and open the page of a server that was
+    gone."""
+    why = str(problem[0]) or repr(problem[0]) if problem else "The reason is in the file app.log."
+    page = (
+        '<!doctype html><meta charset="utf-8"><title>GAC Card Scanner</title>'
+        '<body style="font:16px/1.5 system-ui,sans-serif;max-width:38em;margin:2em auto;padding:0 1.5em">'
+        f"<h1>The scanner could not start</h1><p>{html.escape(why)}</p>"
+        f"<p>If you need help, send the file <b>app.log</b> from this folder: {html.escape(d)}</p>"
+    )
+    try:
+        import webview
+
+        webview.create_window(APP, html=page, width=760, height=460, text_select=True)
+        webview.start()
+    except Exception as e:  # no webview runtime: the default browser
+        print("Native window unavailable:", repr(e), flush=True)
+        p = pathlib.Path(d, "start-problem.html")
+        p.write_text(page, encoding="utf-8")
+        webbrowser.open(p.absolute().as_uri())
+    return 3
 
 
 def _dlg(kind):
@@ -284,11 +324,14 @@ def main(argv=None):
         ai_helper.stop()
         return 0
 
+    problem = _watch_start(app)
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
     for _ in range(600):
         if server.started:
             break
+        if not t.is_alive():
+            return _show_problem(problem, d)
         time.sleep(0.05)
     with open(_instance_file(d), "w") as fh:
         json.dump({"port": port, "token": token, "pid": os.getpid()}, fh)

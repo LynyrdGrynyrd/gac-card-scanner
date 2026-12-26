@@ -21,6 +21,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Admin settings, users, audit log:** `test_audit_p1_backend.py` (3), `test_r15ui.py` (2), `test_audit_p0.py` (1), `test_demo.py` (1), `test_dm1.py` (1), `test_r16.py` (1), `test_r17.py` (1), `test_r22.py` (1)
 - **Public demo:** `test_audit_p1_backend.py` (2), `test_demo.py` (2), `test_desktop_v021.py` (1)
 - **Desktop app, launcher, packaging, CI:** `test_audit_p1_backend.py` (4), `test_packaging_files.py` (4), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
+- **Database version, upgrades, a database from a newer app:** `test_schema.py`
 - **Frontend static checks:** `test_desktop_v021.py` (3), `test_frontend_static.py` (2), `test_r8.py` (1)
 - **Speed with thousands of cards (reads and SQL work per request, one shared copy of the cards, event loop, photo limit):** `test_speed.py` (22)
 - **Odd input and trust boundaries (bad characters, slow patterns, size limits, desktop bridge, proxies, audit download, file rights):** `test_input_safety.py` and `tests/e2e/test_v049_export_check.py`

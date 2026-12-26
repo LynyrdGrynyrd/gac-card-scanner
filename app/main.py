@@ -17,6 +17,7 @@ async def _lifespan(_app):
         print("!! " + r["message"], flush=True)
     _reader.STOPPING.clear()  # serving (again): set by the last shutdown if this process served before
     _startup_checks()
+    store.db()  # upgraded before anything uses it; a database from a newer version ends the start here
     _ai_banner()
     _aih.autostart()
     if _demo.enabled():

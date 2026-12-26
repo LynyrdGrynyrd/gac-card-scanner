@@ -33,9 +33,9 @@ def _init_auth(c):
     c.execute("CREATE INDEX IF NOT EXISTS ix_sessions_user ON sessions(user_id)")
     try:
         c.execute("ALTER TABLE sessions ADD COLUMN last_active REAL")  # v0.4.3 #2: server-side idle sign-out
-    except Exception:
-        pass
-    _dedupe_initials(c)
+    except Exception as e:
+        if "duplicate column" not in str(e):
+            raise
 
 
 def db():

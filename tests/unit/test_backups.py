@@ -304,6 +304,22 @@ def test_a_database_that_is_damaged_inside_is_refused(box, tmp_path):
     assert "damaged" in refused(box, bad)
 
 
+def test_a_backup_from_a_newer_scanner_is_refused(box):
+    """It was put in place, and then the scanner refused to start with it."""
+    sql(box.db, "PRAGMA user_version=99")
+    p = box.make()
+    sql(box.db, "PRAGMA user_version=0")
+    assert "newer version" in refused(box, p)
+
+
+def test_restore_says_which_photos_were_still_waiting(box):
+    p = box.make()
+    assert "waiting" not in restore.restore_backup(p, box.data)["message"]
+    for f in ("a.bin", "a.json", "b.pdf", "b.json", "b.reading"):
+        box.put("inbox/" + f, "x")
+    assert "2 photos or PDFs that were still waiting" in restore.restore_backup(p, box.data)["message"]
+
+
 @pytest.mark.parametrize(
     "name", ["data/../evil.txt", "data//etc/evil", "/evil.txt", "evil.txt", "data/a/../../evil", "data/a\\evil"]
 )

@@ -66,6 +66,7 @@ def _hard_delete(cid, user):
     c = store.get(cid)
     if not c:
         raise HTTPException(404, "Card not found")
+    store.drop_safety_copy()  # it holds the card too; first, so that nothing is reported as deleted if this fails
     m = U.meta(cid)
     photos = [c.get("image"), m.get("back_image")]
     if os.path.isdir(U.CORR):
@@ -399,6 +400,7 @@ def purge(now=None, who="retention"):
     """Delete card photos older than image_retention_days and stored export files older than export_retention_days.
     Card text (the contact details) stays, so approved contacts and the audit trail survive."""
     now = now or time.time()
+    store.tidy_safety_copy(now - 30 * 86400)  # also with automatic deletion off: nobody knows this file is there
     res = {"images": 0, "exports": 0}
     if auth.get_setting("retention_enabled") != "1":
         return res
