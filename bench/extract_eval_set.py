@@ -3,7 +3,7 @@
 Reads the app's database READ-ONLY (it never changes cards, history or settings). For every approved card whose photo is still
 kept, the approved fields become the expected answer ("ground truth") and the photo is copied next to a gt.json in the same
 format bench/eval_bench.py reads. Unlike the app's built-in capture (Admin > Settings > "Keep corrected cards as test
-examples", app/ui.py save_correction), this works on cards approved before that setting was on, and it also keeps cards that
+examples", app/undoing.py save_correction), this works on cards approved before that setting was on, and it also keeps cards that
 were approved UNCHANGED: without them the set holds only the parser's failures and every accuracy number is biased low.
 
 Usage (with the app stopped or running; reads only):
@@ -30,14 +30,14 @@ from collections import Counter, defaultdict
 from statistics import median
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-# = app/ui.py GT_KEYS
+# = app/undoing.py GT_KEYS
 GT_KEYS = ("first_name", "last_name", "title", "company", "department", "emails", "phones", "website", "address")
 CONF_KEY = {"first_name": "name", "last_name": "name"}  # the parser keeps one confidence for both name parts
 LOW = 0.6  # the review screen's "needs attention" threshold (bench/eval_bench.py calibration uses the same)
 
 
 def default_out(data_dir):
-    """The app's correction-examples folder for this data folder (app/ui.py CORR), so retention covers the copies."""
+    """The app's correction-examples folder for this data folder (app/undoing.py CORR), so retention covers the copies."""
     if os.environ.get("CORRECTIONS_DIR"):
         return os.environ["CORRECTIONS_DIR"]
     if os.path.normcase(os.path.abspath(data_dir)) == os.path.normcase(os.path.join(ROOT, "data")):
@@ -81,7 +81,7 @@ def copy_name(cid, sha):
 
 
 def gt_entry(f):
-    """Approved fields -> one eval_bench ground-truth record (same shape as app/ui.py save_correction)."""
+    """Approved fields -> one eval_bench ground-truth record (same shape as app/undoing.py save_correction)."""
     g = {k: f.get(k) or ([] if k in ("emails", "phones") else "") for k in GT_KEYS}
     g["phones"] = [
         {"type": p.get("type", "work"), "number": p.get("number", "")}

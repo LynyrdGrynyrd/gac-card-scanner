@@ -757,7 +757,7 @@ def line(env, monkeypatch):
 
     ui = env["ui"]
     clock = [time.time()]
-    monkeypatch.setattr(ui, "time", SimpleNamespace(**(vars(time) | {"time": lambda: clock[0]})))
+    monkeypatch.setattr("app.ai_check.time", SimpleNamespace(**(vars(time) | {"time": lambda: clock[0]})))
     monkeypatch.setattr(ui, "AI_Q", queue.PriorityQueue())
     monkeypatch.setattr(ui, "AI_WAIT", {})
     monkeypatch.setattr(ui, "AI_TIMES", [])
