@@ -200,3 +200,27 @@ def test_dependabot_splits_python_updates_and_leaves_the_held_ones_alone():
     for n in ("pydantic", "pydantic-core", "schemathesis", "jsonschema-rs", "graphql-core", "pyee"):
         assert n in ignored and ignored[n] is None, n
     assert pip["versioning-strategy"] == "increase-if-necessary"  # the ranges in requirements.txt stay as written
+
+
+def test_the_certificate_for_phones_is_accepted(tmp_path, capsys):
+    """2026-12: app/make_cert.py is all the app uses `cryptography` for, and nothing ran it, so a new major version could
+    have broken the office Wi-Fi mode unseen. A client that trusts the certificate connects by name and by address."""
+    import ssl
+    from app import make_cert
+
+    make_cert.main(str(tmp_path))
+    cert = str(tmp_path / "cert.pem")
+    server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.load_cert_chain(cert, str(tmp_path / "key.pem"))
+    client = ssl.create_default_context(cafile=cert)
+    for host in ("localhost", "127.0.0.1"):
+        a, b = ssl.MemoryBIO(), ssl.MemoryBIO()
+        ends = [client.wrap_bio(a, b, server_hostname=host), server.wrap_bio(b, a, server_side=True)]
+        for _ in range(10):
+            for end in list(ends):
+                try:
+                    end.do_handshake()
+                    ends.remove(end)
+                except ssl.SSLWantReadError:
+                    pass
+        assert not ends, host

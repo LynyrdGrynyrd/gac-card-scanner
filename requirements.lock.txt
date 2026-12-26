@@ -12,7 +12,7 @@ anyio==4.16.0             # via fastapi, starlette
 cffi==2.1.1 ; platform_python_implementation != 'PyPy'  # via cryptography
 click==8.5.1              # via uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'  # via qrcode
-cryptography==50.0.2      # via -r requirements.txt
+cryptography==51.0.1      # via -r requirements.txt
 et-xmlfile==2.0.0         # via openpyxl
 fastapi==0.168.4          # via -r requirements.txt
 flatbuffers==26.12.11     # via onnxruntime
