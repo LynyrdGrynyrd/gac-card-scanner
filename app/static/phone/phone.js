@@ -244,11 +244,37 @@ function render() {
   $("#count").textContent = sent.length;
   $("#list").innerHTML = sent
     .map(
-      s =>
-        `<li><span>Card ${s.n}${s.back ? " (front + back)" : ""}</span><span>${WORDS[s.state] || s.state}</span></li>`,
+      (s, i) =>
+        `<li><span>Card ${s.n}${s.back ? " (front + back)" : ""}</span><span>${WORDS[s.state] || s.state}${s.canRetry ? ` <button type="button" class="again" data-i="${i}">Try again</button>` : ""}</span></li>`,
     )
     .join("");
 }
+// a photo that couldn't be read: this page no longer has it, the computer keeps it for a day and reads it again
+$("#list").onclick = async e => {
+  const s = sent[e.target.dataset.i];
+  if (!s) return;
+  e.target.disabled = true; // the list is drawn anew below
+  try {
+    const r = await fetch(`/m/api/jobs/${s.id}/retry`, {
+      method: "POST",
+      headers: {"X-CSRF-Token": csrf()},
+      credentials: "same-origin",
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      location.href = "/m";
+      return;
+    }
+    if (!r.ok) throw new Error(j.error || `That didn't work (${r.status}).`);
+    s.state = "queued";
+    s.canRetry = false;
+    msg("");
+  } catch (x) {
+    msg(x.message, true);
+  }
+  render();
+  poll();
+};
 let pT = null;
 async function poll() {
   clearTimeout(pT);
@@ -258,7 +284,7 @@ async function poll() {
     const j = await r.json();
     for (const x of j.jobs) {
       const s = sent.find(y => y.id === x.id);
-      if (s) s.state = x.state;
+      if (s) Object.assign(s, {state: x.state, canRetry: !!x.can_retry});
     }
     // round 20: a PDF's cards appear one line each as its pages are read (the PDF line goes once it is read)
     for (const x of j.jobs)

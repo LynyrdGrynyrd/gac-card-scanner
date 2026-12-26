@@ -22,6 +22,7 @@ Each person should use their own login and their own browser (or browser profile
 | What | How long |
 |---|---|
 | Card photos (and small cached thumbnails of them in `data/thumbs`, used by the review queue) | Deleted automatically after **30 days** (admins can change this); thumbnails are deleted together with the photo |
+| A photo or PDF that couldn't be read | Kept **1 day** so it can be tried again without sending it again, then deleted (whatever the setting above is) |
 | Copies of exported files kept for re-download | Deleted after **30 days** |
 | "Undo" copies of card details | Cleared after **2 days** |
 | Typed contact details | Kept, because they become part of the Chamber's contact records. Old batches can be archived (hidden), or a card can be **deleted permanently** |

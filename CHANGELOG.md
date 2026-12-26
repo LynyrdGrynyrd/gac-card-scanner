@@ -62,6 +62,20 @@
 - When the check before an export fails, the page says so and saves nothing. Before, it showed an empty "Ready to save" box, and Save still exported the cards.
 - If an admin changes the group code, the phone format or the updates switch between the check and Save, the export stops and names the change. The counts on the Export page follow these settings at once.
 
+### Nothing you scanned gets lost when the scanner stops
+- **Closing, restarting or a crash no longer loses photos.** The photo being read goes back in line and is read at the next start, and a PDF goes on with the page it was at. Before, the scanner set that file aside with "This file stopped the scanner", and the rest of a PDF was gone. A file is now set aside only when the scanner stopped three times while reading it.
+- **A photo is never turned into two cards** because the app was closed and opened again, or crashed just after saving a card.
+- Closing the desktop app no longer leaves it reading in the background. If you open it again right away, the new window takes over AI checks, clean-up and backups as soon as the old one is gone. Before, they did not run until the next restart.
+- **"Try again" for a photo or PDF that couldn't be read**, on the Scan page and on the phone. The scanner keeps such a file for one day, so you don't have to find it or take the photo again. After that it is deleted.
+- Cards waiting for the AI double-check keep their place when the app restarts, and cards scanned while the AI is still loading wait for it. Before, they were marked "AI not available" for good.
+- **People take turns.** One person's long PDF no longer keeps everybody else waiting.
+- Cancel stops only the photos that were already on their way. A photo you add right after pressing Cancel is scanned; before, it was dropped without a message for 8 seconds.
+- The photo of a cancelled upload is no longer left in the data folder.
+- **"Delete permanently" also removes the card's own upload when it was not finished yet**, and a copy kept for "Try again". Before, such a photo could be read again and the person came back as a new card.
+- When the scanner's disk is full, the upload says so, and the same photo can be added again once there is room.
+- The upload list and Cancel keep working while the database is busy, for example during a backup.
+- Public demo: the card limit now counts every card in a photo or PDF page.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

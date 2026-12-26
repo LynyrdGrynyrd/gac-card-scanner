@@ -189,7 +189,8 @@ def test_recover_sets_aside_poison_job_and_keeps_owner(env, monkeypatch):
         "sha": "s",
         "who": "QS",
     }
-    _inbox_job(ui, "a20000000001", base, reading=True)  # was being read when the server died
+    # was being read each time the server died (one crash is not the photo's fault: test_queue_server.py)
+    _inbox_job(ui, "a20000000001", base | {"tries": ui.MAX_CRASHES - 1}, reading=True)
     _inbox_job(ui, "a20000000002", base)  # still waiting: re-queued, owner kept
     _inbox_job(
         ui,
@@ -209,14 +210,16 @@ def test_recover_sets_aside_poison_job_and_keeps_owner(env, monkeypatch):
     ui.recover()
     assert "a20000000001" not in ran and "a20000000002" in ran and "a20000000003" in ran
     assert ui.JOBS["a20000000002"]["who"] == "QS" and ui.JOBS["a20000000003"]["who"] == "QS"
-    assert not os.path.exists(os.path.join(ui.INBOX, "a20000000001.bin"))
+    assert not os.path.exists(
+        os.path.join(ui.INBOX, "a20000000001.json")
+    )  # the photo itself is kept a day for 'Try again'
     rec = json.load(open(os.path.join(ui.DONE, "a20000000001.json")))
     assert rec["state"] == "error" and "set aside" in rec["error"]
     st = env["rev"].get("/api/jobs?ids=a20000000001").json()["jobs"][0]
     assert st["state"] == "error"
     # skeptic M1: someone else can't cancel a recovered job any more
     assert env["rev"].post("/api/jobs/cancel", json={"ids": ["a20000000002"]}).json()["cancelled"] == 0
-    for j in ("a20000000002", "a20000000003"):
+    for j in ("a20000000001", "a20000000002", "a20000000003"):
         ui.JOBS.pop(j, None)
         ui._inbox_clear(j)
 

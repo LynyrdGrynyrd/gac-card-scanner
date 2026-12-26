@@ -10,17 +10,20 @@ from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, re
 async def _lifespan(_app):
     # Everything with side effects runs here, when uvicorn SERVES the app, never on import (round 6; audit 2026-10 P2: the
     # AI-helper autostart and the public demo's wipe + re-seed used to run at import too, e.g. in any script importing app.main)
+    _reader.STOPPING.clear()  # serving (again): set by the last shutdown if this process served before
     _startup_checks()
     _ai_banner()
     _aih.autostart()
     if _demo.enabled():
         _demo.start()
     _ui.na_sweep()  # v0.4.8 #6: old 'Needs admin' flags with nothing left to confirm come off
-    _ui.start_workers()
+    if not _ui.start_workers():
+        _ui.workers_when_free()
     _updates.check_in_background()
     if not any(t.name == "mem-watch" for t in threading.enumerate()):  # once per process, also if serving restarts
         threading.Thread(target=_mem_watch, daemon=True, name="mem-watch").start()
     yield
+    _ui.stop_reading()  # uvicorn ends the process right after this, so what is being read goes back in line here
     try:
         _phone.stop_server()  # shutdown: close the phone LAN listener if one is open
     except Exception:
@@ -79,17 +82,16 @@ def _ingest(data: bytes, engine: str, ext=".jpg"):
     # Audit 2026-10 P2: the same ingest as the /ui upload queue (ui.ingest -> ui.scan_limited: QR/vCard + OCR + rules, the
     # vision model NOT run here), so a card added through /api/scan also gets its photo hash, file name and history row
     # (the duplicate-photo check used to miss these cards).
-    import hashlib, json
+    import hashlib
 
-    cid, src = _ui.ingest(
+    return _ui.ingest(
         data,
         None if engine in (None, "", "tesseract", "auto", "standard", "hybrid") else engine,
         ext,
         meta_kw={"sha256": hashlib.sha256(data).hexdigest(), "filename": "api-scan" + ext},
-    )
-    _ui.set_meta(cid, field_sources=json.dumps(src))
-    _ui.log(cid, "API", "scanned", None, "pending", {"file": "api-scan" + ext, "via": "/api/scan"})
-    return cid
+        who="API",
+        detail={"file": "api-scan" + ext, "via": "/api/scan"},
+    )[0]
 
 
 @app.post("/api/scan")

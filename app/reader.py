@@ -8,12 +8,17 @@ process, so memory is returned to the system after every page.
     python -m app.reader photo FILE OUTDIR     -> {"parts": null | [[path, label], ...]}
 Errors meant for the user come back as {"error": "..."} (exit 0)."""
 
-import json, os, re, subprocess, sys, tempfile
+import glob, json, os, re, shutil, subprocess, sys, tempfile, threading, time
 
 MEM_MB = int(os.environ.get("READER_MEM_MB", "1200"))  # address-space cap of one reader child
 TIMEOUT = float(os.environ.get("READER_TIMEOUT", "90"))  # seconds per page / photo
 CALM = "This file couldn't be read safely (it is too large or unusual). Save it as JPG or a smaller PDF and try again."
 RUNNING = {}  # key -> Popen, so Cancel can stop a page that is being rendered
+STOPPING = threading.Event()  # the app is closing (ui.stop_reading): nothing new is read, what is being read is ended
+# how a child ends when it was told to stop from outside (Ctrl+C in the terminal, systemd or the computer shutting down
+# signal every process at once): SIGHUP, SIGINT, SIGTERM; on Windows the console's "control C" status. The app itself only
+# uses kill(), so this never says anything about the file
+TOLD_TO_STOP = (-1, -2, -15, 0xC000013A)
 
 
 class ReaderError(Exception):
@@ -45,7 +50,7 @@ def _limiter(cap_mb):
     return _limit
 
 
-def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None):
+def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None, again=True):
     # audit 2026-10 P1 (C3): the limits are per call; run_ocr used to swap the module globals while other reads ran
     mem_mb = mem_mb or MEM_MB
     timeout = timeout or TIMEOUT
@@ -66,7 +71,10 @@ def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None):
         res_f = os.path.join(td, "result.json")  # the answer comes back in a file (a windowed exe may have no stdout)
         env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", GAC_READER_OUT=res_f)
         kw = (
-            {"preexec_fn": _limiter(mem_mb)}
+            {
+                "preexec_fn": _limiter(mem_mb),
+                "start_new_session": True,
+            }  # Ctrl+C is for the app: it ends its children itself
             if os.name == "posix"
             else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
         )
@@ -80,10 +88,10 @@ def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None):
             text=True,
             **kw,
         )
-        if key:
-            RUNNING[key] = p
-        import threading, time
-
+        slot = key or id(p)
+        RUNNING[slot] = p
+        if STOPPING.is_set():  # stop_all() may have looked at RUNNING just before this child was in it
+            p.kill()
         killed = []
 
         def watch():  # memory only; the time budget is enforced by communicate(timeout=...) below
@@ -115,10 +123,15 @@ def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None):
                     pass
                 so, se = p.communicate()
         finally:
-            if key:
-                RUNNING.pop(key, None)
+            RUNNING.pop(slot, None)
+        if STOPPING.is_set() and p.returncode != 0:
+            raise ReaderError("The scanner is closing.")  # nothing is wrong with the file: it is read at the next start
         if killed:
             raise ReaderError(CALM)
+        if again and p.returncode in TOLD_TO_STOP:
+            # the child was gone before the app itself got to closing: read once more. If the app is closing, that read is
+            # ended by stop_all() and the file goes back in line; the file used to be reported as unreadable
+            return _call(args, data, key, mem_mb, timeout, profile, again=False)
         if p.returncode != 0:
             if p.returncode == -9 and key and key in CANCELLED:
                 raise ReaderError("Cancelled.")
@@ -250,8 +263,6 @@ _PS_LAST = {}
 
 
 def _rss_ps(pid):
-    import time
-
     t, v = _PS_LAST.get(pid, (0, 0))
     if time.time() - t < 0.5:
         return v  # ps costs a process start: at most twice a second
@@ -332,6 +343,28 @@ def stop(key):
         try:
             p.kill()
         except Exception:
+            pass
+
+
+def stop_all():
+    """The app is closing: end every reader child now, so closing takes a moment, not the rest of the reading line."""
+    STOPPING.set()
+    for p in list(RUNNING.values()):
+        if p.poll() is None:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+
+def prune_temp(max_age=3600):
+    """A scanner that was killed while reading (power cut, crash) leaves the child's working folder behind, with the card
+    photo in it. Older than an hour = no read is still using it."""
+    for d in glob.glob(os.path.join(tempfile.gettempdir(), "gac-read-*")):
+        try:
+            if time.time() - os.path.getmtime(d) > max_age:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
             pass
 
 

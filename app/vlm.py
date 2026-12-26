@@ -86,6 +86,15 @@ def available(timeout=1.5):
         return False
 
 
+def loading(timeout=1.0):
+    """The model server is there but not ready: llama-server answers /health with 503 while it loads the model."""
+    try:
+        urllib.request.urlopen(URL + "/health", timeout=timeout).close()
+    except Exception as e:
+        return getattr(e, "code", None) == 503
+    return False
+
+
 MAX_SIDE = int(os.getenv("VLM_MAX_SIDE", "896"))  # longest image side sent; Qwen3-VL ~ (w/32)*(h/32) image tokens
 MAX_TOKENS = int(os.getenv("VLM_MAX_TOKENS", "400"))
 OCR_CHARS = int(os.getenv("VLM_OCR_CHARS", "1500"))

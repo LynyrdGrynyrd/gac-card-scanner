@@ -220,7 +220,7 @@ def main(argv=None):
     from fastapi import Request
     from fastapi.responses import JSONResponse
     from app.main import app  # imported after setup_env so the data dir applies
-    from app import ai_helper
+    from app import ai_helper, reader
 
     api = Api(url, d)
 
@@ -251,6 +251,9 @@ def main(argv=None):
     print(f"{APP}: serving {url} (data: {d})", flush=True)
 
     def stop_all():
+        # first of all: photos still in line stay in the inbox for the next start. Python waits for its worker threads before
+        # it ends, so without this the closed app went on reading its whole line (holding the data folder) in the background
+        reader.stop_all()
         server.should_exit = True
         try:
             ai_helper.stop()
