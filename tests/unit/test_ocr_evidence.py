@@ -88,7 +88,8 @@ def test_disputed_readings_never_replace_vcard(monkeypatch):
     )
     monkeypatch.setattr(qr, "decode", lambda data: ["BEGIN:VCARD\nFN:Maria Delgado\nEMAIL:qr@example.net\nEND:VCARD"])
     f = pipeline.scan(b"test", use_vlm=False)["fields"]
-    assert f["emails"] == ["qr@example.net"] and "email_evidence" not in f
+    # 2026-12: the printed email stays behind the one from the code (it used to vanish); the disputed reading is not used
+    assert f["emails"] == ["qr@example.net", "maria@example.org"] and "email_evidence" not in f
 
 
 def test_complete_gate_counts_unknown_names(tmp_path, monkeypatch):

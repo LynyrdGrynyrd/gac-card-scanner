@@ -74,7 +74,7 @@ def test_readers_that_agree_mark_nothing(scan):
         ("name", lines({"Courtney Joseph": "Cowrtney Joseph"}), lines({"Courtney Joseph": "Cowrtney Joseph"})),
         # the second reader saw nothing on the name line at all
         ("name", lines({"Courtney Joseph": "Courtney Ph"}, {"Courtney Joseph": ""}), None),
-        ("website", lines({"www.northfield.example.com": "www.northfie1d.example.com"}), None),
+        ("website", lines({"www.northfield.example.com": "www.north.example.com"}), None),
         ("company", lines({"Northfield Polymers Inc.": "Northfeld Polymers Inc."}), None),
         # a word that lost its first letter is not "on the line"
         ("company", lines({"Northfield Polymers Inc.": "orthfield Polymers Inc."}), None),
@@ -297,15 +297,15 @@ def test_ai_disagreement_never_lowers_a_qr_value(scan):
 
 
 def test_ai_disagreement_survives_the_clean_up(scan):
-    """The website is misread, and the clean-up after the merge copies its domain into the email. Both then "agree" with each
-    other, but not with the AI, which read both right."""
+    """The website is misread. The clean-up after the merge compares it with the email's domain; whatever it makes of the two,
+    the AI read the website differently, so it stays marked."""
     swap = {
         "cjoseph@northfield.example.com": "cjoseph@northfield.com",
         "www.northfield.example.com": "www.northfeld.com",
     }
     ai = AI | {"emails": ["cjoseph@northfield.com"], "website": "www.northfield.com"}
     f = scan(lines(swap, swap), vlm=ai)
-    assert (f["emails"], f["website"]) == (["cjoseph@northfeld.com"], "www.northfeld.com")
+    assert (f["emails"], f["website"]) == (["cjoseph@northfield.com"], "www.northfeld.com")
     assert f["confidence"]["emails"] <= 0.5 and f["confidence"]["website"] <= 0.5
     assert set(ui.low_fields(f)) == {"emails", "website"} <= set(f["needs_review"])
 

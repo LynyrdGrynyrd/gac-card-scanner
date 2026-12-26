@@ -2,8 +2,9 @@
 Signals: regex/phonenumbers, first-name lexicon (gender_guesser, ~40k names), email<->name and domain<->company
 cross-checks, title lexicon, address grammar (US + common intl), layout meta (header band, font size, column)."""
 
-import re, phonenumbers
+import re, unicodedata, phonenumbers
 from difflib import SequenceMatcher
+from .mctrade_export import EXT
 
 try:  # required (requirements.txt). Without it first/last-name ordering is weaker, so say so loudly instead of silently differing.
     import gender_guesser.detector as _gg
@@ -50,6 +51,11 @@ NEW_TLD = r"(?:" + "|".join(sorted(NEW_TLDS, key=len, reverse=True)) + ")"
 URL = re.compile(
     rf"\b(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:{TLD}|{NEW_TLD})(?:\.[a-z]{{2}})?(?:/[^\s]*)?(?![\w@])",
     re.I,
+)
+# 2026-12: any ending after a written www. or http ('www.hillco.jobs'). An ending that is not on the lists above can be a
+# misread one, so the website is then marked for a check instead of being left out.
+URL_ANY = re.compile(
+    r"\b(?:https?://(?:www\.)?|www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,18}\b(?:/[^\s]*)?(?![\w@])", re.I
 )
 SOCIAL = re.compile(
     r"(?:linkedin\.com/(?:in|company)/[\w-]+|(?:twitter|x)\.com/\w+|instagram\.com/[\w.]+|facebook\.com/[\w.]+|myspace\.com/[\w.]+|(?:twitter|instagram|ig|x)\s*:\s*@\w+|(?<![\w.])@[A-Za-z_]\w{2,}(?![\w.]*\.[a-z]))",
@@ -156,7 +162,7 @@ INLINE_ADDR_LABEL = re.compile(
     r"^((?:mailing|mail|postal|visitors?(?: and deliveries)?|deliver(?:y|ies)|shipping|physical|street|location|headquarters|hq|office|address|postanschrift|hausanschrift|anschrift)(?:\s+address)?)\s*:\s*(\S.*)$",
     re.I,
 )
-TITLE_WORDS = r"president|ceo|cfo|coo|cto|cio|cmo|owner|owners|founder|co-founder|director|directeur|directora?|manager|vp|svp|evp|vice|officer|partner|chair|chairman|chairwoman|coordinator|specialist|engineer|consultant|analyst|associate|executive|realtor|attorney|lawyer|counsel|agent|advisor|adviser|sales|marketing|lead|head|principal|supervisor|administrator|representative|secretary|journalist|author|writer|editor|photographer|designer|artist|coach|scout|technologist|developer|programmer|architect|accountant|cpa|broker|producer|professor|dean|instructor|teacher|nurse|physician|doctor|dentist|therapist|pastor|treasurer|member|candidate|senator|congressman|mayor|commissioner|trustee|recruiter|recruitment|admissions|strategist|planner|assistant|intern|clerk|technician|mechanic|chef|baker|stylist|trainer|organizer|ambassador|attaché|attache|manager,|gm|md|principal|superintendent|controller|comptroller|auditor|underwriter|banker|lender|officer|liaison|navigator|curator|librarian|registrar|counselor"
+TITLE_WORDS = r"president|ceo|cfo|coo|cto|cio|cmo|owner|owners|founder|co-founder|director|directeur|directora?|manager|vp|svp|evp|vice|officer|partner|chair|chairman|chairwoman|coordinator|specialist|engineer|consultant|analyst|associate|executive|realtor|attorney|lawyer|counsel|agent|advisor|adviser|sales|marketing|lead|head|principal|supervisor|administrator|representative|secretary|journalist|author|writer|editor|photographer|designer|artist|coach|scout|technologist|developer|programmer|architect|accountant|cpa|broker|producer|professor|dean|instructor|teacher|nurse|physician|doctor|dentist|therapist|pastor|treasurer|member|candidate|senator|congressman|mayor|commissioner|trustee|recruiter|recruitment|admissions|strategist|planner|assistant|intern|clerk|technician|mechanic|chef|baker|stylist|trainer|organizer|ambassador|attaché|attache|manager,|gm|md|principal|superintendent|controller|comptroller|auditor|underwriter|banker|lender|officer|liaison|navigator|curator|librarian|registrar|counselor|notary|appraiser|inspector|electrician|plumber|paralegal"
 TITLE = re.compile(rf"\b({TITLE_WORDS})\b", re.I)
 COMPANY = re.compile(
     r"\b(inc|incorporated|llc|l\.l\.c|llp|ltd|limited|corp|corporation|co\.|company|group|bank|hospital|university|college|associates|partners|solutions|services|industries|chamber|foundation|clinic|law|consulting|systems|tire|rubber|realty|insurance|construction|labs?|gmbh|ag|s\.a\.|sa|plc|pty|enterprises|entertainment|designs?|studios?|media|trading|computer|computers|games|restaurant|cafe|center|centre|galeria|gallery|embassy|agency|institute|team|club|association|society|council|network|holdings|capital|financial|partners|technologies|technology|tech|electronics|motors|works|werke|aktiengesellschaft|foods|market|press|publishing|records|radio|realty|properties|homes|builders|dental|medical|health|healthcare|pharmacy|church|ministries|school|academy|museum|hotel|inn|resort|salon|spa|fitness|logistics|transport|manufacturing|supply|supplies|wikimedia|wikipedia)\b",
@@ -167,11 +173,61 @@ DEPT = re.compile(
     re.I,
 )
 DEPT_HEAD = re.compile(r"\b(school|college|department|institute|center|centre|division|faculty)$", re.I)
-CRED = r"(?i:MBA|M\.B\.A\.|PhD|Ph\.D\.?|CPA|CFP|Esq\.?|Jr\.?|Sr\.?|III|II|IV|PE|P\.E\.|MD|M\.D\.|RN|SPHR|SHRM-CP|PMP|CFA|JD|J\.D\.|DDS|DO|LCSW|A\.M\.|CFP\S*)"
+# 2026-12: letters printed after a name, written here without dots, hyphens and spaces. After a comma the shape alone decides
+# (_is_cred), so the list only has to know the ones that follow a name without a comma ('Karen Walsh CCIM').
+CREDS = set(
+    "aams abr aca acsw aia aicp aif apr aprn arnp arm asid asla ba bcba bs bsn cae capm cbap ccc cce ccim ccna cdfa cdt cebs "
+    "cecd cfa cfe cfm cfp cfre cgma chfc chst cia cic cima cisa cism cisr cissp cla clu cma cmp cne coa cpa cpcu cplp cpm cpp cpsm "
+    "crc cre crm crna crnp crpc crs csm csp ctp dba dc dds dmd dmin dnp do dpm dpt dvm ea edd edfp eds eit epa esq faap facc "
+    "facep fache facs faia fasla gphr gri ii iii iom iv jd jr lcsw ld ldn leedap leedga licsw lisw lisws llm lmft lmhc lmsw lpc "
+    "lpcc lpccs lpn lsw lutcf ma march mba mcc md mdiv med mfa mha mpa mph mpp ms msed msn msw nccpa ncarb ncidq np od otr otrl "
+    "pa pac pcc pe pg pharmd phd phr pls pmp psyd pt ra rcdd rd rdh rdn ricp rls rn rph rpa scp shrmcp shrmscp sior slp sphr sr "
+    "sres thd vmd".split()
+)
+# also letters after a name when written like a word ('Phd', 'Esq'); the others need capitals or dots
+CREDS_ANYCASE = set("cfa cfp cpa dds dmd dvm esq ii iii iv jr mba phd pmp rn sr".split())
+# people are called this too ('Tony Do', 'Anna Ma'): without a comma the rest of the line has to say which it is
+CREDS_OR_NAME = {"ba", "do", "ea", "ma", "march", "md", "ms", "pa", "pe", "ra"}
 
 
-def _drop_creds(s):
-    return re.sub(rf",?\s*\b(?:{CRED})(?=\W|$)\.?\S*", "", s)
+def _letters(s):
+    return re.sub(r"[^a-z]", "", (s or "").lower())
+
+
+def _cred_text(t):
+    """One printed credential, with letters the reader mixes up put right ('AlA' -> 'AIA', 'Esg.' -> 'Esq.')."""
+    t = t.strip(" ,;*()\u00ae")
+    if re.fullmatch(r"(?i)es[g9]\.?", t):
+        t = t[:2] + "q" + t[3:]
+    if _letters(t) not in CREDS and _letters(t.replace("l", "I")) in CREDS:
+        t = t.replace("l", "I")
+    if (
+        len(t) <= 4
+        and "." not in t
+        and not re.search("[A-Z]", t[1:])
+        and _letters(t) in CREDS - {"edd", "eds", "esq", "jr", "med", "phd", "sr", "thd"}
+    ):
+        t = t.upper()
+    return t
+
+
+def _cred_shape(t):
+    """Short, and capitals or dots like letters after a name have: 'IOM', 'CEcD', 'SHRM-SCP', 'M.Ed.', 'OTR/L'."""
+    t = t.strip(",;*()\u00ae")
+    return bool(re.fullmatch(r"[A-Z][A-Za-z.&/-]{1,8}", t)) and bool(
+        re.search(r"[A-Z].*[A-Z]|[A-Za-z]\.[A-Za-z]", t) and not re.match(r"(Mc|Mac|O|D|De|La|Le|Van)[A-Z][a-z]{2}", t)
+    )
+
+
+# 2026-12: words that stand in front of a job title ('Dana Whitman General Manager'); TITLE itself starts at 'Manager'
+TITLE_LEAD = set(
+    "account area art assistant associate branch business certified chief client commercial community creative credit deputy "
+    "development district estate event events executive field finance general global graphic insurance interim it junior lead "
+    "leasing licensed life loan managing master membership mortgage music national office operations plant product production "
+    "program project property public real regional registered relations research residential retail safety senior service shop "
+    "software sr staff state store team territory training wealth web".split()
+)
+JOB_SURNAMES = {"baker", "clerk", "coach", "dean", "head", "mayor", "nurse"}  # 'Tom Baker' is a person
 
 
 PTYPES = [
@@ -184,6 +240,17 @@ OLD_EXCH = re.compile(r"(?:\(\d{3}\)\s*)?\b[A-Z][A-Za-z]{1,9}\s?\d-\d{4}\b")
 GENERIC_PHONE = re.compile(r"(?<![\w/])\+?\(?\d[\d ()./-]{4,}\d(?![\w])")
 
 
+def phone_digits_ok(num):
+    """2026-12: does the number have a possible length? With a '+' 10 to 15 digits; without one it is a US number: 10 digits,
+    or 11 that start with 1 ('(4409555-0174' is a misread, not a phone). A number that starts with 0 is dialled abroad.
+    An extension does not count."""
+    num = re.sub(r"(?i)[\s,;]*\b(?:opt|option|press)\b\.?\s*\d+\s*$", "", EXT.sub("", str(num or "")))
+    d = re.sub(r"\D", "", num)
+    if num.strip().startswith("+"):
+        return len(d) == 11 if d.startswith("1") else 10 <= len(d) <= 15
+    return len(d) == 10 or len(d) == 11 and d[0] == "1" or 10 < len(d) <= 15 and d[0] == "0"
+
+
 def _ptype(s):
     """The phone type whose label pattern appears in s, or None."""
     for k, p in PTYPES:
@@ -193,26 +260,275 @@ def _ptype(s):
 
 
 PARTICLES = {"van", "de", "von", "der", "den", "da", "di", "la", "le", "du", "del", "della", "dos"}
+SAINTS = {"st", "san", "santa", "los", "las", "el", "al"}  # 2026-12: 'St. John', 'San Miguel', 'El Amin'
+PARTICLES |= SAINTS | {"ter", "ten"}
+
+
+def _particle(w):
+    return w.lower().strip(".") in PARTICLES
 
 
 def surname(s):
     """audit 2026-10: the last word plus the particles before it ('van der Meer', 'de la Cruz'), not just 'Meer'."""
     p = (s or "").split()
     k = len(p) - 1
-    while k > 0 and p[k - 1].lower() in PARTICLES:
+    while k > 0 and _particle(p[k - 1]):
         k -= 1
     return " ".join(p[k:]) if p else ""
 
 
 def _first_name(tok):
-    if not _GD or len(tok) < 2:
+    tok = (tok.split() or [""])[0]  # 'Mary Jo': the first half decides
+    if not _GD or len(tok) < 2 or tok.lower() == "the":  # 2026-12: on the list, but 'THE KETTLE' is a shop
         return False
     return _GD.get_gender(tok.capitalize()) != "unknown"
 
 
-def _norm_line(l):
-    import unicodedata
+# 2026-12: second halves of a double first name ('Mary Jo', 'Jo Ann', 'Billy Ray', 'John Paul', 'Juan Carlos')
+DOUBLE_FIRST = set(
+    "ann anna anne antonio beth bob carlos elena ellen grace jane jean jo joe jose kate kay lee lou louise luis lynn lynne mae maria "
+    "marie may pat paul pierre rae ray rose ruth sue".split()
+)
 
+
+def split_person(words, locals_=()):
+    """2026-12: name words -> (first name, last name, sure). The words in between used to be dropped without a mark.
+    A double first name stays together ('Mary Jo Keller'), and both last names are kept when the email shows them ('Maria
+    Garcia Lopez', mgarcialopez@ or mgarcia@). A full word that is still left over is dropped as before, but then the name
+    is not sure, unless the email leaves it out too (john.smith@). locals_: the part before '@' of each email, letters only."""
+    first, last = words[0], surname(" ".join(words[1:]))
+    mid = [w for w in words[1 : len(words) - len(last.split())] if len(w.strip(".")) > 1]
+    f_, l_ = _letters(first), _letters(last)
+    joined = _letters("".join(mid))
+    if not mid or not f_:
+        return first, last, True
+    if len(f_) == 1 and _first_name(mid[0]):
+        return f"{first} {mid[0]}", last, len(mid) == 1  # 'J. David Smith'
+    if _first_name(first.strip(".")) and _first_name(mid[0]):
+        if mid[0].lower() in DOUBLE_FIRST or any(lp.startswith(f_ + _letters(mid[0])) for lp in locals_):
+            return f"{first} {mid[0]}", last, len(mid) == 1
+    two = {f_[0] + joined + l_, joined + l_, joined + l_ + f_[0], f_[0] + joined, joined + f_[0]}
+    if not _first_name(mid[-1]):
+        two |= {f_ + joined + l_, f_ + joined}
+    # a job title is no second last name: dwhitman@ is Whitman's, not 'Whitman Owner'
+    if any(lp in two for lp in locals_) and not TITLE.search(last):
+        return first, f"{' '.join(mid)} {last}", True
+    return first, last, any(lp in (f_ + l_, l_ + f_) for lp in locals_)
+
+
+def _ascii(s):
+    """Letters a-z only, accents taken off: 'Ordóñez' -> 'ordonez' (as an email spells it)."""
+    s = unicodedata.normalize("NFKD", (s or "").replace("ß", "ss"))
+    return re.sub(r"[^a-z]", "", "".join(c for c in s if not unicodedata.combining(c)).lower())
+
+
+def name_by_email(first, last, emails):
+    """What the person's own email says about the printed name -> (last name to use instead or '', name needs a check).
+    The last name is only replaced by a whole pattern (jdoe, john.doe, doej, doe) with a last name a letter or two away from
+    the printed one: a misread. A shortened login (pschneid@), a middle initial (crallen@), an accent or a nickname
+    (steve.miller@) never changes it. The first name is never changed. Both are marked when the email differs by a letter."""
+    f_, l_, fix, check = _ascii(first), _ascii(last), "", False
+    if len(l_) < 2 or not f_:
+        return "", False
+    near = lambda a, b, r=0.75: SequenceMatcher(None, a, b).ratio() >= r
+    plain = re.fullmatch("[a-z]{4,}", last.lower())
+    for e in emails:
+        parts = [x for x in map(_letters, re.split(r"[._-]", e.split("@")[0])) if x]
+        lp = "".join(parts)
+        if not lp:
+            continue
+        # the mailbox without the first name or its initial, at either end
+        xs = [lp[len(q) :] for q in (f_, f_[0]) if lp.startswith(q)]
+        xs += [lp[: -len(q)] for q in (f_, f_[0]) if lp.endswith(q)]
+        if l_ in [*xs, lp] or any(len(x) >= 4 and l_.startswith(x) for x in xs):  # as printed, or a shortened login
+            fix, check = "", False
+            break
+        # the last name is right, so what is left over is the first name: 'Timothv' and timothy.burke@
+        rest = lp[len(l_) :] if lp.startswith(l_) else lp[: -len(l_)] if lp.endswith(l_) else ""
+        if rest and (len(parts) == 1 or l_ in parts):
+            swap = (
+                len(rest) == len(f_) and sum(map(str.__ne__, rest, f_)) == 1
+            )  # 'Mare' and marc.schroeder@: both are names
+            if swap or rest != f_ and near(rest, f_, 0.7) and _first_name(rest) and not _first_name(f_):
+                check = True
+            continue
+        if len(parts) > 1:  # both halves misread: 'Robcrt Burk' and robert.burke@
+            xs += [b for a, b in ((parts[0], parts[-1]), (parts[-1], parts[0])) if near(a, f_, 0.7)]
+        for x in xs + ([lp] if lp[0] == l_[0] else []):
+            if len(lp) == 8 and len(x) < len(l_) and x[-2:] != l_[-2:]:
+                continue  # a login cut at 8 letters: see below. 'whitman' and 'Whitrnan' end the same: not cut
+            off = abs(len(x) - len(l_))
+            # 'giosue.veltroni@' and 'ETRONI': two letters gone is fine when the first name stands apart
+            if (
+                len(x) >= 4
+                and plain
+                and near(l_, x)
+                and (off <= 1 or off == 2 and len(parts) > 1 and near(l_, x, 0.85))
+            ):
+                fix = fix or x.capitalize()
+            elif off == 0 and x != lp:  # an accented or a very short last name with one other letter
+                check = check or near(l_, x) or len(x) < 4 and sum(map(str.__ne__, x, l_)) == 1
+        if lp[0] == f_[0] and len(lp) > 5:
+            mid, cut = lp[2:], lp[1:]
+            if len(mid) == len(l_) and near(l_, mid):  # a middle initial: 'Lvcas' and mrlucas@
+                check = True
+            if len(cut) < len(l_) and cut != l_[: len(cut)] and near(l_[: len(cut)], cut):  # 'Davcnport' and tdavenpo@
+                check = True
+    return fix, check or bool(fix)
+
+
+def _boxes(words):
+    """The usual mailboxes of a name, letters only: mbaker, mark.baker, bakerm, mrbaker, d.vanhorn."""
+    a, *rest = map(_letters, words)
+    ends = {"".join(rest), _letters(surname(" ".join(words[1:])))}
+    return {x for b in ends if a and b for x in (a + b, a[0] + b, b + a[0])}
+
+
+def split_name_line(l, locals_=(), least=2):
+    """2026-12: a printed name line -> (name, letters after it, title, sure). 'Jane Doe, CPA, Partner' -> ('Jane Doe', ['CPA'],
+    'Partner', True). Once `least` name words stand before the first comma the name ends there; without a comma, letters
+    known as credentials are taken off the end. Before, every word that was not on a short list became the last name."""
+    title, sure = [], True
+    # 'Karen Walsh.IOM', 'Lucas.cpa': the comma read as a full stop; 'RussellCPA': not read at all
+    l = re.sub(
+        r"(?<=[A-Za-z]{3})[.;:]\s*(?=([A-Za-z][A-Za-z.-]*))",
+        lambda m: ", " if _letters(m.group(1)) in CREDS or _cred_shape(m.group(1)) else m.group(0),
+        l,
+    )
+    l = re.sub(r"(?<=[a-z]{2})(?=[A-Z]{2,5}$)", " ", l)
+    segs = [x.strip() for x in re.split(r",|\s[|-]\s", l) if x.strip(" .")]
+    if not segs:
+        return l, [], "", True
+    words, creds = segs[0].split(), []
+
+    def in_mail(w):
+        return len(_letters(w)) >= 3 and any(_letters(w) in lp for lp in locals_)
+
+    def van(w):
+        # a word that needs another one behind it; Le is often the whole last name ('Joy Le Owner', 'KIM LE PA')
+        return _particle(w) and _letters(w) != "le"
+
+    # 2026-12: a job title printed beside the name without a comma ('Dana Whitman Owner', 'Dana Whitman General Manager')
+    if _first_name(words[0]) or any(
+        lp in (words[0][:1].lower() + _letters(w), _letters(w) + words[0][:1].lower())
+        for lp in locals_
+        for w in words[1:2]
+    ):
+        k = next(
+            (
+                k
+                for k in range(2, len(words))
+                if TITLE.match(" ".join(words[k:]))
+                and _letters(words[k]) not in CREDS
+                and sum(len(w.strip(".")) > 1 for w in words[:k]) > 1  # 'Mark R. Baker': the last name, no baker
+            ),
+            0,
+        )
+        n = len(words)
+        while n > 2 and _letters(_cred_text(words[n - 1])) in CREDS:
+            n -= 1  # 'Mary Ann Baker CPA': the letters are taken off below
+        if k and (van(words[k - 1]) or k == n - 1 and _boxes(words[:n]) & set(locals_)):
+            k = 0  # 'Tamara Van Coach', or 'Juan Carlos Pastor' with jpastor@: the last name, not a job
+        elif k and k == n - 1 and _letters(words[k]) in JOB_SURNAMES:
+            # 'Mary Ann Baker' is her last name, 'Dana Whitman Coach' is a job. 'Laura Lee Nurse' can be both: llee@ says Lee,
+            # but maryann@ says nothing about 'Mary Ann Baker'
+            double = k == 2 and _letters(words[1]) in DOUBLE_FIRST and _letters(words[0] + words[1])
+            ends = bool((_boxes(words[:k]) - {double}) & set(locals_))
+            k = 0 if _first_name(words[k - 1]) and not ends else k
+            sure = (
+                in_mail(words[k - 1])
+                if k
+                else n == len(words) or _letters(words[1]) in DOUBLE_FIRST and double not in locals_
+            )
+        while k > 2 and _letters(words[k - 1]) in TITLE_LEAD:
+            k -= 1
+        # 'Austin Branch Manager' is a job alone, no Austin Branch
+        if k and _letters(words[1]) not in TITLE_LEAD and not COMPANY.search(" ".join(words[:k])):
+            title, words = [" ".join(words[k:])], words[:k]
+
+    # letters without a comma, last word first
+    while len(words) > least and sum(len(w.strip(".")) > 1 for w in words[:-1]) >= least:
+        t, pair = words[-1], _letters("".join(words[-2:]))
+        if (
+            len(words) > least + 1
+            and len(_letters(words[-2])) <= 4
+            and pair in CREDS | {"phd"}
+            and _cred_shape(words[-2][:1] + "." + t)
+        ):
+            creds.insert(0, " ".join(words[-2:]))  # 'M. Ed.', 'LEED AP'
+            words = words[:-2]
+            continue
+        # capitals only tell letters from a name when the last name is not printed in capitals too ('Ana GARCIA LOPEZ')
+        k, mixed = _letters(_cred_text(t)), not all(w.isupper() for w in words[least - 1 : -1])
+        known = k in CREDS and (_cred_shape(t) or k in CREDS_ANYCASE)
+        # the email decides first: jma@ is Anna Ma's, kwalsh@ is Karen Walsh's
+        if any(lp in (_letters(words[0]) + k, words[0][0].lower() + k, k + words[0][0].lower()) for lp in locals_):
+            break
+        # kscott@ ends at 'Scott', so what follows is no last name; maryann@ says nothing about 'Mary Ann COLE'
+        double = len(words) == 3 and _letters(words[1]) in DOUBLE_FIRST and _letters(words[0] + words[1])
+        ends = not known and len(k) <= 4 and bool((_boxes(words[:-1]) - {double}) & set(locals_))
+        if known and k not in CREDS_OR_NAME:
+            pass
+        elif van(words[-2]) and _boxes(words) & set(locals_):
+            break  # 'MINH VAN DO' with mvando@
+        elif ends and _cred_shape(t) and (mixed or len(k) > 2 and not re.search("[aeiouy]", k)):
+            sure = sure and mixed  # 'KAREN SCOTT CMRP'
+        elif not _cred_shape(t) or not (mixed or in_mail(words[-2]) or known and k in {"md", "pa", "pe"}):
+            sure = sure and not known and not ends
+            break
+        elif not known and (
+            in_mail(t)
+            or _particle(words[-2])
+            or (len(k) > 4 or len(k) == 4 and bool(re.search("[aeiou]", k)))
+            + _first_name(words[-2])
+            + (not mixed or not in_mail(words[-2]))
+            >= 2
+        ):
+            # 'KAREN SCOTT CAMS' or a last name such as 'RUIZ': a person has to look
+            sure = sure and not (ends or mixed and double in locals_)
+            break  # 'MARY BETH KELLER', 'PETER VAN DYKE', 'Robert James KIM': a last name in capitals
+        elif not in_mail(words[-2]) or not known and not mixed or double in locals_:
+            sure = False
+        creds.insert(0, _cred_text(t))
+        words.pop()
+    name = " ".join(words)
+    if len([w for w in words if len(w.strip(".")) > 1]) < least:
+        return l, [], "", True  # one word before the comma: 'Smith, John', or a list of names
+    for seg in segs[1:]:
+        w = seg.split()
+        if re.search(r"\d", seg):
+            continue  # 'Owner, License #4521'
+        if _letters(seg) in CREDS:
+            creds.append(_cred_text(seg))
+            continue
+        while w and not title and (_letters(_cred_text(w[0])) in CREDS or _cred_shape(w[0]) and not TITLE.search(seg)):
+            creds.append(_cred_text(w.pop(0)))
+        seg = " ".join(w)
+        if not seg:
+            continue
+        if TITLE.search(seg) or title:
+            title.append(seg)
+        elif len(w) == 1 and len(_letters(seg)) <= 4:
+            creds.append(_cred_text(seg))  # 'Esg.', 'Ph': misread or unknown letters
+        else:
+            sure = False  # a place, a company, a second name: not part of this name
+    # 'Maio Thomas, Esg': one letter on this line was misread for certain, and the first name is not a known one either
+    if any(re.fullmatch(r"(?i)es[g9]\.?", x.strip(" .")) for x in l.split()) and not _first_name(words[0]):
+        sure = False
+    return name, creds, ", ".join(title), sure
+
+
+def _person_despite_title(name):
+    """'Tom Baker', 'Mark R. Baker' and 'Mary Ann Baker' are people although 'baker' is a job."""
+    w = name.split()
+    return (
+        len(w) > 1
+        and w[-1].lower() in JOB_SURNAMES
+        and all(_first_name(x) or k and len(_letters(x)) == 1 for k, x in enumerate(w[:-1]))
+    )
+
+
+def _norm_line(l):
     l = unicodedata.normalize("NFKC", l)
     if sum(ord(c) < 0x250 for c in l) >= 0.6 * max(len(l), 1):
         l = "".join(c for c in l if ord(c) < 0x2000)
@@ -221,9 +537,17 @@ def _norm_line(l):
     l = re.sub(r"(,\s*)0([A-Z])(?=\s*\d{5})", r"\1O\2", l)  # ",0H44106" -> ",OH44106"
     l = re.sub(r"\b([A-Z]{2})(\d{5})\b", r"\1 \2", l)  # "OH44106" -> "OH 44106"
     l = re.sub(r"^(\d{2,5})[lI](?=\s)", r"\g<1>1", l)  # "291l Cedar" -> "2911 Cedar"
-    m = re.match(r"^(\d[\dOoIl|]{1,5})(?=\s)", l)  # OSS re-check 2026-10-15: "25o8 Jonathan Terrace Ave" lost the
+    if not COMPANY.search(l) or re.search(rf"\b(?:{STREET_WORDS})\b", l, re.I):  # '5S Solutions LLC' is a firm
+        l = re.sub(r"^(\d{1,6})(?=[NSEW](?:\b|[A-Z][a-z]))", r"\1 ", l)  # "410W Market St" -> "410 W Market St"
+        l = re.sub(r"^(\d{1,6} [NSEW])(?=[A-Z][a-z])", r"\1 ", l)  # "410 WMarket St"
+    l = re.sub(r"\b(P\.?\s?[O0]\.?\s?Box)(?=\d)", r"\1 ", l, flags=re.I)  # "PO Box8820"
+    l = re.sub(r"(?<=[A-Za-z] )(\d+) [Il|] (?=[A-Z][A-Za-z]+,? (?!St))", r"\1, ", l)  # "PO Box 6950 I Stow, OH 44224"
+    m = re.match(
+        r"^(\d[\dOoIl|ig]{1,5})(?=\s|[A-Z][a-z])", l
+    )  # OSS re-check 2026-10-15: "25o8 Jonathan Terrace Ave" lost the
     if m and not m.group(1).isdigit():  # whole street line; fixed only when the result reads as a street
-        fx = m.group(1).translate(str.maketrans("OoIl|", "00111")) + l[m.end() :]
+        # 2026-12: also i / g ("4i0 W Market St", "401gFoster Mall Ave") and a number glued to the street
+        fx = m.group(1).translate(str.maketrans("OoIl|ig", "0011119")) + " " + l[m.end() :].lstrip()
         if STREET.search(fx) and not STREET.search(l):
             l = fx
     l = re.sub(r"\bP\.?\s?0\.?\s*(?=Box\b)", "P.O. ", l, flags=re.I)  # "P.0. Box" (zero for O) -> "P.O. Box"
@@ -235,6 +559,7 @@ def _norm_line(l):
         )
     l = re.sub(r"(https?)\s*:\s*/\s*/\s*", r"\1://", l, flags=re.I)
     l = re.sub(r"\s*@\s*", "@", l)
+    l = re.sub(r"(?<![\w.@/])[1Il](?=www\.)", "", l, flags=re.I)  # 'lwww.acme.com': a '|' in front of the website
     if "@" in l or re.search(r"\bwww\s*\.|https?:|\.\s?(com|org|net|edu)\b", l, re.I):
         l = re.sub(r"(?<=\w)\s*\.\s+(?=\w)|(?<=\w)\s+\.\s*(?=\w)", ".", l)
         l = re.sub(r"\b(e-?mail|email|web|www)\s*:\s*", lambda m: m.group(0).strip() + " ", l, flags=re.I)
@@ -316,8 +641,16 @@ def fix_phone_lookalikes(ln):
     return _LOOK.sub(f, ln)
 
 
+PHONE_LABEL = re.compile(r"(?:tele)?phone|tel|fax|facsimile|cell(?:ular)?|mobile|office|direct|work|home", re.I)
+
+
 def _phones(lines, used):
     out, seen = [], set()
+    # 2026-12: 'Fax' on a line of its own names the number on the next line, when every such label has a number right below it
+    alone = [i for i, l in enumerate(lines) if PHONE_LABEL.fullmatch(l.strip(" :.")) and i not in used]
+    above = {}
+    if all(re.match(r"\+?\(?\d[\d ()./-]{8,}", "".join(lines[i + 1 : i + 2])) for i in alone):
+        above = {i + 1: _ptype(lines[i].lower()) for i in alone}
     lines = [ln if "@" in ln or re.search(r"www|https?:", ln, re.I) else fix_phone_lookalikes(ln) for ln in lines]
 
     def add(i, num, start, end, ln):
@@ -335,7 +668,7 @@ def _phones(lines, used):
             after = lab.rsplit("/", 1)[1]
             lab = after if cut and re.search(r"[a-z]", after) else lab.split("/")[0]
         t = _ptype(lab) or _ptype(ln[end : end + 12].lower())
-        out.append({"type": t or "work", "number": num.strip(), "valid": len(d) >= 10})
+        out.append({"type": t or above.get(i) or "work", "number": num.strip(), "valid": phone_digits_ok(num)})
         used.add(i)
 
     for i, ln in enumerate(lines):
@@ -389,13 +722,40 @@ def _phones(lines, used):
     return out
 
 
+_ITEM = r"(?:\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}|\S{1,80}@\S+|www\.\S+|https?:\S+)"
+_AFTER = r"(?=(?:[A-Za-z]{1,9}[:.]?\s*)?(?:\+?1?[ .-]?\(?\d{3}\)?[ .-]\d{3}|\S{1,80}@|www\.))"
+
+
+def split_items(l):
+    """2026-12: 'O 330.555.0101 | C 330.555.0102 | ann@acme.com' -> one piece per item. A line with a phone, email or website
+    is cut at '|' and bullets, also when they are glued to the text, and at a lone 1 / I / l between two such items (that is
+    how the '|' is often read). Any other line stays whole."""
+    if not re.search(_ITEM, l) and not US_ZIP.search(l):
+        return [l]
+    l = re.sub(rf"({_ITEM})\s+[1Il]\s+{_AFTER}", r"\1 | ", l)
+    l = re.sub(r"(\d{3}[ .-]\d{3}[ .-]\d{4})[1Il]\s?(?=[A-Za-z]{1,9}[:.]?\s*\(?\d{3}\)?[ .-]\d{3})", r"\1 | ", l)
+    parts = [x for x in re.split(r"\s*[|\u2022\u00b7]\s*", l) if x.strip()]
+    return parts or [l]
+
+
 def _wordlike(s):
     return all(len(t) >= 3 and re.search(r"[aeiouy]", t, re.I) for t in re.findall(r"[A-Za-z]+", s))
 
 
 def parse(text: str, meta=None) -> dict:
-    raw = [_norm_line(l) for l in text.splitlines()]
-    mtop = {_norm_line(m["text"]): m for m in (meta or [])}
+    mtop = {_norm_line(p): m for m in (meta or []) for p in split_items(m["text"])}
+    raw, guessed, zero = [], set(), False
+    for t in text.splitlines():
+        for p in split_items(t):
+            raw.append(_norm_line(p))
+            no = re.match(r"\d+", raw[-1])
+            if no and not re.match(rf"\W*{no.group()}(?!\d)", p):
+                guessed.add(raw[-1])  # a letter in the house number was turned into a digit
+    # 2026-12: 'O330-555-0134' (office) read as '0330-555-0134'. Only next to a US address, and marked: 0917-555-0123 and
+    # 0161-555-0134 are complete numbers in other countries
+    for i, l in enumerate(raw):
+        if re.match(r"0\d{3}([.-])\d{3}\1\d{4}\b", l) and any(US_ZIP.search(x) for x in raw):
+            raw[i], zero = "O " + l[1:], True
     lines, block, info, b = [], [], [], 0
     for l in raw:
         if len(l) <= 1:
@@ -449,7 +809,7 @@ def parse(text: str, meta=None) -> dict:
                 continue
             f["social"].append(s_.strip())
             used.add(i)
-    web_cut = False
+    web_cut = web_odd = False
     for i, l in enumerate(lines):
         lc = SOCIAL.sub("", EMAIL.sub("", l))
         m = URL.search(lc)
@@ -476,9 +836,18 @@ def parse(text: str, meta=None) -> dict:
             web_cut = bool(
                 re.search(r"(?:https?:\s*//\s*|www\.\s*)[a-z0-9-]+\s+$", lc[: m.start()], re.I)
             ) and not re.match(r"(https?://|www\.)", m.group(0), re.I)
+    if not f["website"]:
+        for i, l in enumerate(lines):
+            m = URL_ANY.search(SOCIAL.sub("", EMAIL.sub("", l)))
+            if m:
+                f["website"], web_odd = re.sub(r"/$", "", m.group(0).lower()), True
+                used.add(i)
+                break
     conf["emails"] = 0.95 if f["emails"] else 0
     if not f["website"]:
         conf["website"] = 0
+    elif web_odd:
+        conf["website"] = 0.5
     elif web_cut:
         conf["website"] = 0.45
     else:
@@ -490,6 +859,11 @@ def parse(text: str, meta=None) -> dict:
         conf["phones"] = 0.9
     else:
         conf["phones"] = 0.5
+    alone = {i for i, l in enumerate(lines) if f["phones"] and PHONE_LABEL.fullmatch(l.strip(" :."))}
+    used |= alone  # 'Owner', 'Fax': the label is no part of the title
+    fax = any(_ptype(lines[i].lower()) == "fax" for i in alone) and all(p["type"] != "fax" for p in f["phones"])
+    if fax or zero:  # 2026-12: one of the numbers is the fax, and nobody can say which
+        conf["phones"] = min(conf["phones"], 0.5)
     # labels. A label sharing its line with the address ("Mailing address: PO Box 12") counts like a label on its own line:
     # the label text is dropped, and an other-address label (visitors, deliveries …) starts the other address on that line
     inline_other = set()
@@ -510,6 +884,10 @@ def parse(text: str, meta=None) -> dict:
     def addr_kind(i):
         l = lines[i]
         if re.search(r"@", l):
+            return 0
+        # 2026-12: 'Jane Roe, MD' (MA, PA, DC) is a person, not a town, unless a street line stands above it
+        m = re.fullmatch(r"([A-Z][\w'-]+(?: [A-Z][\w.'-]*)+), ?([A-Z]{2})", l)
+        if m and _letters(m.group(2)) in CREDS and _first_name(m.group(1)) and not (i and STREET.search(lines[i - 1])):
             return 0
         if US_ZIP.search(l) or CITY_ST_ZIP.fullmatch(l.strip(" ,.")):
             return 2
@@ -596,6 +974,19 @@ def parse(text: str, meta=None) -> dict:
             key=lambda bl: (sum(kinds[i] for i in bl) + (3 if any(US_ZIP.search(lines[i]) for i in bl) else 0), -bl[0]),
         )
         # a street line directly before the block in the same column joins it
+        zips = [i for i in best if US_ZIP.search(lines[i])]
+        streets = [i for i in best if STREET.search(lines[i]) and i not in zips]
+        if len(zips) > 1:
+            # 2026-12: two offices. Each street belongs to the city line after it; the second one is the other address
+            if (
+                len(streets) == len(zips) and streets[-1] < zips[0]
+            ):  # read as two columns: both streets, then both cities
+                pairs = [list(x) for x in zip(streets, zips, strict=True)]
+            else:
+                pairs = [[i for i in best if a < i <= b] for a, b in zip([-1, *zips], zips)]  # noqa: B905
+            f["other_address"] = f["other_address"] or ", ".join(clean_addr(lines[i]) for i in pairs[1])
+            used |= set(best)
+            best = pairs[0]
         order = best
         if any(US_ZIP.search(lines[i]) or CITY_ST_ZIP.search(lines[i]) for i in best):
             order = sorted(
@@ -605,7 +996,11 @@ def parse(text: str, meta=None) -> dict:
         used |= set(best)
     elif f["other_address"]:
         f["address"], f["other_address"] = f["other_address"], ""  # the only address on the card is the address
-    if US_ZIP.search(f["address"]):
+    if blocks and (len(zips) > 1 or guessed & {lines[i] for i in best}):
+        conf["address"] = (
+            0.4  # two offices, or a guessed house number: below the score that a tidy address clears by itself
+        )
+    elif US_ZIP.search(f["address"]):
         conf["address"] = 0.85
     elif f["address"]:
         conf["address"] = 0.5
@@ -627,31 +1022,30 @@ def parse(text: str, meta=None) -> dict:
     locals_ = [re.sub(r"[^a-z]", "", e.split("@")[0]) for e in f["emails"]]
 
     def name_tokens(l):
-        l = _drop_creds(l)
         l = re.sub(r"^(mr|mrs|ms|dr|prof|brig\.? gen|gen|col|capt|hon|rev)\.?\s+", "", l, flags=re.I)
         l = re.split(r"\s*&\s*|\s+and\s+", l)[0]
         l = re.sub(r"[^\w.'\s-]+\S*$", "", l).strip()
-        l = re.sub(r"\b(Mc|Mac|O'|De|Van|Von)\s+(?=[A-Z])", r"\1", l)
+        # 2026-12: De / Van / Von are words of the last name ('Van Buren'), they are no longer glued to the next one
+        l = re.sub(r"(?<=\s)(Mc|Mac|O')\s+(?=[A-Z])", r"\1", l)
         return [w for w in l.replace(",", " ").split() if w]
 
     def name_parts(l):
-        """audit 2026-10: 'John Smith, CEO' -> name + inline title; 'Smith, John' -> 'John Smith'; 'John & Jane Smith' -> two people."""
-        s = _drop_creds(l).strip(" ,")
-        if s.count(",") == 1:
-            a, b = [x.strip() for x in s.split(",")]
-            if a and b and TITLE.search(b) and not TITLE.search(a) and not COMPANY.search(l) and len(b.split()) <= 6:
-                return a, b, False
+        """audit 2026-10: 'John Smith, CEO' -> name + inline title; 'Smith, John' -> 'John Smith'; 'John & Jane Smith' -> two
+        people. 2026-12: also the letters after the name, and whether all of the line was understood.
+        -> (name, title, two people, credentials, sure)"""
+        segs = [x.strip() for x in l.split(",") if x.strip(" .")]
+        cr = [_cred_text(x) for x in segs[1:] if _letters(x) in CREDS]
+        segs = segs[:1] + [x for x in segs[1:] if _letters(x) not in CREDS]
+        s = ", ".join(segs)
+        if len(segs) == 2 and not TITLE.search(s) and not COMPANY.search(s):
+            a, b = segs
             if (
-                a
-                and b
-                and not TITLE.search(s)
-                and not COMPANY.search(s)
-                and re.fullmatch(r"(?:[a-z]+\s+)*[A-Z][\w'-]+", a)
-                and re.fullmatch(r"[A-Z][\w'-]+(?:\s+[A-Z][\w.'-]*)?", b)
+                re.fullmatch(r"[A-Z][\w'-]+(?:\s+[A-Z][\w.'-]*)?", b)
                 and _first_name(b.split()[0])
-                and not _first_name(a.split()[-1])
+                and re.fullmatch(r"(?:[\w.]+\s+)*[A-Z][\w'-]+", a)
+                and (not _first_name(a) if len(a.split()) < 3 else surname(a) == a)
             ):
-                return f"{b} {a}", "", False
+                return f"{b} {a}", "", False, cr, True
         pp = [x.split() for x in re.split(r"\s*&\s*|\s+and\s+", s)]
         if (
             len(pp) == 2
@@ -660,45 +1054,71 @@ def parse(text: str, meta=None) -> dict:
             and not COMPANY.search(s)
             and not TITLE.search(s)
         ):
-            return " ".join(pp[0] + (pp[1][1:] if len(pp[0]) == 1 else [])), "", True
-        return l, "", False
+            return " ".join(pp[0] + (pp[1][1:] if len(pp[0]) == 1 else [])), "", True, cr, True
+        name, cr, title, ok = split_name_line(l, locals_)
+        # 2026-12: 'Dean Whitman, CPA' and 'Grace A. Church, Ph.D.' are people: the email is theirs, or 'Dean' is all that
+        # looks like a job
+        w = name.split()
+        if len(w) > 1 and (title or cr and _letters(cr[0]) in CREDS):
+            first = _first_name(w[0]) or len(_letters(w[0])) == 1 and _first_name(w[1])  # 'R. Dean Whitman'
+            short = first and all(len(_letters(x)) < 2 or _particle(x) for x in w[1:-1])
+            own = _boxes(w) | ({_letters(w[0])} if short else set())
+            alone = short and not COMPANY.search(name) and not TITLE.search(w[-1])
+            if alone or own & set(locals_) and (first or not COMPANY.search(name)):
+                return name, title, False, cr, ok
+        if COMPANY.search(name) or (TITLE.search(name) and not _person_despite_title(name)):
+            # 'Vice President, Lending', 'Portage Dental Group, Akron'; letters found but not taken off would be in the name
+            return l, "", False, [], ok and not cr
+        return name, title, False, cr, ok
 
     cands, inline_t, multi, name_title = [], {}, set(), ""
-    CREDS_RE = re.compile(
-        r"(?<![A-Za-z])(MBA|M\.B\.A\.|Ph\.?D\.?|CPA|CFP|CFA|Esq\.?|PMP|SPHR|SHRM-CP|P\.?E\.|M\.?D\.|RN|JD|J\.D\.|DDS|LCSW|A\.M\.|Jr\.?|Sr\.?|III|II)(?![A-Za-z])",
-        re.I,
-    )
+    after_name = {}  # line -> (letters after the name, was the whole line understood)
     for i, l in enumerate(lines):
-        if i in used or re.search(r"\d|@|/", l):
+        # 'OTR/L' is no reason to skip a name, nor is 'Owner/Broker' or the number in 'Dana Whitman, Owner, License #4521'
+        head, _, rest = l.partition(",")
+        if i in used or "@" in l or re.search(r"\d", head if TITLE.search(rest) else l):
             continue
-        core, it_, mu = name_parts(l)
+        if re.search(r"/(?![A-Z]\b)", l) and not TITLE.search(l):
+            continue
+        m = re.fullmatch(r"([A-Z][\w'-]+), ([A-Z][\w'-]+),? (?:and|&) ([A-Z][\w'-]+)", l)
+        if m and [_first_name(x) for x in m.groups()] != [False, True, True]:
+            continue  # 2026-12: 'Ellis, Bray and Anderson' is a firm, not Ellis Bray ('Smith, John & Jane' stays a name)
+        core, it_, mu, cr_, ok_ = name_parts(l)
         w = name_tokens(core)
         if it_:
             inline_t[i] = it_
         if mu:
             multi.add(i)
+        if w and w[0].lower() == "the":
+            continue
         single_join = False
         if len(w) == 1 and i + 1 < n and i + 1 not in used and _first_name(w[0]):
-            w2 = name_tokens(lines[i + 1])
+            next_, cr2, it2, _ = split_name_line(lines[i + 1], locals_, least=1)
+            w2 = name_tokens(f"{w[0]} {next_}")[1:]  # behind the first name, so 'Mc Kay' is one word
             if (
                 1 <= len(w2) <= 2
                 and all(x[:1].isupper() for x in w2)
-                and not TITLE.search(lines[i + 1])
+                and not TITLE.search(next_)  # 'Whitman, CPA' on the second line: CPA is also a job
                 and not COMPANY.search(lines[i + 1])
             ):
+                if it2:
+                    inline_t[i] = it2
                 w = w + w2
+                cr_ = cr_ + cr2
                 single_join = True
         # round 22 (datamanager r21): 'Elena lbarra' is Elena Ibarra (l/I misread): fill it, with a low confidence so it is flagged
         if len(w) >= 2 and w[0][:1].isupper():
             w = [("I" + x[1:]) if k > 0 and re.fullmatch(r"l[a-z]{3,}", x) else x for k, x in enumerate(w)]
         # audit 2026-10: 'de la Cruz' no longer drops the name
-        prt = [0 < k < len(w) - 1 and x in PARTICLES for k, x in enumerate(w)]
+        prt = [0 < k < len(w) - 1 and _particle(x) for k, x in enumerate(w)]
         if not (2 <= len(w) - sum(prt) <= 4) or not all(
             re.fullmatch(r"[A-Za-z\u00C0-\u017F][\w\u00C0-\u017F'.-]*", x) for x in w
         ):
             continue
         if any(len(x) == 1 for x in (w[0], w[-1])):
             continue
+        if _letters(w[-1]) in CREDS - CREDS_OR_NAME and (_cred_shape(w[-1]) or _letters(w[-1]) in CREDS_ANYCASE):
+            continue  # 2026-12: 'Sato CPA' below a first name that is not on the list: CPA is nobody's last name
         s_ = 0.0
         emailhit = any(len(x) >= 3 and x.lower().strip(".") in lc for lc in locals_ for x in (w[0], w[-1]))
         if not emailhit and not all(x[0].isupper() or p_ for x, p_ in zip(w, prt, strict=True)):
@@ -709,10 +1129,12 @@ def parse(text: str, meta=None) -> dict:
             s_ += 2.5
         elif _first_name(w[-1]):
             s_ += 0.5
-        if COMPANY.search(l):
+        if COMPANY.search(core if it_ else l):
             s_ -= 4
-        if TITLE.search(_drop_creds(core)):
-            s_ -= 3
+        if TITLE.search(core) and not _person_despite_title(core):
+            s_ -= 1 if cr_ else 3
+        elif it_ and f"{core} {it_}" in l:
+            s_ -= 1  # cut without a comma: 'Paris Fashion Designer' must not beat 'Dana Whitman' on the next line
         if DEPT.search(l) or LABEL.match(l):
             s_ -= 4
         if re.search(rf"\b({STATE_NAMES}|{COUNTRIES})\b", l, re.I):
@@ -723,27 +1145,65 @@ def parse(text: str, meta=None) -> dict:
             s_ -= 0.5 + 0.5 * (len(w) >= 4)
         s_ += min(max(relh(i) - 1, 0), 1.0)
         s_ -= 0.05 * i
+        after_name[i] = (cr_, ok_)
         cands.append((s_ + (0.001 if emailhit or _first_name(w[0].strip(".")) else 0), i, w, single_join))
     name_i = None
     conf["name"] = 0
+    # 2026-12: 'Tika Adhikari / Owner / Himal Grocery' with himalgrocery@ or himalgrocery.com: the best scoring line is the
+    # shop. The capitalised line right above the job title is the person then (marked, because neither the list of first names
+    # nor the email backs it).
+    shop = {_letters(re.sub(r"^(https?://)?(www\.)?", "", f["website"].lower()).split("/")[0].rsplit(".", 1)[0])}
+    for e in f["emails"]:
+        box, dom = e.split("@")[0], e.split("@")[1].rsplit(".", 1)[0]
+        shop.add(_letters(box if dom in WEBMAIL else dom))
+    is_shop = lambda i: bool(shop - {""}) and _letters(lines[i]) in shop
+    if cands and is_shop(max(cands)[1]):
+        above = [
+            c
+            for c in cands
+            if not is_shop(c[1])
+            and len(c[2]) <= 3
+            and (c[1] in inline_t or c[1] + 1 < n and TITLE.search(lines[c[1] + 1]))
+            and not COMPANY.search(lines[c[1]])
+            and not TITLE.search(" ".join(c[2]))
+            and not DEPT.search(lines[c[1]])
+        ]
+        # but 'Susan Miller / Keller Williams / Realtor' with susan.miller@aol.com is Susan Miller
+        own, a, b = max(cands)[1], *(_letters(max(cands)[2][k]) for k in (0, -1))
+        boxes = {e.split("@")[0] for e in f["emails"]} if _first_name(a) else set()
+        proof = bool(boxes & {a, a[:1] + b, b + a[:1], *(x + sep + b for x in (a, a[:1]) for sep in "._-")})
+        if above and not proof:
+            if a + b not in boxes:
+                own = max(above)[1]
+                cands = [(1.0, *max(above)[1:])]
+            multi.add(own)
     if cands:
         s_, bi, best, sj = max(cands)
         if s_ > -1:
-            fix = lambda x: _tc(x[:1].upper() + x[1:]) if x.isupper() or x[:1].islower() else x
-            sur = surname(" ".join(best[1:])).split()
-            f["first_name"], f["last_name"] = (
-                fix(best[0]),
-                " ".join([x.lower() for x in sur[:-1]] + [fix(sur[-1].strip("."))]),
+
+            def fix(x):  # 'WHITMAN' -> 'Whitman', "O'HARA" -> "O'Hara", 'SMITH-ROWE' -> 'Smith-Rowe'
+                if not x.isupper() and not x[:1].islower():
+                    return x
+                return re.sub(r"(?<=[-'\u2019])[a-z]", lambda m: m.group().upper(), _tc(x[:1].upper() + x[1:]))
+
+            first, last, sure = split_person(best, locals_)
+            sur = last.split()
+            # 'MARY JO' -> 'Mary Jo', 'JO ANN' -> 'Jo Ann', but 'TJ' alone stays
+            f["first_name"] = " ".join(
+                x.capitalize() if len(x) == 2 and " " in first else fix(x) for x in first.split()
             )
-            tail = lines[bi].split(",", 1)[1] if "," in lines[bi] else lines[bi]
-            cr = [m.group(1) for m in CREDS_RE.finditer(tail) if not re.search(re.escape(m.group(1)), " ".join(best))]
-            if cr:
-                f["credentials"] = ", ".join(
-                    dict.fromkeys(
-                        c.upper() if len(c) <= 4 and "." not in c and c.lower() not in ("esq", "jr", "sr") else c
-                        for c in cr
-                    )
-                )
+            f["last_name"] = " ".join(
+                [
+                    # 'VAN DYKE' -> 'van Dyke', 'DE LOS SANTOS' -> 'de los Santos', but 'ST. JOHN' -> 'St. John'
+                    (x.capitalize() if not k and _letters(x) in SAINTS else x.lower() if x.isupper() else x)
+                    if _particle(x)
+                    else fix(x)
+                    for k, x in enumerate(sur[:-1])
+                ]
+                + [sur[-1].capitalize() if len(sur[-1]) == 2 else fix(sur[-1].strip("."))]  # 'SAM LE' -> 'Le'
+            )
+            cr, ok_ = after_name[bi]
+            f["credentials"] = ", ".join(dict.fromkeys(cr))
             name_line = lines[bi]
             used.add(bi)
             if sj:
@@ -755,6 +1215,11 @@ def parse(text: str, meta=None) -> dict:
             conf["name"] = 0.9 if strong else 0.6
             if f["last_name"][:1] == "I" and re.search(r"\bl" + re.escape(f["last_name"][1:]), name_line):
                 conf["name"] = 0.5  # l/I fixed: flag it
+            small = [x[:1].islower() and not _particle(x) for x in best]
+            if any(small) and not all(small):  # 'Maio homas': the first letter was not read
+                ok_ = False
+            if not (sure and ok_):
+                conf["name"] = min(conf["name"], 0.5)  # a printed word was left out of the name: a person has to look
             if bi in multi:
                 # audit 2026-10: two people on one card ('John & Jane Smith'): flag it
                 conf["name"] = min(conf["name"], 0.5)
@@ -801,6 +1266,7 @@ def parse(text: str, meta=None) -> dict:
         while (
             j < n
             and j not in used
+            and not is_shop(j)
             and block[j] == block[ti]
             and len(lines[j].split()) <= 6
             and not re.search(r"[\d@]", lines[j])
@@ -914,6 +1380,19 @@ def parse(text: str, meta=None) -> dict:
                 continue
             if " " in l and t == re.sub(r"[^a-z]", "", (f["first_name"] + f["last_name"]).lower()):
                 continue  # audit 2026-10: the name line ('Ray Builds' + raybuilds.tech) is not an email
+            # 2026-12: 'Kettle Grill' with www.kettlegrill.com gave ke@kettlegrill.com. A misread email still ends like a domain
+            # and is longer than the domain alone
+            if t.rsplit(".", 1)[-1] not in KNOWN_TLDS or "." not in t or len(t) < len(wdom) + 2:
+                continue
+            if " " in l and t.endswith(wdom):
+                # 'john.hale kettlegrill.com': the '@' was not read at all. 'Visit kettlegrill.com' is no address
+                local, who = l.lower().split()[0].strip("."), _letters(f["first_name"] + f["last_name"])
+                if len(l.split()) == 2 and SequenceMatcher(None, _letters(local), who).ratio() >= 0.6:
+                    f["emails"] = [local + "@" + wdom]
+                    conf["emails"] = 0.5
+                    used.add(i)
+                    break
+                continue
             base = wdom.split(".")[0]
             for k in range(2, len(t) - 3):
                 tail = t[k + 1 :]
@@ -923,43 +1402,52 @@ def parse(text: str, meta=None) -> dict:
                     and len(tail.split(".")[0]) >= 3
                 ):
                     local = t[:k].strip(".")
-                    if len(local) >= 2:
+                    if len(local) >= 2 and not re.fullmatch("[wv.]+", local):  # 'vww.kettlegrill.com'
                         f["emails"] = [local + "@" + wdom]
                         conf["emails"] = 0.5
                         used.add(i)
                     break
             if f["emails"]:
                 break
-    # cross-correct name OCR with the email local part (e.g. "Rown" + cbrown@ -> "Brown")
+    # 2026-12: two people side by side ('Tom Hartley', 'Susan Hartley', tom@, susan@): one card is saved, so all of it needs a look
+    if name_i is not None and len(set(locals_)) > 1:
+        own = lambda w: {
+            lp
+            for lp in locals_
+            if lp
+            in (
+                w[0].lower(),
+                w[0].lower() + w[-1].lower(),
+                w[0][0].lower() + w[-1].lower(),
+                w[0].lower() + w[-1][0].lower(),
+            )
+        }
+        mine = (
+            own([f["first_name"].split()[0], f["last_name"].split()[-1]])
+            if f["first_name"] and f["last_name"]
+            else set()
+        )
+        if mine and any(i != bi and own(w) - mine and not own(w) & mine for _, i, w, _ in cands):
+            for k in ("name", "emails", "phones"):
+                conf[k] = min(conf[k], 0.5)
+    # 2026-12: a misread last name spelled out by the person's own email ("Penbeiton" + fpemberton@ -> "Pemberton"). Never the
+    # first name (Steven is not a misread steve@), never a part of the mailbox name, and always marked for a check.
     if f["emails"] and f["last_name"]:
-        lp = re.sub(r"[^a-z]", "", f["emails"][0].split("@")[0])
-        for key in ("last_name", "first_name"):
-            nm = f[key].lower()
-            if len(nm) < 3 or nm in lp or " " in nm:
-                continue
-            for L in (len(nm), len(nm) + 1, len(nm) - 1):
-                hit = max(
-                    (
-                        (SequenceMatcher(None, nm, lp[j : j + L]).ratio(), lp[j : j + L])
-                        for j in range(0, max(1, len(lp) - L + 1))
-                    ),
-                    default=(0, ""),
-                )
-                if (
-                    hit[0] >= 0.75
-                    and len(hit[1]) >= 3
-                    and (lp.startswith(hit[1]) or lp.endswith(hit[1]) or lp[1:].startswith(hit[1]))
-                ):
-                    f[key] = hit[1].capitalize()
-                    break
+        better, check = name_by_email(f["first_name"], f["last_name"], f["emails"])
+        f["last_name"] = better or f["last_name"]
+        if check:
+            conf["name"] = min(conf["name"], 0.5)
     # repair OCR'd emails whose '@' was read as a letter ("mvillaabenson.com"), using known name/domain evidence
     if not f["emails"]:
         known = [x.lower() for x in (f["first_name"], f["last_name"]) if len(x) >= 3]
         for l in lines:
             for tok in re.findall(r"[\w.+-]{4,}\.(?:com|net|org|co|edu|gov|io|us|biz|info)\b", l, re.I):
                 t = tok.lower()
-                if t.startswith("www."):
-                    continue
+                if t.startswith("www.") or _letters(t.rsplit(".", 1)[0]) in (
+                    _letters(f["first_name"] + f["last_name"]),
+                    _letters(f["company"]),
+                ):
+                    continue  # 2026-12: 'danawhitman.com' is her website, not danawhitm@n.com
                 for k in range(1, len(t) - 4):
                     if (
                         t[k] in "a@©®&"
@@ -1044,6 +1532,13 @@ def parse(text: str, meta=None) -> dict:
         conf["title"] = min(conf.get("title", 0.5), 0.4)
     if f["address"] and junk_tokens(f["address"].split(",")[0]):
         conf["address"] = min(conf["address"], 0.5)
+    # 2026-12: a city and ZIP without a street, while a line that starts with a number was not used for anything
+    if US_ZIP.search(f["address"]) and not STREET.search(f["address"]):
+        if any(
+            i not in used and re.match(r"\d.*[A-Za-z]{3}|\w*\d\w* .*[A-Za-z]{3}|\w{2,5} [NSEW] [A-Z]", l)
+            for i, l in enumerate(lines)
+        ):
+            conf["address"] = min(conf["address"], 0.5)
     present = {
         "name": bool(f["first_name"]),
         "title": bool(f["title"]),

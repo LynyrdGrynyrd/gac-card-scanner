@@ -926,6 +926,11 @@ def build_export(
             if i in _going and not p_["held"]:
                 _warn.setdefault(i, []).append(_tied(i, p_) + (", marked different" if p_["kept"] else ""))
         _in_rows = {c_["id"] for c_, _ in rows}
+        for c_, _ in rows + upd:  # 2026-12: a street in the City column (or an empty one) no longer counts as clean
+            if mx.IND["city"] in hdr and not mx.address_split_ok(c_["fields"].get("address")):
+                _warn.setdefault(c_["id"], []).append(
+                    "the address could not be split into street, city, state and ZIP: check the address columns"
+                )
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
         _wl = [f"Check #{i}: {_cap(' and '.join(v))}." for i, v in sorted(_warn.items())]

@@ -46,8 +46,12 @@ def test_title_left_alone():
 
 
 def test_email_domain_snapped_to_website():
-    f = postfix.apply({"website": "www.acmewidgets.com", "emails": ["pat@acmewidqets.com"]})
-    assert f["emails"] == ["pat@acmewidgets.com"]
+    card = {"website": "www.acmewidgets.com", "emails": ["pat@acmewidqets.com"]}
+    f = postfix.apply({**card, "company": "Acme Widgets Inc."})
+    assert f["emails"] == ["pat@acmewidgets.com"] and f["confidence"]["emails"] <= 0.5
+    # 2026-12: without a company name that says which of the two is right, the email stays as printed and is marked
+    f = postfix.apply(dict(card))
+    assert f["emails"] == ["pat@acmewidqets.com"] and f["confidence"]["emails"] <= 0.5
 
 
 def test_email_domain_other_tld_untouched():

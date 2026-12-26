@@ -560,7 +560,9 @@ def _digits(s):
 
 
 def phone_ok(n):
-    return 10 <= len(_digits(n)) <= 15
+    from .parser import phone_digits_ok  # the scanner and the checks on the page use one rule
+
+    return phone_digits_ok(n)
 
 
 def _nm(f):
@@ -576,7 +578,13 @@ def validate(f):
         err["emails"] = "Not a valid email: " + ", ".join(bad)
     badp = [p["number"] for p in f.get("phones", []) if not phone_ok(p.get("number"))]
     if badp:
-        err["phones"] = "Phone number looks incomplete: " + ", ".join(badp)
+        from .mctrade_export import EXT
+
+        err["phones"] = (
+            "Phone number has too many digits (a foreign number starts with +): "
+            if len(_digits(EXT.sub("", badp[0]))) > 10
+            else "Phone number looks incomplete: "
+        ) + ", ".join(badp)
     if not f.get("emails") and not f.get("phones"):
         err.setdefault("emails", "Add at least an email or a phone number.")
     return err
@@ -1136,7 +1144,7 @@ def _lev(a, b):
 def address_validates(a):
     """Round 10 (part-timer r3): an address that splits cleanly into street, city, a real state and a zip is readable,
     whatever score the OCR gave it."""
-    from . import mctrade_export as _mx, parser as _pz
+    from . import mctrade_export as _mx
 
     if not (a or "").strip():
         return False
@@ -1144,12 +1152,7 @@ def address_validates(a):
     if _mx.fix_separators(_mx.clean(a)) != _mx.clean(a):
         return False
     p = _mx.split_address(a)
-    return bool(
-        p["city"]
-        and p["state"] in _pz.STATES
-        and re.fullmatch(r"\d{5}(-\d{4})?", p["zip"] or "")
-        and re.match(r"^(\d+\w?\s|p\.?\s*o\.?\s*box)", p["address1"] or "", re.I)
-    )
+    return _mx.address_split_ok(a) and bool(re.match(r"^(\d+\w?\s|p\.?\s*o\.?\s*box)", p["address1"] or "", re.I))
 
 
 def calibrated_conf(f):
@@ -2415,7 +2418,7 @@ def ingest(data, engine, ext, jid=None, meta_kw=None, who=None, detail=None):
                 break
     for k in QR_KEYS:
         if f.get(k):
-            src[k] = "qr" if qrv and qrv.get(k) and qrv.get(k) == f.get(k) else "ocr"
+            src[k] = "qr" if qrv and qr.carries(qrv, f, k) else "ocr"
     # round 22 (newcomer r21 HIGH): Cancel is atomic: a job cancelled up to here makes no card; from here on ("saving") Cancel
     # leaves it alone. The database is written outside JLOCK (audit 2026-10 C6): while it is busy (up to 30 s) the upload
     # list, new uploads and Cancel used to wait too.

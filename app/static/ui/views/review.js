@@ -323,6 +323,7 @@ async function openCard(id, opts = {}) {
   {
     const af = f.auto_fixed || {},
       AFID = {
+        last_name: "last_name",
         title: "title",
         company: "company",
         emails: "emails",
