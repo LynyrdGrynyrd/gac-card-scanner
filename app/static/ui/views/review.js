@@ -1008,6 +1008,7 @@ function setFormField(k, val) {
   else if (k === "phones") el.value = (val || []).map(p => `${p.type}: ${p.number}`).join("\n");
   else if (k === "social") el.value = (val || []).join(" ");
   else el.value = val ?? "";
+  if (/^(first|last)_name$/.test(k) && el.value.trim()) $("#no_person").checked = false; // no input event here
   recomputeDirty();
   return true;
 }

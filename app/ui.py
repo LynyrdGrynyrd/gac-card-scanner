@@ -7029,11 +7029,17 @@ def archive(request: Request, body: dict = Body(...)):
     with WRITE_LOCK, store.tx():  # audit 2026-10 P1: like every other card change (snapshot, write, seal as one step)
         ids = [i for i in ids if not meta(i).get("archived")]
         if dry:  # for the question: an archived card can't be exported, so say what never was, before it happens
-            sent_, st_ = sent_ids(), {i: (store.get(i) or {}).get("status") for i in ids}
+            sent_, cs_ = sent_ids(), {i: store.get(i) or {} for i in ids}
+            st_ = {i: c.get("status") for i, c in cs_.items()}
             return {
                 "would_archive": len(ids),
                 "not_exported": sum(
-                    1 for i in ids if st_[i] == "approved" and i not in sent_ and not meta(i).get("exported")
+                    1
+                    for i in ids
+                    if st_[i] == "approved"
+                    and i not in sent_
+                    and not meta(i).get("exported")
+                    and not business_only(cs_[i].get("fields"))  # it goes in no import file
                 ),
                 "pending": sum(1 for i in ids if st_[i] == "pending"),
             }

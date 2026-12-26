@@ -96,17 +96,18 @@ def test_an_empty_name_with_a_company_says_what_to_do(env):
     ui, st, rev = env["ui"], env["store"], env["rev"]
     say = "No person found. If the card names nobody, tick Business only."
     cid = _shop(ui, st, "bo2", "Rose Garden", needs_review=["name"], confidence={"name": None, "company": 0.8})
+    st.update(cid, fields=st.get(cid)["fields"] | {"overall_confidence": 0.5})
     d = rev.get(f"/api/cards/{cid}").json()
     assert [a["text"] for a in d["attention"]].count(say) == 1
     assert d["errors"]["name"] == say and "name" in d["hard"]
     # nothing to say about a company, or half a name: the old words
     assert ui.validate(NOBODY)["name"] == "Name is required."
     assert ui.validate(NOBODY | {"company": "Rose Garden", "last_name": "Whitman"})["name"] == "First name is required."
-    # once ticked, the name is no open question: no Check, no "hard to read"
+    # once ticked, the name is no open question: no Check, no "hard to read", no low number in the queue
     d = _tick(rev, ui, st, cid)
     assert "name" not in d["low"] and "name" not in d["errors"]
     assert not [a for a in d["attention"] if a.get("field") in ("name", "first_name")]
-    assert not d["blocked"]
+    assert not d["blocked"] and d["conf"] >= 0.6
 
 
 # ---- approving
@@ -198,6 +199,9 @@ def test_a_business_only_card_is_in_no_mc_trade_file_and_listed_there(env):
     # alone in the batch: nothing to import, and nothing to fix or decide either
     why = rev.get(f"/api/export/summary?{q}").json()["why"]
     assert "business only" in why and "fix or decide" not in why
+    # and archiving the batch does not send the admin looking for a card that was never exported
+    d = env["adm"].post("/api/batches/archive", json={"batch": "bo5", "dry_run": True}).json()
+    assert (d["would_archive"], d["not_exported"]) == (2, 0)
     assert _names(_xlsx(rev, "bo5")) == []
 
 
@@ -229,8 +233,41 @@ def test_a_business_only_card_is_left_out_whatever_was_chosen_before(env):
     assert _save(rev, ui, st, cid, status="approved").status_code == 200
     assert _names(_xlsx(rev, "bo7")) == ["Rose"]
     _tick(rev, ui, st, cid)
-    v = rev.get("/api/export/xlsx?preview=1&view=1&status=approved_new&batch=bo7").json()
-    assert v["left"] == [[cid, WHY]]
+    # nothing about importing somebody twice either, also when the card once went out in a CSV or was to update a profile
+    csv_ = _shop(ui, st, "bo7", "Harbor Orchard bo7", no_person=True)
+    upd = _shop(ui, st, "bo7", "Jade Palace bo7", no_person=True)
+    st.update(csv_, status="approved")
+    st.update(upd, status="approved")
+    ui.set_meta(csv_, exported=1.0)
+    ui.set_meta(upd, crm_action="update_existing")
+    # approved over a look-alike in another batch
+    ui.log(cid, "RR", "cross_batch_confirmed", detail={"cards": [999997]})
+    who = mk(ui, st, first_name="Dana", last_name="Whitman", company="Whitman bo7", emails=["dana@bo7.example"])
+    ui.set_meta(who, batch="bo7", batch_label="BO7")
+    st.update(who, status="approved")
+    q = "status=approved_new&batch=bo7"
+    v = rev.get(f"/api/export/xlsx?preview=1&view=1&{q}").json()
+    assert sorted(v["left"]) == sorted([i, WHY] for i in (cid, csv_, upd))
+    s = rev.get(f"/api/export/summary?{q}").json()
+    assert {k: v for k, v in s["ready"].items() if v and k not in ("text", "files")} == {
+        "rows": 1,
+        "clean": 1,
+        "business": 3,
+    }
+    comp = _xlsx(rev, "bo7").headers["X-Export-Id"]
+    readme, extra = (
+        rev.get(f"/api/exports/{comp}/companion/{k}").content.decode("utf-8-sig") for k in ("readme.txt", "extra.csv")
+    )
+    assert [x for x in readme.splitlines() if any(f"#{i}" in x for i in (cid, csv_, upd))] == [
+        f"Business only, not in this file: #{cid}, #{csv_}, #{upd}. MC Trade imports people; the CSV has them."
+    ]
+    assert "More notes" not in readme
+    rows = {x["ScanCardID"]: (x["Why left out"], x["Check"]) for x in csv.DictReader(io.StringIO(extra))}
+    assert rows[str(csv_)] == rows[str(upd)] == (WHY, "")
+    # the same card scanned again: no "exported before" on its page, once it is ticked
+    again = _shop(ui, st, "bo8", "Rose Garden bo7", first_name="Rose", last_name="Garden")
+    assert rev.get(f"/api/cards/{again}").json()["exported_elsewhere"]
+    assert _tick(rev, ui, st, again)["exported_elsewhere"] == []
 
 
 # ---- reading

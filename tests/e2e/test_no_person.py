@@ -1,17 +1,23 @@
 """A card that names nobody in the browser: the tick empties the name, a typed name takes it off, the card is approved without a
 person, and the Save dialog says why it is in no MC Trade file. Made-up shops only."""
 
+import json
+
 from playwright.sync_api import expect
 from test_flows import card_json, signed_in_admin, wait_card
 from test_open_checks import _add
 from test_v046 import _reviewer, _shot
 
 SHOP = {"first_name": "Rose", "last_name": "Garden", "company": "Rose Garden", "title": "Fine Chinese Dining"}
+AI = {
+    "ai_status": "suggested",
+    "ai_detail": json.dumps({"finished": 1, "diff": {"last_name": {"from": "Garden", "to": "Gardener"}}}),
+}
 
 
 def test_a_shop_card_is_approved_without_a_person_and_left_out_of_the_import(new_page, server):
     page = _reviewer(signed_in_admin(new_page), new_page, user="rae40")
-    shop, who = _add(server, "rae40", "shops-a", 2, "Shoproad", c0={"person": SHOP})
+    shop, who = _add(server, "rae40", "shops-a", 2, "Shoproad", c0={"person": SHOP, **AI})
     page.goto(f"/ui#review/{shop}")
     page.reload()
     wait_card(page, shop)
@@ -31,7 +37,13 @@ def test_a_shop_card_is_approved_without_a_person_and_left_out_of_the_import(new
     tick.check()
     first.fill("Dana")
     expect(tick).not_to_be_checked()
-    first.fill("")
+    # so does a name taken from an AI suggestion, which the page fills in itself
+    tick.check()
+    page.locator("#rMore > summary").click()
+    page.locator('#rAI [data-aik="last_name"][data-aic="accept"]').click()
+    expect(last).to_have_value("Gardener")
+    expect(tick).not_to_be_checked()
+    last.fill("")
     expect(page.locator("#rErr")).to_contain_text("tick Business only")
 
     tick.check()
