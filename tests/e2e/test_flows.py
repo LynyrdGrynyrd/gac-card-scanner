@@ -97,9 +97,9 @@ def test_first_run_scan_review_approve_export(new_page):
     answer_dialogs(
         page, timeout=1500
     )  # v0.4.5 #4: an MC Trade look-alike alone asks nothing (the box on the card says it)
-    # the last pending card of the batch: back to the batch's queue, with an 'All done' note
+    # the last pending card of the batch: back to the batch's queue, with a note
     expect(page).to_have_url(re.compile(r"#queue\?s=pending"), timeout=30000)
-    expect(page.locator("#toast")).to_contain_text("All done")
+    expect(page.locator("#toast")).to_contain_text("no pending cards are left")
     c = card_json(page, cid)
     assert c["status"] == "approved" and c["card"]["fields"]["title"] == "Head of E2E Lending"
     page.get_by_role("navigation", name="Main").get_by_role("link", name="Export").click()

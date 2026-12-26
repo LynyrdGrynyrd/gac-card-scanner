@@ -338,7 +338,7 @@ def _redact(action, detail):
             out["export_id"] = d["export_id"]
         if action == "exported" and d.get("file"):
             out["file"] = d["file"]  # export file names hold no personal data
-        for k in ("why", "undid", "seconds", "after_days"):
+        for k in ("why", "undid", "seconds", "after_days", "choice", "auto"):
             if k in d and action != "back_to_pending":
                 out[k] = d[k]
     elif action == "mc_trade_choice":

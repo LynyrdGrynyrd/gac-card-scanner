@@ -1853,6 +1853,7 @@ async function decide_(status, btn) {
   if (status === "approved" && cur.dupes && !body.crm_action) {
     if (cur.dupes.crm_action) body.crm_action = cur.dupes.crm_action;
     else if ((cur.dupes.crm || []).length && !cur.dupes.updates_enabled) body.crm_action = "create_new";
+    if (body.crm_action) body.crm_auto = true; // the page's answer: History doesn't call it the reviewer's choice
   }
   const aiBusy =
     (status === "approved" || status === "rejected") &&
@@ -1951,8 +1952,10 @@ async function decide_(status, btn) {
     }
     if (warn0 && status === "approved") {
       body.confirm_cross_batch = true;
-      if ((cur.dupes.crm || []).length && !cur.dupes.updates_enabled && !body.crm_action)
+      if ((cur.dupes.crm || []).length && !cur.dupes.updates_enabled && !body.crm_action) {
         body.crm_action = "create_new";
+        body.crm_auto = true;
+      }
     } // v0.4.1 #5: no second "Already in MC Trade?" question
     clearTimeout(rPoll);
     try {
@@ -1980,7 +1983,7 @@ async function decide_(status, btn) {
           if (S.cur && S.cur.id === sid) clearTimeout(keepDraft.t);
           delete SS.draft;
           markSaved(sid, sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
-          await refreshCounts();
+          const cnt = await refreshCounts();
           STATUS[sid] = saved.status;
           if (status === "approved" || status === "rejected") {
             let aiNote = ""; // v0.4.9 #10: ONE toast, below
@@ -2058,7 +2061,10 @@ async function decide_(status, btn) {
               location.hash = "review/" + nx2;
               setTimeout(() => toast(msgU, 8000, true), 400);
             } else if (pl) {
-              const msg_ = `All done: no pending cards are left in ${cur.batch_label || "this batch"}.`;
+              const more = (cnt && (cnt.own_pending ?? cnt.mine_pending)) || 0,
+                msg_ =
+                  `${more ? "This batch is done" : "All done"}: no pending cards are left in ${cur.batch_label || "this batch"}.` +
+                  (more ? ` ${more} more to review in your other batches.` : "");
               location.hash = bq;
               setTimeout(
                 () =>
@@ -2307,6 +2313,7 @@ async function decide_(status, btn) {
               return;
             }
             body.crm_action = r.value;
+            body.crm_auto = false;
             continue;
           }
           // round 13 (part-timer r5): never fail silently: say why in a dialog, not only a short toast

@@ -6,7 +6,7 @@ import {clearDrafts, keepDraft} from "./core/store.js";
 import {onCardUndo, toast} from "./ui/toast.js";
 import {ask} from "./ui/dialog.js";
 import {parseHash} from "./router.js";
-import {Q, loadQueue} from "./views/queue.js";
+import {Q, loadQueue, renderQueue} from "./views/queue.js";
 import {dirtyVals, openCard} from "./views/review.js";
 import {exportInfo} from "./views/export.js";
 
@@ -250,13 +250,16 @@ async function refreshCounts() {
       S.B && S.B.uid === (S.ME && S.ME.id)
         ? S.B.rows.filter(r => ["wait", "up", "queued", "reading"].includes(r.state)).length
         : 0;
-    const pb = $("#pendingBadge");
-    pb.hidden = !c.mine_pending && !rd;
-    pb.textContent = String(c.mine_pending) + (rd ? ` · ${rd} reading` : ""); // v0.4.4 #9 (coordinator): plain words, not "63 +4"
+    const pb = $("#pendingBadge"),
+      // the batch shown is finished, but cards wait in the person's other batches: the badge used to vanish
+      other = !c.mine_pending && c.own_pending;
+    pb.hidden = !c.mine_pending && !other && !rd;
+    pb.textContent = String(c.mine_pending || other || 0) + (rd ? ` · ${rd} reading` : ""); // v0.4.4 #9 (coordinator): plain words, not "63 +4"
     // v0.4.8 #7: a reviewer's badge is the batch the queue shows (same number as the list)
-    const lbl =
-      `${c.mine_pending} to review in ${"badge_batch" in c ? c.badge_label || "this batch" : "your batches"}` +
-      (rd ? `, ${rd} still being read` : "");
+    let where = "your batches";
+    if (other) where = "your other batches";
+    else if ("badge_batch" in c) where = c.badge_label || "this batch";
+    const lbl = `${c.mine_pending || other || 0} to review in ${where}` + (rd ? `, ${rd} still being read` : "");
     pb.setAttribute("aria-label", lbl);
     pb.title = lbl;
     const na = $("#naBadge");
@@ -294,6 +297,10 @@ async function aiQueueTick() {
     const a = await call("/api/ai/status"),
       q = a.queue || {},
       n = (q.waiting || 0) + (q.running || 0);
+    if (S.AI_ON !== a.enabled) {
+      S.AI_ON = a.enabled;
+      if (Q.cardsFor !== undefined && !$("#v-queue").hidden) renderQueue(); // "AI check failed" depends on it
+    }
     // round 16 (coordinator r15 #2): everyone sees whether the AI double-check is on (read-only; an admin changes it in Settings)
     $("#aiQueue").hidden = false;
     if (!n) aiHeader(a);

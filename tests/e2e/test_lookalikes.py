@@ -239,7 +239,7 @@ def test_delete_message_names_the_card_that_lost_the_merged_details(new_page, se
     _status(page, b, "rejected")
     _open(page, a)
     page.locator("#bApprove").click()
-    expect(page.locator("#toast")).to_contain_text("All done")  # the page has moved on by itself
+    expect(page.locator("#toast")).to_contain_text("no pending cards are left")  # the page has moved on by itself
     _open(page, b)
     page.locator("#rMore > summary").click()
     page.locator("#bDelete").click()

@@ -647,6 +647,8 @@ def build_export(
         if errs:
             out.append("CHECK: " + "; ".join(errs.values()))
         out += U.confirmed_lines(c["fields"])  # round 22: hard-check overrides are visible to the importer
+        if kind == "csv":  # the import file's own CSV gets it from _warn below, only for the cards that go in
+            out += _unseen(U.unseen_checks(c, U.history(c["id"])))
         xb = (
             U.db()
             .execute(
@@ -667,6 +669,10 @@ def build_export(
                 lst_ = f" ({_oth_list(c['id'], oth)})" if oth else ""
                 out.append("Also in another batch: approved over a look-alike" + lst_ + ": check for a double import")
         return " | ".join(out)
+
+    def _unseen(low):
+        labs = dict.fromkeys(U.LABEL.get(k, k) for k in low)
+        return ["Approved in bulk, still marked Check: " + ", ".join(labs)] if low else []
 
     def _oth_list(cid, oth):  # v0.4.8 #4: a reviewer sees only same-batch numbers, the rest as a count
         if vis is None:
@@ -876,10 +882,16 @@ def build_export(
 
         _imp_ids = {c["id"] for c, _ in rows} | {c["id"] for c, _ in upd}
         _flagged = {c["id"] for c in sel if aud(c)[-1]}
-        xb_ids = {}
+        xb_ids, unseen_ = {}, {}
+        # two cards of one person: one row
+        _row_of = {x: t for t, ids_ in (res.get("merged") or {}).items() for x in ids_}
         # cards approved over a cross-batch look-alike warning (coordinator r1 #6): risk of a double import
         for c in sel:
-            for h in U.history(c["id"]):
+            hist_ = U.history(c["id"])
+            low_, row_ = U.unseen_checks(c, hist_), _row_of.get(c["id"], c["id"])
+            if low_ and row_ in _imp_ids:
+                unseen_.setdefault(row_, []).extend(low_)
+            for h in hist_:
                 if h["action"] == "cross_batch_confirmed":
                     d_ = h.get("detail") if isinstance(h.get("detail"), dict) else {}
                     xb_ids[c["id"]] = d_.get("cards") or []
@@ -923,6 +935,9 @@ def build_export(
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
         _wl = [f"Check #{i}: {_cap(' and '.join(v))}." for i, v in sorted(_warn.items())]
+        # after _wl: about half the cards carry a Check, so the READ-ME gets one line with a number instead of one per card
+        for i, low_ in unseen_.items():
+            _warn.setdefault(i, []).extend(x[:1].lower() + x[1:] for x in _unseen(low_))
         # v0.4.9 #2: the CSV "Check" column carries every note the READ-ME points to ('see the CSV'), the 'Already exported'
         # and contacts-list-only notes included
         _hw = {
@@ -1124,6 +1139,12 @@ def build_export(
                     f"Check, to review: {cnt_[mx.REVIEW]} {U._s(cnt_[mx.REVIEW], 'card')} ({ids3([k for k, v in res['decisions'].items() if v[0] == mx.REVIEW])}) "
                     "are in neither file: a person must decide (the CSV says why)."
                     if cnt_[mx.REVIEW]
+                    else ""
+                ),
+                (
+                    f"Check: {plural(len(unseen_), 'card was', 'cards were')} approved in bulk with fields still marked Check: {ids3(sorted(unseen_))}. "
+                    f"Compare {'it' if len(unseen_) == 1 else 'them'} with the photo (the CSV says which fields)."
+                    if unseen_
                     else ""
                 ),
                 *_wl[:10],

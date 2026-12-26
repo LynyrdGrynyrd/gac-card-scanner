@@ -66,6 +66,7 @@ BODY_KEYS = {
         "dup_resolution",
         "merge_into",
         "crm_action",
+        "crm_auto",
         "crm",
         "confirm_cross_batch",
         "keep_apart",

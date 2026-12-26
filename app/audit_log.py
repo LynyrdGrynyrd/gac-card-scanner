@@ -96,7 +96,8 @@ def _audit_text(action, frm, to, d):
         if isinstance(d, dict) and d.get("override"):
             t += f' (approved despite problems: "{d["override"]}")'
         if isinstance(d, dict) and d.get("bulk"):
-            t += " (bulk)"
+            c_ = ", ".join(U.LABEL.get(k, k) for k in d.get("check") or [])
+            t += f" (bulk; still marked Check: {c_})" if c_ else " (bulk)"
         return t
     if action == "edited":
         return "edited " + ", ".join(
@@ -129,6 +130,8 @@ def _audit_text(action, frm, to, d):
             + ")"
         )
     if action == "mc_trade_choice":
+        if d and isinstance(d, dict) and d.get("auto"):
+            return "added as new MC Trade contact automatically (may already be in MC Trade)"
         return (
             "chose: update existing MC Trade contact"
             if d == "update_existing"

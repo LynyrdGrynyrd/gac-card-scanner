@@ -410,6 +410,9 @@ function aiBadge(c) {
     return ` <span class="pill ai" title="${title}">AI-checked${d.changed && d.changed.length ? " ✎" + d.changed.length : ""}</span>`;
   }
   if (s === "suggested") return ' <span class="pill ai">AI suggestions</span>';
+  // "Looks good" next to "AI check: on" sounded as if the AI had read the card. (Not "not read by AI": an earlier check may have)
+  if (S.AI_ON && c.status === "pending" && ["failed", "busy", "unavailable", "skipped"].includes(s))
+    return ` <span class="sub" title="Open the card and press “Check with AI” to try again.">AI check ${s === "skipped" ? "skipped" : "failed"}</span>`;
   return "";
 }
 let qPoll = null;
@@ -470,6 +473,26 @@ function renderQueue() {
       el = tr && (tr.querySelector(fSel) || tr.querySelector("a"));
     if (el) el.focus({preventScroll: true});
   }
+  // cards waiting in the person's other batches: the queue opens on the newest one only, and nothing else named the others
+  const more =
+    Q.s === "pending"
+      ? S.BATCHES.filter(
+          b => b.pending && b.batch !== Q.batch && (b.own || (b.batch === "__none__" && S.ME && S.ME.role !== "admin")),
+        )
+      : [];
+  $("#qOther").hidden = !Q.batch || !more.length;
+  if (more.length)
+    $("#qOther").innerHTML =
+      `${more.reduce((n, b) => n + b.pending, 0)} more to review in your other batches: ` +
+      more
+        .slice(0, 5)
+        .map(
+          b =>
+            `<a href="#queue?s=pending&batch=${esc(encodeURIComponent(b.batch))}">${esc(b.batch_label || b.batch)}</a> (${b.pending})`,
+        )
+        .join(", ") +
+      (more.length > 5 ? ` and ${more.length - 5} more under “More batches…”` : "") +
+      ".";
   const anyFilter = Q.na || Q.att || Q.nx || Q.dup || Q.text || Q.batch;
   $("#qEmpty").hidden = rows.length > 0;
   if (!Q.cards.length) $("#qEmpty").textContent = "No cards yet. Go to “Scan cards” to add some.";
@@ -491,7 +514,7 @@ function renderQueue() {
     !(Q.reading && Q.batch === Q.reading)
   )
     $("#qEmpty").innerHTML =
-      `<b>✓ All done:</b> no pending cards in ${esc(($("#fBatch").selectedOptions[0] || {}).textContent || "this batch")}.` +
+      `<b>✓ ${more.length ? "This batch is done" : "All done"}:</b> no pending cards in ${esc(($("#fBatch").selectedOptions[0] || {}).textContent || "this batch")}.` +
       (Q.cards.some(c => c.status === "approved")
         ? ` <a href="#export" data-export-from="${esc(Q.batch || "")}">Export it</a>`
         : " Nothing to export: no card was approved."); // round 20   // round 15 (part-timer r14)
@@ -660,7 +683,9 @@ async function bulk_(status, btn, ids) {
   }
   const lk0 = pre ? pre.lookalikes || [] : [],
     ai0 = pre ? pre.ai_pending || [] : [],
-    sk0 = pre ? pre.skipped || [] : [];
+    sk0 = pre ? pre.skipped || [] : [],
+    chk0 = pre ? pre.to_check || [] : [],
+    new0 = pre ? pre.crm_new || [] : [];
   // round 16 (reviewer r15 N2, coordinator r15 #6): words instead of raw scores, and long lists are capped
   const why16 = w =>
     String(w || "")
@@ -678,25 +703,57 @@ async function bulk_(status, btn, ids) {
         cap17(sk0, x => `<li>${cardLink(x.id)}: ${esc(why16(x.why))}</li>`),
       )}</li>`,
     );
+  if (chk0.length) {
+    const byAi = chk0.filter(x => x.ai);
+    line.push(
+      `<li><b>${plural(chk0.length, "card")}</b> ${chk0.length === 1 ? "has" : "have"} something to check${byAi.length ? ` (${byAi.length} filled by the AI)` : ""}. ${show(
+        chk0.length,
+        cap17(
+          byAi.concat(chk0.filter(x => !x.ai)),
+          x => `<li>${cardLink(x.id)}: ${esc(x.fields.map(k => LABEL[k] || k).join(", "))}</li>`,
+          50,
+        ),
+      )}</li>`,
+    );
+  }
   if (ai0.length) line.push(`<li>${plural(ai0.length, "card")}: AI check not finished (approving cancels it).</li>`);
   if (lk0.length)
     line.push(
-      `<li>${plural(lk0.length, "card")} may already be in MC Trade. ${show(
+      `<li>${plural(lk0.length, "card")} may be approved in another batch already. ${show(
         lk0.length,
         cap17(lk0, w => `<li>${cardLink(w.id)}: ${esc(why16(w.why))}</li>`),
       )}</li>`,
     );
+  if (new0.length)
+    line.push(
+      `<li>${plural(new0.length, "card")} may already be in MC Trade. Approve adds ${new0.length === 1 ? "it" : "them"} as new. ${show(
+        new0.length,
+        cap17(new0, x => `<li>${cardLink(x.id)}: ${esc(x.name)}${x.sample ? " (practice contacts)" : ""}</li>`),
+      )}</li>`,
+    );
   if (decided.length) line.push(`<li>${plural(decided.length, "card")} already decided.</li>`);
   const preHtml = line.length ? `<ul>${line.join("")}</ul>` : "";
-  const restN = pre ? (pre.would_approve || []).filter(i => !lk0.some(w => w.id === i)).length : 0;
+  const alike = new Set(lk0.map(w => w.id)),
+    open = new Set(chk0.map(x => x.id)),
+    noAlike = pre ? (pre.would_approve || []).filter(i => !alike.has(i)).length : 0,
+    restN = pre ? (pre.would_approve || []).filter(i => !alike.has(i) && !open.has(i)).length : 0;
   const goN = pre ? (pre.would_approve || []).length : ids.length; // round 16 (newcomer r15 #1): the button counts what really happens
   let goBtns = [];
-  if (lk0.length)
+  if (lk0.length || chk0.length)
     goBtns = [
       ...(restN
-        ? [{label: `Approve the other ${restN}, leave the look-alikes pending`, cls: "ok", value: "rest"}]
+        ? [
+            {
+              label: `Approve the other ${restN}` + (chk0.length ? "" : ", leave the look-alikes pending"),
+              cls: "ok",
+              value: "rest",
+            },
+          ]
         : []),
-      {label: allN17(goN), value: "goxb"},
+      ...(lk0.length && noAlike > restN
+        ? [{label: `Approve ${noAlike}, leave the look-alikes pending`, value: "noalike"}]
+        : []),
+      {label: allN17(goN), value: lk0.length ? "goxb" : "go"},
     ];
   else if (goN) goBtns = [{label: `${verb} ${goN}`, cls: status === "approved" ? "ok" : "danger", value: "go"}];
   const r = await ask({
@@ -724,8 +781,10 @@ async function bulk_(status, btn, ids) {
   }
   let res = null,
     xbOk = r.value === "goxb",
-    ids_ = r.value === "rest" ? ids.filter(i => !lk0.some(w => w.id === i)) : ids;
-  if (r.value === "goxb" || r.value === "rest") r.value = "go";
+    ids_ = ids;
+  if (r.value === "rest" || r.value === "noalike")
+    ids_ = ids.filter(i => !alike.has(i) && !(r.value === "rest" && open.has(i)));
+  if (["goxb", "rest", "noalike"].includes(r.value)) r.value = "go";
   for (let round = 0; round < 3; round++) {
     // round 9 (coordinator N7): cross-batch look-alikes are asked about BEFORE approving
     let ask_ = null;
@@ -781,7 +840,7 @@ async function bulk_(status, btn, ids) {
     const msg =
       `Done: ${plural(res.updated.length, "card")} ${status}.` +
       (res.skipped.length ? ` ${res.skipped.length} skipped (still pending: open them from the queue).` : "") +
-      (warn.length ? ` ${plural(warn.length, "card")} may already be in MC Trade.` : ""); // round 21: no second dialog repeating the list
+      (warn.length ? ` ${plural(warn.length, "card")} may be approved in another batch already.` : ""); // round 21: no second dialog repeating the list
     toast(msg, res.skipped.length || warn.length ? 7000 : 4500, res.updated.length > 0);
     refreshUndo();
     refreshCounts(); // round 12 (reviewer r10): nav badge follows a bulk decision
@@ -855,4 +914,4 @@ $("#archiveAll").onclick = async e => {
     await loadQueue();
   });
 };
-export {Q, STATUS, applyQueueState, confBar, loadQueue};
+export {Q, STATUS, applyQueueState, confBar, loadQueue, renderQueue};

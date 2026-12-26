@@ -472,6 +472,7 @@ def log(cid, reviewer, action, frm=None, to=None, detail=None):
         )
 
 
+AS_NEW_AUTO = {"choice": "create_new", "auto": True}  # history: the MC Trade answer that nobody gave
 EXPORTED_EDIT_NOTE = "Saved. " + EDITED_AFTER
 
 
@@ -1284,6 +1285,52 @@ def _low_after_ai(f, src, m):
     from . import merge
 
     return low + [k for k in merge.disputed(f, other) if k not in low]
+
+
+def _open_checks(c, m):
+    """(the fields of a card that still carry a Check, whether the AI filled one of them)"""
+    try:
+        src = json.loads(m.get("field_sources") or "{}")
+    except Exception:
+        src = {}
+    low = _low_after_ai(c["fields"], src, m)
+    ai_ = {"name" if k in ("first_name", "last_name") else k for k, v in src.items() if str(v).startswith("ai")}
+    return low, bool(ai_ & set(low))
+
+
+def unseen_checks(c, hist):
+    """The fields that carried a Check when the card was approved in bulk, as long as nobody has had it open since (an edit,
+    or an approval of its own). After an Undo nobody knows what is left of an edit, so it counts as not seen."""
+    low, seen = [], False
+    for h in hist:
+        if h["action"] == "decision" and h["to_status"] == "approved":
+            low, seen = (h["detail"] or {}).get("check") or [], False
+        elif h["action"] in ("edited", "undo"):
+            seen = h["action"] == "edited"
+    return low if c["status"] == "approved" and not seen else []
+
+
+def _carry_check(tf, tsrc, f, src, low, k, added=False):
+    """Field k was copied from fields f into tf: its Check mark and its source come along (without them a doubtful value
+    looked checked on the other card). low: the marked fields of f. added: put beside values tf had, so an open mark stays."""
+    n = "name" if k in ("first_name", "last_name") else k
+    marked = n in low or k in low
+    if added and not marked:
+        return
+    was, new = (tf.get("confidence") or {}).get(n), (f.get("confidence") or {}).get(n)
+    if new is not None and new < 0.6 and not marked:
+        new = None  # a poor read that a person or the AI has confirmed
+    if n == "name" or added:  # one mark for two values
+        new = min((x for x in (was, new) if x is not None), default=None)
+    tf["confidence"] = {x: v for x, v in (tf.get("confidence") or {}).items() if x != n}
+    if new is not None:
+        tf["confidence"][n] = new
+    old = tf.get("needs_review") or []
+    keep = [x for x in old if x != n or n == "name"]
+    tf["needs_review"] = keep + ([n] if marked and n not in keep else [])
+    tsrc.pop(k, None)
+    if src.get(k):
+        tsrc[k] = src[k]
 
 
 def _as_row(c):
@@ -2298,6 +2345,8 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
             ),
             "sources": src,
         }
+        # approved in bulk: the export sends people here to check these fields, and above the marks of the AI are dropped
+        out["low"] += [k for k in unseen_checks(c, out["history"]) if k not in out["low"]]
         for x in d["queue"]:
             o = store.get(x["card_id"])
             if o:
@@ -5631,9 +5680,14 @@ def _update(cid, request, body, internal=False):
         set_meta(cid, field_sources=json.dumps(src))
     if body.get("crm_action") in ("update_existing", "create_new"):
         # (update_existing is refused earlier unless an admin switched it on)
+        # crm_auto: with updates off the page sends the only possible answer itself. That is no choice of the reviewer, and
+        # an answer stored before is no new one.
+        auto_ = body.get("crm_auto") is True
+        if not (auto_ and meta(cid).get("crm_action") == body["crm_action"]):
+            as_new = auto_ and body["crm_action"] == "create_new"
+            # manager-r8 L-r8-5: this call sat inside the comment
+            log(cid, rv, "mc_trade_choice", detail=AS_NEW_AUTO if as_new else body["crm_action"])
         set_meta(cid, crm_action=body["crm_action"])
-        # manager-r8 L-r8-5: this call sat inside the comment
-        log(cid, rv, "mc_trade_choice", detail=body["crm_action"])
     if apart_:
         ids = _keep_ids(c, f2, cs_, metas_, body)
         set_meta(cid, kept_apart=json.dumps(sorted(_kept(meta(cid)) | set(ids))), dup_resolution="keep_both")
@@ -5645,6 +5699,8 @@ def _update(cid, request, body, internal=False):
         unkept = []
         # v0.4.3 #6: the person may choose per field
         mk_ = body.get("merge_keep") if isinstance(body.get("merge_keep"), dict) else {}
+        src_, tsrc = sources(cid), sources(merge_tgt["id"])
+        low_ = _low_after_ai(f, src_, meta(cid))
 
         for k in TEXT_FIELDS:  # every text field, so a new one can't be left out of a merge
             pk = merge_pick(tf, f, k)
@@ -5659,6 +5715,7 @@ def _update(cid, request, body, internal=False):
                         unkept.append(f"{lab_}: {tf[k]}")
                 filled[k] = f[k]
                 tf[k] = f[k]
+                _carry_check(tf, tsrc, f, src_, low_, k)
             elif f.get(k) and tf.get(k) and _merge_ws(f[k]) != _merge_ws(tf[k]) and not _merge_unreadable(k, f[k]):
                 unkept.append(f"{lab_}: {f[k]}")  # v0.4.3 #6: never dropped silently; it goes to the note
         for k in ("emails", "social"):
@@ -5679,6 +5736,7 @@ def _update(cid, request, body, internal=False):
                         tf["confidence"] = dict(tf.get("confidence") or {}, emails=sc_)
                 tf["emails"] = keep_
             if add:
+                _carry_check(tf, tsrc, f, src_, low_, k, added=bool(tf.get(k)))
                 tf[k] = tf.get(k, []) + add
                 filled[k] = add
         nums = {_digits(p["number"]) for p in tf.get("phones", [])}
@@ -5702,6 +5760,7 @@ def _update(cid, request, body, internal=False):
                     and any(d_ != _digits(q["number"]) and d_.endswith(_digits(q["number"])) for d_ in full)
                 )
             ]
+            _carry_check(tf, tsrc, f, src_, low_, "phones", added=bool(keep_p))
             tf["phones"] = keep_p + addp
             filled["phones"] = addp
         dn = (body.get("note") if body.get("note") is not None else c.get("note") or "").strip()
@@ -5719,6 +5778,7 @@ def _update(cid, request, body, internal=False):
             if isinstance(tf.get(k_), dict):
                 tf[k_] = {x: y for x, y in tf[k_].items() if x not in filled and x not in replaced}
         store.update(merge_tgt["id"], fields=tf)
+        set_meta(merge_tgt["id"], field_sources=json.dumps(tsrc))
         log(
             merge_tgt["id"],
             rv,
@@ -6458,6 +6518,7 @@ def _attach_back_write(cid, c0, r, name, initials, user):
     b = dict(r["fields"])
     filled = {}
     src = sources(cid)
+    low_, back_ = low_fields(b), dict.fromkeys(QR_KEYS + ("credentials", "other_address"), "back")
     held = {}
     # round 11 (skeptic R10-1): only emails that are literally printed on the back are added (the parser can guess one
     # from a name + website line, e.g. st@strandline-analytics.net); a guessed one is reported, not saved
@@ -6489,7 +6550,7 @@ def _attach_back_write(cid, c0, r, name, initials, user):
                 continue  # skeptic R9-4
             f[k] = b[k]
             filled[k] = b[k]
-            src[k] = "back"
+            _carry_check(f, src, b, back_, low_, k)
     for k in ("emails", "phones"):
         if f.get(k) and b.get(k):
             have = {json.dumps(x, sort_keys=True) for x in f[k]}
@@ -6504,6 +6565,7 @@ def _attach_back_write(cid, c0, r, name, initials, user):
                 f[k] = f[k] + add
                 filled[k] = add
                 src[k] = src.get(k) or "back"
+                _carry_check(f, src, b, back_, low_, k, added=True)
     if user:
         snapshot([cid], user, f"Add back of card #{cid}")
     store.update(cid, fields=f)
@@ -6600,7 +6662,7 @@ def _bulk(request, body):
             )
     from . import consistency
 
-    todo, skipped, warnings, as_new = [], [], [], set()
+    todo, skipped, warnings, as_new, crm_new, to_check = [], [], [], set(), [], {}
     vers = body.get("versions") if isinstance(body.get("versions"), dict) else {}
     # read once for all cards (this used to happen again for each one): nothing is written before the last check
     cs, metas = _active()
@@ -6727,6 +6789,11 @@ def _bulk(request, body):
                         + (f" …and {len(xb) - 10} more" if len(xb) > 10 else ""),
                     }
                 )
+            if i in as_new and d["crm"]:
+                crm_new.append({"id": i, "name": d["crm"][0]["name"], "sample": bool(d["crm"][0].get("sample"))})
+            low, ai_ = _open_checks(c, _mi)
+            if low:
+                to_check[i] = {"id": i, "fields": low, "ai": ai_}
         todo.append(c)
     W_, S_ = _bulk_scrub(
         warnings, skipped, vis_, metas
@@ -6738,6 +6805,8 @@ def _bulk(request, body):
             "would_approve": [c["id"] for c in todo],
             "skipped": S_,
             "lookalikes": W_,
+            "to_check": list(to_check.values()),  # approved all the same if the person says so
+            "crm_new": crm_new,
             "ai_pending": [
                 c["id"] for c in todo if (metas.get(c["id"]) or {}).get("ai_status") in ("queued", "checking")
             ],
@@ -6765,13 +6834,16 @@ def _bulk(request, body):
         for c in todo:
             if c["id"] in as_new:
                 set_meta(c["id"], crm_action="create_new")
-                log(c["id"], rv, "mc_trade_choice", detail="create_new")
+                log(c["id"], rv, "mc_trade_choice", detail=AS_NEW_AUTO)
             nt = c.get("note")
             if st == "approved" and STALE_DUP.search(nt or ""):
                 nt = STALE_DUP.sub("", nt).strip(" |")
                 set_meta(c["id"], dup_resolution=None)
             store.update(c["id"], status=st, reviewer=rv, note=nt)
-            log(c["id"], rv, "decision", c["status"], st, {"bulk": True})
+            open_ = to_check.get(c["id"])
+            log(
+                c["id"], rv, "decision", c["status"], st, {"bulk": True} | ({"check": open_["fields"]} if open_ else {})
+            )
             if st in ("approved", "rejected") and meta(c["id"]).get("ai_status") == "queued":
                 AI_WAIT.pop(c["id"], None)
                 set_meta(
