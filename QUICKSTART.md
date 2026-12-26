@@ -42,7 +42,7 @@ Click **Review this batch**. Open each card, compare the fields with the photo, 
 
 ![Review screen](app/static/ui/help-img/06_review_card.webp)
 
-- **Yellow** fields were hard to read: check them against the photo.
+- **Yellow** fields are the most likely to be wrong: look at those first, then compare the other fields with the photo too.
 - **First name is required.** A blank first name, an email without "@" or a phone with fewer than 7 digits can't be approved, not even with "Approve anyway". All problems are listed together.
 - The optional **AI double-check** takes about 45 seconds of AI model time per card (median of 48 measured checks; 9 in 10 within about 75 seconds), plus any wait in the AI line: cards are checked one at a time, so with others ahead it takes longer (the card shows its place in line). It checks the saved card, so save first. If it is busy the box says so, and you don't need to wait for it. It never changes what you typed: when you already worked on the card it offers suggestions you accept or keep; on an untouched card it fills in the form and shows what it changed; edit a value to change it.
 - **"from QR code"** means the detail came from the card's QR code, which is very reliable.

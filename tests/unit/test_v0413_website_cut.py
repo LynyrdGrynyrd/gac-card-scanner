@@ -74,16 +74,19 @@ def test_parser_sees_a_word_before_the_address():
 
 
 def test_merge_ai_reads_a_longer_address():
+    merged = lambda f, v: M.mark_disputed(M.merge(copy.deepcopy(f), v, ""), v)  # as pipeline.scan does
     f = _f("field.edu/programs", email="ada@other.example.com", conf=0.95)
-    out = M.merge(copy.deepcopy(f), {"website": "northfield.edu/programs"}, "")
+    out = merged(f, {"website": "northfield.edu/programs"})
     assert (
         out["website"] == "field.edu/programs"
         and out["confidence"]["website"] == 0.5
         and "website" in out["needs_review"]
     )
-    for vw in ("field.edu/programs", "www.field.edu", "acme.com"):
-        out = M.merge(copy.deepcopy(f), {"website": vw}, "")
+    for vw in ("field.edu/programs", "www.field.edu", "not on the card", "linkedin.com/in/ada"):
+        out = merged(f, {"website": vw})
         assert out["confidence"]["website"] == 0.95, vw
+    out = merged(f, {"website": "acme.com"})  # another website altogether is a disagreement too
+    assert out["website"] == "field.edu/programs" and out["confidence"]["website"] == 0.5
 
 
 @pytest.fixture

@@ -5,6 +5,7 @@ supported by OCR evidence or fills a gap. Anything VLM-only is flagged for revie
 import copy, re
 from difflib import SequenceMatcher
 from . import parser as P
+from .surecheck import lower
 
 
 def _n(s):
@@ -67,6 +68,71 @@ def _dept_ok(vv, title, company, vtitle=""):
     ):
         return False
     return True
+
+
+def digits(number):
+    """The digits of a phone number, without an extension."""
+    return re.sub(r"\D", "", re.sub(r"(?i)\s*(?:ext?\.?|x|#)\s*\d+\s*$", "", str(number or "")))
+
+
+def _same_number(a, b):
+    """The same phone number, with or without a country or area code on either side."""
+    n = min(len(a), len(b))
+    return n >= 7 and a[-min(n, 10) :] == b[-min(n, 10) :]
+
+
+def _host(url):
+    return re.sub(r"^(https?://)?(www\.)?", "", (url or "").strip().lower()).split("/")[0]
+
+
+def other_readings(f, v):
+    """Compares the AI's answer with the card's values: {field: what the AI read there that the card does not hold}.
+    "" (or []) = it read the same. A field is left out when the AI read nothing there, or not everything the card holds, so
+    it says nothing about the value."""
+    if not isinstance(v, dict):
+        return {}
+    text = lambda d, k: str(d.get(k) or "").strip() if isinstance(d.get(k), str) else ""
+    name = lambda d: f"{text(d, 'first_name')} {text(d, 'last_name')}".strip()
+    out = {}
+    for k in ("name", "title", "company", "address"):
+        mine, ai = (name(d) if k == "name" else text(d, k) for d in (f, v))
+        if ai:
+            out[k] = "" if _nu(ai) == _nu(mine) else ai
+    ai = text(v, "website")
+    if f.get("website") and re.fullmatch(r"([a-z0-9-]+\.)+[a-z]{2,}", _host(ai)) and not P.SOCIAL.search(ai):
+        out["website"] = "" if _host(ai) == _host(f["website"]) else ai
+    mine = {str(e).strip().lower() for e in f.get("emails") or []}
+    ai = {e.strip().lower() for e in v.get("emails") or [] if isinstance(e, str) and P.EMAIL.fullmatch(e.strip())}
+    if ai - mine or ai and ai == mine:
+        out["emails"] = sorted(ai - mine)
+    numbers = [str(p.get("number") or "") for p in v.get("phones") or [] if isinstance(p, dict)]
+    ai = {d: n for n in numbers if len(d := digits(n)) >= 7}
+    mine = [digits(p.get("number")) for p in f.get("phones") or [] if isinstance(p, dict)]
+    new = [n for d, n in ai.items() if not any(_same_number(d, m) for m in mine)]
+    if new or ai and all(any(_same_number(d, m) for d in ai) for m in mine):
+        out["phones"] = new
+    return out
+
+
+def _numbers(address):
+    """House number, suite, ZIP ... of an address; the last four digits of a ZIP+4 are often left out."""
+    return set(re.findall(r"\d+", re.sub(r"\b(\d{5})-\d{4}\b", r"\1", address or "")))
+
+
+def disputed(f, other):
+    """The fields of other_readings() where the card or the AI must be wrong, so the value is not "sure" (an OCR 'd' read as
+    'c' in an email went out at 0.97). An address counts when the AI read a number the card lacks (another house number or
+    ZIP, a suite); its other differences are mostly punctuation, "St." for "Street", or a ZIP the AI left out."""
+    plain = ("emails", "phones", "website")
+    return [
+        k for k, x in other.items() if x and (k in plain or k == "address" and _numbers(x) - _numbers(f.get("address")))
+    ]
+
+
+def mark_disputed(f, v, skip=()):
+    """Marks the fields where the AI's answer v contradicts the card "Check" (values untouched). Not done in merge(): the
+    clean-up after it can still rewrite a value. skip: values that did not come from a reader (a QR code)."""
+    return lower(f, [k for k in disputed(f, other_readings(f, v)) if k not in skip])
 
 
 def merge(f, v, ocr_text):
@@ -202,18 +268,6 @@ def merge(f, v, ocr_text):
             f["emails"] = ok
             src["emails"] = "vlm"
             conf["emails"] = 0.6
-    elif ve and conf.get("emails") is not None:
-        # v0.4.13 (real cards): the rules' email is kept, but when the AI read the same address with a letter or two
-        # different (same domain), one of them misread it: not "sure" (an OCR 'd' read as 'c' went out at 0.97)
-        have_e = {e.lower() for e in f["emails"]}
-        for e in f["emails"]:
-            lp, _, d = e.lower().partition("@")
-            if any(
-                x not in have_e and x.endswith("@" + d) and SequenceMatcher(None, lp, x.split("@")[0]).ratio() >= 0.75
-                for x in ve
-            ):
-                conf["emails"] = min(conf["emails"], 0.5)
-                break
     od = re.sub(r"\D", "", ocr_text)
     have = {re.sub(r"\D", "", p["number"])[-7:] for p in f.get("phones", [])}
     TYPES = {
@@ -275,13 +329,6 @@ def merge(f, v, ocr_text):
         f["website"] = g("website").lower()
         src["website"] = "vlm"
         conf["website"] = 0.6
-    elif f.get("website") and vw and conf.get("website") is not None:
-        # v0.4.13 (real cards): the AI read a longer address that ends with the rules' one ('northfield.edu' vs
-        # 'field.edu'): the rules' website probably lost its first word, so it is not "sure"
-        from .consistency import cut_front, _dom
-
-        if cut_front(vw.split("/")[0], _dom(f["website"])):
-            conf["website"] = min(conf["website"], 0.5)
     f["confidence"] = conf
     f["vlm_fields"] = src
     vals = [x for x in conf.values() if x is not None]

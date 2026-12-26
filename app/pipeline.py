@@ -2,7 +2,7 @@
 Stages: QR/vCard decode -> hybrid OCR (PP-OCR det + Tesseract rec) -> rule parser -> optional local VLM merge."""
 
 import difflib, json, os, re
-from . import email_evidence, ocr, parser, qr
+from . import email_evidence, ocr, parser, qr, surecheck
 
 FIX_KEYS = ("title", "company", "emails", "phones", "website", "address")
 
@@ -77,13 +77,14 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     r = ocr.run_ocr(data, engine)
     lines0 = r.get("lines")  # v0.4: full-frame lines (the crop pass has other coordinates)
     f = parser.from_vlm(r["structured"]) if "structured" in r else parser.parse(r["text"], r.get("lines"))
-    crop_lines = []
+    crop_lines, cropped, filled = [], None, {}
     qr_email = None
+    qr_fields = set()
     # second pass on the perspective-cropped card (phone photos): fill fields the full-frame pass missed
     if r["engine"].startswith("ppocr") and os.getenv("CARD_CROP", "1") == "1":
         r2 = ocr.hybrid_ocr(data, crop=True)
         if r2:
-            f2 = parser.parse(r2["text"], r2.get("lines"))
+            cropped = f2 = parser.parse(r2["text"], r2.get("lines"))
             crop_lines = r2.get("lines") or []
             names = ("first_name", "last_name")
             if all(not f.get(k) or _sq(f[k]).casefold() == _sq(f2.get(k)).casefold() for k in names):
@@ -104,6 +105,7 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
             ):
                 if not f.get(k) and f2.get(k):
                     f[k] = f2[k]
+                    filled[k] = (f2.get("confidence") or {}).get(k)
             seen = {ln.strip().lower() for ln in r["text"].splitlines()}
             # don't show the front twice
             extra = [ln for ln in r2["text"].splitlines() if ln.strip() and ln.strip().lower() not in seen]
@@ -119,11 +121,13 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
             for k, val in v.items():
                 if val:
                     f[k] = val
-                    f.setdefault("confidence", {})[("name" if k in ("first_name", "last_name") else k)] = 0.99
+                    qr_fields.add(field := "name" if k in ("first_name", "last_name") else k)
+                    f.setdefault("confidence", {})[field] = 0.99
             f["sources"]["qr"] = "vcard"
             break
         elif not f["website"] and t.lower().startswith(("http", "www")):
             f["website"] = t
+            qr_fields.add("website")
     if not qr_email:
         email_evidence.apply(f, lines0, crop_lines, r["text"])
     cons = os.getenv("CONSISTENCY", "1") == "1"
@@ -147,6 +151,11 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
             f["sources"]["vlm_error"] = str(e)[:200]
     if os.getenv("REALCARD_POSTFIX", "1") == "1":
         f = postfix_marked(f)
+    # A field only the cropped pass found keeps that pass's confidence: without one it was never marked "Check", so an email
+    # the parser had guessed (0.5) looked sure. Set after the AI merge, which chooses values by these numbers.
+    for k, x in filled.items():
+        if x is not None and f.get(k) and f["confidence"].get(k) is None:
+            f["confidence"][k] = x
     if qr_email:
         f["emails"] = qr_email
         f.setdefault("confidence", {})["emails"] = 0.99
@@ -160,9 +169,15 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     mark_read_changes(f, r["text"])
     # v0.4.15: fields the card does not back up are not "sure" (values untouched)
     if os.getenv("SURE_CHECK", "1") == "1":
-        from . import surecheck
-
         surecheck.apply(f, r["text"])
+    if os.getenv("READ_CHECK", "1") == "1":  # the two readers (or the two passes) do not agree (values untouched)
+        from . import readcheck
+
+        readcheck.apply(f, (lines0, crop_lines), cropped, skip=qr_fields | set(f.get("vlm_fields") or {}))
+    # Fields where the AI read something else. Compared last: the clean-up can rewrite a value after the merge, and the checks
+    # above raise a field again when the rewritten values fit each other. A QR code's values are exact.
+    if f["sources"].get("vlm"):
+        merge.mark_disputed(f, v, skip=qr_fields)
     if f.get("email_evidence"):
         email_evidence.mark_for_review(f)
     try:

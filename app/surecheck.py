@@ -1,14 +1,15 @@
 """v0.4.15 (real-card benchmark, Nov 2026): "sure but wrong" guard.
 
-Runs last, on the final values. It never changes or drops a value; it only lowers a field's confidence to 0.5 (so the
-review screen shows "Check") when the value is not backed up by what is printed on the card:
+Runs last, on the final values. It never changes or drops a value; it only lowers a field's confidence (so the review
+screen shows "Check") when the value is not backed up by what is printed on the card:
 
 * department: a department line from the AI or the rules is sure only when it stands on its own line, is not part of
   the title line, does not start with a role word, and (on cards with no email or website, which are mostly old
   trade cards) carries a real department word ("Department", "Division of", "School of", ...).
 * name: the card must print the last name outside the email/website, the name must look like a person's name, and
   the name line must not be a company ("J. H. Harvey & Co.") or several people ("Harry and June ...").
-* address: no phone number, no directions ("between ...", "near ...", "rear of ...") and not two addresses run together.
+* address: no phone number, no directions ("between ...", "near ...", "rear of ..."), not two addresses run together, and
+  not only "city, state ZIP" (the street line was missed).
 * company: not a web address and not just the person's own name.
 """
 
@@ -16,7 +17,9 @@ import re, difflib
 from . import parser as P
 
 LOW = 0.5  # below the 0.6 "Check" line, same value the AI merge uses for unsupported fields
-SURE = 0.6  # only fields at or above this are lowered (already-flagged fields are left alone)
+# An address that splits cleanly into street/city/state/ZIP is trusted from 0.45 up whatever the OCR scored
+# (ui.low_fields), so 0.5 never showed a "Check" on the very addresses these rules are about.
+LOW_ADDRESS = 0.4
 
 
 def _n(s):
@@ -158,10 +161,17 @@ _DIRECTIONS = re.compile(
 _TWO_ADDR = re.compile(r"(?i)\b(residence|res\.|office|mill|works|factory|plant|warehouse|branch)\s*(?:at|:)")
 
 
+# the whole address is "Akron, OH 44308"; "One Cascade Plaza, Akron, OH 44308" has a street
+_NO_STREET = re.compile(r"[^\W\d][^\d,]*[.,]?\s*\b[A-Z]{2}\.?,?\s*\d{5}(?:-\d{4})?")
+_MISREAD_BLVD = re.compile(r"(?i)\bb[i1|]vd\b")
+
+
 def address_ok(f):
-    a = f.get("address") or ""
+    a = (f.get("address") or "").strip()
     if not a:
         return True
+    if _NO_STREET.fullmatch(a) or _MISREAD_BLVD.search(a):
+        return False
     if _PHONEISH.search(a):
         return False
     if _DIRECTIONS.search(a):
@@ -205,6 +215,21 @@ def company_ok(f):
     return True
 
 
+def lower(f, fields):
+    """Mark fields "Check": lower their confidence and list them in needs_review. Never raises one, never changes a value."""
+    if not fields:
+        return f
+    conf = f.setdefault("confidence", {})
+    for k in fields:
+        low = LOW_ADDRESS if k == "address" else LOW
+        conf[k] = low if conf.get(k) is None else min(conf[k], low)
+    nr = f.get("needs_review") or []
+    f["needs_review"] = nr + [k for k in fields if k not in nr]
+    vals = [x for x in conf.values() if isinstance(x, (int, float))]
+    f["overall_confidence"] = round(min(sum(vals) / len(vals), min(vals) + 0.25), 2)
+    return f
+
+
 def apply(f, text):
     """Lower confidence (never values) for fields the card does not back up. Returns f (changed in place)."""
     conf = f.setdefault("confidence", {})
@@ -215,19 +240,4 @@ def apply(f, text):
         "address": address_ok(f),
         "company": company_ok(f),
     }
-    nr = list(f.get("needs_review") or [])
-    low = []
-    for k, ok in checks.items():
-        x = conf.get(k)
-        if ok or x is None or x < SURE:
-            continue
-        conf[k] = LOW
-        low.append(k)
-        if k not in nr:
-            nr.append(k)
-    if low:
-        f["needs_review"] = nr
-        vals = [x for x in conf.values() if isinstance(x, (int, float))]
-        if vals:
-            f["overall_confidence"] = round(min(sum(vals) / len(vals), min(vals) + 0.25), 2)
-    return f
+    return lower(f, [k for k, ok in checks.items() if not ok and conf.get(k) is not None])

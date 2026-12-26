@@ -5,7 +5,7 @@ drops below the "Check" line. All examples are made up."""
 
 import copy
 import pytest
-from app import surecheck as S, pipeline, ocr, qr
+from app import surecheck as S, pipeline, ocr, qr, ui
 
 
 def _f(**kw):
@@ -147,7 +147,26 @@ def test_address_with_extra_text_is_check():
         "Office: 31-35 Archer Str. Nicosia, Residence: 7 Acropolis Ave.",
     ):
         out = run(_f(address=a))
-        assert out["confidence"]["address"] == 0.5 and out["address"] == a, a
+        # below 0.45: ui.low_fields trusts an address that splits cleanly from there up, so at 0.5 no Check was shown
+        assert out["confidence"]["address"] < 0.45 and out["address"] == a, a
+        assert "address" in ui.low_fields(out), a
+
+
+# the address lost its street line, or "Blvd" was misread: both used to be shown as sure
+@pytest.mark.parametrize(
+    ("address", "marked"),
+    [
+        ("Akron, OH 44308", True),
+        ("Cuyahoga Falls. OH 44221", True),
+        ("120 Market Bivd, Akron, OH 44308", True),
+        ("120 Market Blvd, Akron, OH 44308", False),
+        ("PO Box 12, Akron, OH 44308", False),
+        ("One Cascade Plaza, Akron, OH 44308", False),
+    ],
+)
+def test_address_without_a_street(address, marked):
+    out = run(_f(address=address))
+    assert ("address" in ui.low_fields(out)) == marked and out["address"] == address
 
 
 # ---- company

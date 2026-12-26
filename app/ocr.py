@@ -398,6 +398,8 @@ def _finish(img, lines, engine):
         readings = [original[k] for k in ("alt", "tess", "reread") if original.get(k)]
         if any(_email_candidate(t) for t in readings):
             line["readings"] = readings
+        if "tess" in original:  # what the second reader (Tesseract) saw on this line: evidence for readcheck
+            line["second"] = [original[k] for k in ("tess", "reread") if original.get(k)]
     return {"engine": engine, "text": text, "lines": meta, "ocr_conf": round(conf, 2)}
 
 
