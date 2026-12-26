@@ -299,7 +299,7 @@ async function aiQueueTick() {
       n = (q.waiting || 0) + (q.running || 0);
     if (S.AI_ON !== a.enabled) {
       S.AI_ON = a.enabled;
-      if (Q.cardsFor !== undefined && !$("#v-queue").hidden) renderQueue(); // "Not read by AI" depends on it
+      if (Q.cardsFor !== undefined && !$("#v-queue").hidden) renderQueue(); // "AI check failed" depends on it
     }
     // round 16 (coordinator r15 #2): everyone sees whether the AI double-check is on (read-only; an admin changes it in Settings)
     $("#aiQueue").hidden = false;

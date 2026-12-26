@@ -73,8 +73,8 @@ def test_bulk_approve_says_what_is_left_to_check_and_all_done_is_true(new_page, 
     page.goto("/ui#queue")
     page.reload()
     expect(page.locator("#qBody tr")).to_have_count(6)
-    expect(page.locator(f'#qBody tr[data-id="{ids[1]}"]')).to_contain_text("Not read by AI")
-    expect(page.get_by_text("Not read by AI")).to_have_count(1)
+    expect(page.locator(f'#qBody tr[data-id="{ids[1]}"]')).to_contain_text("AI check failed")
+    expect(page.get_by_text("AI check failed")).to_have_count(1)
     other = page.locator("#qOther")
     expect(other).to_have_text("2 more to review in your other batches: After-Hours (2).")
 

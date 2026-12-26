@@ -410,9 +410,9 @@ function aiBadge(c) {
     return ` <span class="pill ai" title="${title}">AI-checked${d.changed && d.changed.length ? " ✎" + d.changed.length : ""}</span>`;
   }
   if (s === "suggested") return ' <span class="pill ai">AI suggestions</span>';
-  // "Looks good" next to "AI check: on" sounded as if the AI had read the card
+  // "Looks good" next to "AI check: on" sounded as if the AI had read the card. (Not "not read by AI": an earlier check may have)
   if (S.AI_ON && c.status === "pending" && ["failed", "busy", "unavailable", "skipped"].includes(s))
-    return ' <span class="sub" title="Open the card and press “Check with AI” to try again.">Not read by AI</span>';
+    return ` <span class="sub" title="Open the card and press “Check with AI” to try again.">AI check ${s === "skipped" ? "skipped" : "failed"}</span>`;
   return "";
 }
 let qPoll = null;
