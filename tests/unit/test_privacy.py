@@ -577,3 +577,15 @@ def test_undo_that_comes_second(p, monkeypatch, what):
 
 
 # ---------------------------------------------------------------- copies merged into the card
+
+
+def test_the_page_lists_the_copies_merged_into_a_card(p):
+    a, b, c, d = (
+        person(p, "pru", first_name=n, emails=[f"{n.lower()}@pru.example.com"]) for n in ("Zeb", "Orla", "Ida", "Una")
+    )
+    merge(p, a, b)
+    merge(p, b, c)
+    merge(p, d, c)
+    assert ok(p["adm"].get(f"/api/cards/{c}"))["merged_copies"] == [a, b, d]
+    assert ok(p["adm"].get(f"/api/cards/{a}"))["merged_copies"] == []
+    assert "merged_copies" not in ok(p["rev"].get(f"/api/cards/{c}"))  # only an admin deletes

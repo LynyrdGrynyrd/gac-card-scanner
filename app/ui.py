@@ -5262,10 +5262,22 @@ def _na(m):
         return None
 
 
+def merged_copies(cid):
+    """The cards that were merged into this one, and those merged into them."""
+    rows = db().execute(
+        "WITH RECURSIVE m(id) AS (SELECT ? UNION SELECT k.card_id FROM card_meta k JOIN m "
+        "ON k.dup_resolution='merged_into:'||m.id) SELECT id FROM m JOIN cards USING(id) WHERE id!=? ORDER BY id",
+        (cid, cid),
+    )
+    return [r[0] for r in rows]
+
+
 @router.get("/api/cards/{cid}")
 def card_route(cid: CardId, request: Request):
     out = card(cid, getattr(request.state, "user", None))
     u = getattr(request.state, "user", None) or {}
+    if is_admin(u):  # the question before Delete permanently names them: they keep the photo and all details
+        out["merged_copies"] = merged_copies(cid)
     # a merge in somebody else's batch, or in one of nobody's, is refused (merge_refusal), so no "Same" button for an admin
     if u.get("id") and batch_owner_id(out["batch"]) != u["id"]:
         for x in out["dupes"]["queue"]:

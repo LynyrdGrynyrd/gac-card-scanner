@@ -370,7 +370,10 @@ $("#sRun").onclick = async e => {
   if (!r.value) return;
   await busy(btn, "Deleting…", async () => {
     const x = await post("/api/admin/retention/run", {});
-    toast(`Deleted ${x.images} photo(s) and ${x.exports} export copy(ies).`);
+    toast(
+      `Deleted ${x.images} photo(s) and ${x.exports} export copy(ies).` +
+        (x.failed ? ` ${plural(x.failed, "file")} in use now; the scanner tries again every hour.` : ""),
+    );
     loadAdmin();
   });
 };
