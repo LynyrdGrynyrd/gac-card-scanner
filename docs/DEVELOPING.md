@@ -219,6 +219,7 @@ What goes into the apps is fixed: the packages (`requirements.lock.txt`), the bu
 (`packaging/fetch_tessdata.py`). Dependabot updates only the first of these. The build uses no download cache, because other
 runs in this repository could write to it.
 
-Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer gets a
-build-provenance attestation (`gh attestation verify <file> --repo LynyrdGrynyrd/gac-card-scanner`) and is listed in
-`SHA256SUMS.txt`.
+Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer is
+listed in `SHA256SUMS.txt`, and all of them, with that list, get a build-provenance attestation
+(`gh attestation verify <file> --repo LynyrdGrynyrd/gac-card-scanner`). When that step fails, nothing is released; if only
+GitHub's service was down, **Re-run failed jobs** goes on from there.

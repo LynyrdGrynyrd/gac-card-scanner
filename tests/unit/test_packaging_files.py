@@ -152,6 +152,19 @@ def test_a_release_uses_no_shared_cache_and_no_unchecked_language_data():
     assert eng in read(".github", "workflows", "ci.yml")
 
 
+def test_nothing_is_released_without_proof_of_origin():
+    """2026-12: the step was allowed to fail, so a release could go out without it and look fine. The list of checksums had
+    no proof at all."""
+    text, wf = _workflow("release.yml")
+    assert "continue-on-error" not in text
+    names = [str(st.get("uses", st.get("run"))).split("@")[0] for st in wf["jobs"]["provenance"]["steps"]]
+    assert "SHA256SUMS.txt" in names[1] and names[2:] == ["actions/attest-build-provenance", "actions/upload-artifact"]
+    assert wf["jobs"]["provenance"]["steps"][2]["with"]["subject-path"] == "out/*"
+    assert "provenance" in wf["jobs"]["release"]["needs"]
+    assert "sha256sum --check --strict SHA256SUMS.txt" in _run(wf, "release")
+    assert "SHA256SUMS.txt)" not in _run(wf, "release")  # not made again: only the list with the proof is published
+
+
 def test_release_waits_for_green_ci():
     """v0.4.11: 0.4.5-0.4.10 were released while CI was red (pip-audit). Every build job needs `check`, and `check` only
     passes a tag whose commit has a successful ci.yml run."""
