@@ -1,4 +1,4 @@
-import os, contextlib, threading, time
+import os, contextlib, logging, threading, time
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import JSONResponse, FileResponse, Response
 from . import store
@@ -8,6 +8,14 @@ from . import ui as _ui, auth as _auth, phone as _phone, updates as _updates, re
 from . import restore as _restore
 
 
+def _log_no_query(rec):
+    """uvicorn's access log has the whole address of each request, and a search in it is a person's name: the log gets the
+    path only. Here and not as an option of the start command, so that every way to start the app has it."""
+    if isinstance(rec.args, tuple) and len(rec.args) == 5:  # client, method, address, HTTP version, status
+        rec.args = (*rec.args[:2], str(rec.args[2]).partition("?")[0], *rec.args[3:])
+    return True
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_app):
     # Everything with side effects runs here, when uvicorn SERVES the app, never on import (round 6; audit 2026-10 P2: the
@@ -15,6 +23,7 @@ async def _lifespan(_app):
     # First, before anything opens the database: a restore that a crash or power cut interrupted is finished
     if r := _restore.finish_interrupted(paths.DATA):
         print("!! " + r["message"], flush=True)
+    logging.getLogger("uvicorn.access").addFilter(_log_no_query)  # added once, also if serving restarts
     _reader.STOPPING.clear()  # serving (again): set by the last shutdown if this process served before
     _startup_checks()
     store.db()  # upgraded before anything uses it; a database from a newer version ends the start here
