@@ -99,7 +99,7 @@ def refuse(request):
     """Return a JSONResponse when demo mode refuses this request, else None."""
     from fastapi.responses import JSONResponse
 
-    p = request.url.path
+    p = request.scope["path"]
     m = request.method
     if m in ("POST", "PUT", "PATCH", "DELETE") and (p in BLOCKED or p.startswith(BLOCKED_PREFIX)):
         return JSONResponse({"error": "Disabled in the public demo."}, 403)

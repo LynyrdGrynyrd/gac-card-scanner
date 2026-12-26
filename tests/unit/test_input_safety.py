@@ -1,8 +1,10 @@
 """2026-12: odd input and the trust boundaries. Characters that can't be stored or exported, text patterns that must stay fast,
 limits on lists and notes, what the desktop page can reach, who counts as "this computer", the audit download, file rights."""
 
-import csv, io, json, os, re, sqlite3, stat, subprocess, sys, threading, time, types, urllib.error, urllib.request
+import csv, io, json, os, re, sqlite3, stat, subprocess, sys, threading, time, types
+import urllib.error, urllib.request
 import pytest
+from conftest import Client
 from fastapi.testclient import TestClient
 from test_app import mk
 from test_frontend_desktop import _launcher
@@ -536,6 +538,26 @@ def test_a_phone_upload_without_pairing_is_refused_before_it_is_read(env, phone,
         r = _up(stranger, phone, tok, data=b"x")
     assert r.status_code == 429
     phone._BAD.clear()
+
+
+def test_who_may_open_a_page_goes_by_the_path_the_routes_use(env, monkeypatch):
+    """The web address of a request is put together by the library. The routes go by the path alone, so the checks do too:
+    whatever the address says, the page that opens is the page that was checked."""
+    from starlette.datastructures import URL
+    from starlette.requests import Request
+    from app import demo, main
+
+    ui, store = env["ui"], env["store"]
+    cid = store.add("t", "", {"first_name": "Not", "last_name": "Hers"}, "")
+    ui.set_meta(cid, batch="path-check", batch_label="path-check")
+    anon = Client(main.app)
+    monkeypatch.setattr(Request, "url", property(lambda self: URL("http://testserver/static/x")))
+    assert anon.get(f"/api/cards/{cid}").status_code == 401
+    assert env["rev"].get("/api/admin/users").status_code == 403
+    assert env["rev"].get(f"/api/cards/{cid}").status_code == 404
+    assert env["adm"].get(f"/api/cards/{cid}").status_code == 200
+    monkeypatch.setenv("GAC_DEMO", "1")
+    assert env["adm"].post("/api/admin/users", json={}).json()["error"] == "Disabled in the public demo."
 
 
 # ---------------------------------------------------------------- file rights, command line

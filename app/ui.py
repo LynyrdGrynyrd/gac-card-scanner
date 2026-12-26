@@ -16,7 +16,7 @@ def _scope_guard(request: Request):
     u = getattr(request.state, "user", None)
     if not scoped(u):
         return
-    p_ = request.url.path
+    p_ = request.scope["path"]
     m_ = re.match(r"^/api/cards/(\d{1,10})(?:/|$)", p_)
     if m_ and store.get(int(m_.group(1))) and not can_see(u, int(m_.group(1))):
         raise HTTPException(404, "Card not found")

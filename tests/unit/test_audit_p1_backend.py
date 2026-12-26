@@ -222,7 +222,7 @@ def test_demo_blocks_phone_pairing_and_shared_cancel(monkeypatch):
     import types
 
     monkeypatch.setenv("GAC_DEMO", "1")
-    req = lambda p: types.SimpleNamespace(url=types.SimpleNamespace(path=p), method="POST", headers={})
+    req = lambda p: types.SimpleNamespace(scope={"path": p}, method="POST", headers={})
     assert demo.refuse(req("/api/phone/start")).status_code == 403
     assert demo.refuse(req("/api/jobs/cancel")).status_code == 403
 
