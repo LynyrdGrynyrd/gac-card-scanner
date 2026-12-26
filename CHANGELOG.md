@@ -315,6 +315,12 @@
 - When Undo keeps a change somebody made later, the message names the field ("Job title") instead of an internal name, and says nothing when there is nothing to tell.
 - What you type in a search is no longer written to the server log.
 
+### Temporary passwords and exports
+- **A temporary password must now be replaced before anything else.** If an admin gave you a password (new account or reset), the scanner asks for your own at the next sign-in, and nothing works until you have chosen one. The box used to have a "Later" button; it now has "Sign out". The temporary password itself is not accepted as the new one. Anyone who pressed "Later" before is asked once after the update.
+- A new password, or an admin deactivating an account, now also ends that person's "Scan with phone" connection. The phone says to scan a new code. A sign-in with the old password that was under way at that moment no longer gets through.
+- Five wrong tries in the "Current password" box now lock it for 5 minutes, as on the sign-in page, and are listed in the audit log.
+- **Opening a link can no longer start an export.** Only the Export page can make the files and mark the cards as sent; a link shows a preview at most. If the Export page was open while the scanner was updated, it says "reload the page, then export again", and nothing is marked. If you have a script of your own that exports by link, it stops working.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
