@@ -122,19 +122,23 @@ def test_export_id_is_this_exports_row(env):
 def test_edit_during_build_refuses_and_marks_nothing(env, monkeypatch):
     ui, store, adm = env["ui"], env["store"], env["adm"]
     b = "p0-drift"
-    cid = _approved(ui, store, b)
+    cid, built = _approved(ui, store, b), []
     real = ui.build_export
 
     def build_and_edit(*a, **k):
         res = real(*a, **k)
-        c = store.get(cid)
-        store.update(cid, fields=c["fields"] | {"title": "Edited meanwhile"})  # a reviewer saves now
+        # 2026-12: not already in the preview that the sign-off comes from. The save was then found by the first check, so the
+        # one after the build, which this test is about, was never reached
+        if not k.get("preview"):
+            built.append(cid)
+            c = store.get(cid)
+            store.update(cid, fields=c["fields"] | {"title": "Edited meanwhile"})  # a reviewer saves now
         return res
 
     monkeypatch.setattr(ui._exporting, "build_export", build_and_edit)
     n_files = len(os.listdir(ui.EXP))
     r = _export(adm, b)
-    assert r.status_code == 409 and r.json()["need"] == "stale_review"
+    assert built and r.status_code == 409 and r.json()["need"] == "stale_review"
     assert not ui.meta(cid).get("exported") and len(os.listdir(ui.EXP)) == n_files
     monkeypatch.setattr(ui._exporting, "build_export", real)
     r = _export(adm, b)

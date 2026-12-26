@@ -129,4 +129,4 @@ def test_batch_export_not_blocked_by_other_batch(env):
     ui.set_meta(b, batch="bB")
     _approve(rev, a)
     assert rev.get("/api/export/check?status=approved&batch=bA").json()["duplicates"] == []
-    assert rev.get("/api/export/check?status=rejected").status_code == 403
+    assert rev.get("/api/export/check?status=rejected&batch=bA").status_code == 403

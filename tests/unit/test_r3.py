@@ -54,13 +54,14 @@ def test_formula_injection_csv_and_xlsx(env):
 
 def test_reviewer_export_filters_and_downloads(env):
     rev, rev2, adm = env["rev"], env["rev2"], env["adm"]
-    for s in ("rejected", "all", "pending", "anything"):
-        assert rev.get(f"/api/export/csv?status={s}").status_code == 403, s
-    assert rev.get("/api/export/check?status=rejected").json()["admin_only"]
     ui, st = env["ui"], env["store"]
     cid = mk(ui, st, first_name="Dl", last_name="Own", emails=["dl@own.io"])
     ui.set_meta(cid, batch="dl")
     _approve(rev, cid)
+    # also in their own batch (without one, the rule about batches refuses everything)
+    for s in ("rejected", "all", "pending", "anything"):
+        assert rev.get(f"/api/export/csv?status={s}&batch=dl").status_code == 403, s
+    assert rev.get("/api/export/check?status=rejected&batch=dl").json()["admin_only"]
     r = rev.get("/api/export/csv?status=approved&batch=dl")
     assert r.status_code == 200
     eid = [e for e in rev.get("/api/exports").json() if e["username"] == "rev"][0]["id"]
