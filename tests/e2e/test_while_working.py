@@ -179,6 +179,111 @@ def test_an_app_update_during_an_upload_keeps_the_waiting_photos(new_page):
     expect(page.locator("#batchSummary")).to_contain_text("5 of 5 finished", timeout=180000)
 
 
+# ---------------------------------------------------------------- leaving a card while Approve runs
+def test_leaving_while_the_approval_is_saved(new_page, server):
+    page = signed_in_admin(new_page)
+    a, b, c = _cards(
+        page,
+        server,
+        "E2E leave save",
+        _person("Abel", "Quarry", 10),
+        _person("Bess", "Rowan", 11),
+        _person("Cleo", "Sutter", 12),
+    )
+    save = Held(page, f"**/api/cards/{a}", "POST")
+    page.locator("#bApprove").click()
+    save.arrived()
+    page.keyboard.press("j")
+    expect(page.locator("#last_name")).to_have_value("Rowan")
+    page.keyboard.press("j")
+    expect(page.locator("#last_name")).to_have_value("Sutter")
+    page.locator("#bReject").click()  # one save at a time, and that is said
+    expect(page.locator("#toast")).to_contain_text(f"Card #{a} is still being saved.")
+    save.let_go()
+    toast = page.locator("#toast")
+    expect(toast).to_contain_text(f"#{a} approved")
+    page.wait_for_timeout(700)
+    assert not page.locator("#dlg[open]").count()
+    assert page.url.endswith(f"#review/{c}")  # not pulled to the card after #a
+    expect(page.locator("#last_name")).to_have_value("Sutter")
+    expect(page.locator("#bApprove")).to_be_enabled()
+    expect(page.locator("#rStatus")).to_have_text("pending")
+    toast.get_by_role("button", name="Undo").click()
+    _status(page, a, "pending")
+
+
+def test_leaving_while_the_approval_is_prepared(new_page, server):
+    page = signed_in_admin(new_page)
+    a, b = _cards(page, server, "E2E leave check", _person("Dora", "Tully", 20), _person("Emil", "Upham", 21))
+    check = Held(page, "**/api/validate")
+    page.locator("#bApprove").click()
+    check.arrived()
+    page.keyboard.press("j")  # Approve goes on to the next card by itself; J waits for it
+    page.wait_for_timeout(400)
+    assert page.url.endswith(f"#review/{a}")
+    page.locator("nav").get_by_role("link", name="Export").click()
+    expect(page.locator("#v-export")).to_be_visible()
+    check.let_go()
+    expect(page.locator("#toast")).to_contain_text(f"#{a} approved")
+    page.wait_for_timeout(700)
+    assert page.url.endswith("#export")
+    _status(page, a, "approved")
+    assert card_json(page, b)["status"] == "pending"
+
+
+def test_a_card_that_could_not_be_approved_says_so_on_the_next_page(new_page, server):
+    page = signed_in_admin(new_page)
+    a, b = _cards(page, server, "E2E leave refused", _person("Faye", "Vester", 30), _person("Gene", "Wicker", 31))
+    save = Held(page, f"**/api/cards/{a}", "POST")
+    page.locator("#bApprove").click()
+    save.arrived()
+    page.goto(f"/ui#review/{b}")
+    expect(page.locator("#last_name")).to_have_value("Wicker")
+    _set(server, a, fields=_person("Faye", "Changed", 32))  # somebody else saved the card meanwhile
+    save.let_go()
+    expect(page.locator("#toast")).to_contain_text(f"Card #{a} was not approved")
+    assert not page.locator("#dlg[open]").count()
+    expect(page.locator("#last_name")).to_have_value("Wicker")
+    assert page.url.endswith(f"#review/{b}") and card_json(page, a)["status"] == "pending"
+
+
+def test_a_lost_answer_never_says_nothing_changed(new_page, server, browser):
+    signed_in_admin(new_page)
+    with _offline_ok(browser, server) as page:
+        (a,) = _cards(page, server, "E2E lost answer", _person("Hugh", "Yarrow", 40))
+
+        def lost(route):
+            if route.request.method != "POST":
+                return route.continue_()
+            route.fetch()  # the server saves the card, the answer doesn't come back
+            route.abort()
+
+        page.route(f"**/api/cards/{a}", lost)
+        page.locator("#bApprove").click()
+        expect(page.locator("#toast")).to_contain_text(f"#{a} approved")
+        assert not page.locator("#dlg[open]").count()
+        expect(page.locator("#rStatus")).to_have_text("approved")
+
+
+def test_j_pressed_twice_while_a_card_loads_moves_two_cards(new_page, server):
+    page = signed_in_admin(new_page)
+    a, b, c = _cards(
+        page,
+        server,
+        "E2E two steps",
+        _person("Ilse", "Zander", 50),
+        _person("Joel", "Abbot", 51),
+        _person("Kira", "Brand", 52),
+    )
+    load = Held(page, f"**/api/cards/{b}", "GET")
+    page.keyboard.press("j")
+    load.arrived()
+    page.keyboard.press("j")
+    wait_card(page, c)
+    load.let_go()
+    expect(page.locator("#last_name")).to_have_value("Brand")
+
+
 # ---------------------------------------------------------------- the export
 def test_an_export_whose_answer_is_lost_points_to_the_file(new_page, server, browser):
     signed_in_admin(new_page)
@@ -207,6 +312,37 @@ def test_an_export_whose_answer_is_lost_points_to_the_file(new_page, server, bro
         with page.expect_download() as dl:
             first.get_by_role("link", name="Download").click()
         assert "Colby" in open(dl.value.path(), encoding="utf-8-sig").read()
+
+
+# ---------------------------------------------------------------- late answers
+def test_a_late_check_is_not_shown_on_another_card(new_page, server):
+    page = signed_in_admin(new_page)
+    a, b = _cards(page, server, "E2E late check", _person("Mona", "Dalby", 70), _person("Nils", "Ember", 71))
+    check = Held(page, "**/api/validate")
+    page.locator("#emails").fill("broken@")
+    check.arrived()
+    page.goto(f"/ui#review/{b}")
+    page.locator("#dlg[open]").get_by_role("button", name="Leave").click()
+    wait_card(page, b)
+    check.let_go()
+    page.wait_for_timeout(800)
+    expect(page.locator("#rErr")).to_be_hidden()
+    assert a != b
+
+
+def test_a_draft_on_its_way_does_not_come_back_after_the_save(new_page, server):
+    page = signed_in_admin(new_page)
+    (a,) = _cards(page, server, "E2E late draft", _person("Olga", "Finch", 80))
+    draft = Held(page, f"**/api/cards/{a}/draft")
+    page.locator("#title").fill("Vice President")
+    draft.arrived()  # sent, but still on its way when Save is pressed
+    page.locator("#bSave").click()
+    page.wait_for_timeout(1500)  # the save must not overtake it
+    draft.let_go()
+    expect(page.locator("#toast")).to_contain_text("Changes saved.")
+    page.wait_for_timeout(500)
+    d = card_json(page, a)
+    assert d["card"]["fields"]["title"] == "Vice President" and "my_draft" not in d
 
 
 # ---------------------------------------------------------------- sign-out and Undo

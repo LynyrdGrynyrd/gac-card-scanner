@@ -5,7 +5,7 @@ import {call, post} from "../core/api.js";
 import {draftKey, dropDraft, keepDraft, onDraftVals, saveDraft} from "../core/store.js";
 import {hideToast, toast} from "../ui/toast.js";
 import {ask, busy} from "../ui/dialog.js";
-import {doUndo, refreshCounts, refreshUndo} from "../header.js";
+import {doUndo, refreshCounts, refreshUndo, refreshView} from "../header.js";
 import {STATUS, confBar} from "./queue.js";
 import {setBoxes, wireZoom, zoomReset} from "./zoom.js";
 
@@ -20,18 +20,27 @@ const order = () => {
 // round 16 (newcomer r15 #6): on a PENDING card, the counter and Prev/Next go through the cards still pending (decided ones are skipped)
 const navOrder = id => {
   const o = order();
-  if ((S.cur && S.cur.id === id ? S.cur.status : STATUS[id]) !== "pending") return o;
+  if ((S.cur && S.cur.id === id ? S.cur.status : (STATUS[id] ?? "pending")) !== "pending") return o;
   return o.filter(x => x === id || (STATUS[x] ?? "pending") === "pending");
 };
 // AIFILL: unsaved typing is mirrored to the server shortly after it happens (it used to leave this browser only at an idle
 // sign-out), because the server fills a card from the AI's reading ONLY when nobody has an unsaved draft of it. Cleared again when
 // the typing is gone; a save deletes it on the server.
-let mirrored = null;
+// 2026-12: one that reached the server after the save stayed there, and came back later as an old, unsaved edit. So a save waits
+// for the draft on its way (draftSent), and no new one is sent while a save is running.
+let mirrored = null,
+  draftSent = null;
 function mirrorDraft(id, retried) {
+  if (S.SAVING) {
+    setTimeout(() => {
+      if (S.cur && S.cur.id === id) mirrorDraft(id, retried);
+    }, 400);
+    return;
+  }
   const vals = S.dirty ? dirtyVals() : {},
     has = Object.keys(vals).length > 0;
   if (!has && mirrored !== id) return;
-  post(`/api/cards/${id}/draft`, {vals, version: S.cur.version})
+  draftSent = post(`/api/cards/${id}/draft`, {vals, version: S.cur.version})
     .then(() => {
       mirrored = has ? id : null;
     })
@@ -140,6 +149,9 @@ async function openCard(id, opts = {}) {
     S.CARD_READY = false;
     S.cur = null;
     S.WAIT_AI = null;
+    ORIG = {}; // the empty form is not "changed" against the card before
+    clearTimeout(vT);
+    vSeq++;
     $("#aiWait")?.remove();
     $("#rForm").inert = true;
     $("#rForm").classList.add("loading");
@@ -419,11 +431,12 @@ async function openCard(id, opts = {}) {
             ". Save to keep them.",
           6000,
         );
-        setTimeout(async () => {
+        vT = setTimeout(async () => {
+          const n = ++vSeq;
           try {
             if (S.cur?.id !== c.id) return;
             const r = await post("/api/validate", {fields: collect(), card_id: c.id});
-            if (S.cur?.id === c.id) showErrors({...r.errors, ...r.hard}, true);
+            if (n === vSeq) showErrors({...r.errors, ...r.hard}, true);
           } catch {}
         }, 60);
       }
@@ -677,6 +690,7 @@ $("#bDiscard") &&
     if (!r.value) return;
     clearTimeout(keepDraft.t);
     dropDraft(S.cur.id);
+    await draftSent;
     try {
       await post(`/api/cards/${S.cur.id}/draft`, {vals: {}});
     } catch {}
@@ -697,7 +711,8 @@ addEventListener("beforeunload", e => {
 addEventListener("pageshow", e => {
   if (e.persisted) location.reload();
 }); // never show a cached page after sign-out
-let vT = null;
+let vT = null,
+  vSeq = 0; // 2026-12: only the answer to the newest check of the form is shown, and only on its card
 $("#rForm").addEventListener("input", e => {
   // round 17 (part-timer r16 #5): a field's own warning (e.g. "StSuite looks like two words") is about the OLD value: it goes
   // as soon as the field is edited; Save re-checks the card and shows it again only if it still applies
@@ -735,10 +750,10 @@ $("#rForm").addEventListener("input", e => {
   }
   // v0.4.1 #8 (newcomer #7): typing re-checks the form, so "Morg4n" in Last name warns at once (it only re-checked while a problem showed)
   vT = setTimeout(async () => {
+    const n = ++vSeq;
     try {
-      const id = S.cur && S.cur.id;
-      const r = await post("/api/validate", {fields: collect(), card_id: id});
-      if (!S.cur || S.cur.id !== id) return; // the next card is open by now
+      const r = await post("/api/validate", {fields: collect(), card_id: S.cur && S.cur.id});
+      if (n !== vSeq) return;
       showErrors({...r.errors, ...r.hard}, !$("#rErr").hidden, r.admin_can || r.overridable);
       if (!recomputeDirty()) confirmBtn(r.overridable, S.cur && S.cur.id, r.hard);
     } catch {}
@@ -1572,6 +1587,7 @@ async function act(btn, extra, okMsg, sid = S.cur && S.cur.id) {
   try {
     await busy(btn, "Saving…", async () => {
       try {
+        await draftSent;
         const sent_ = formSnap();
         const r = await post("/api/cards/" + sid, {
           fields: collect(),
@@ -1671,9 +1687,15 @@ const dlgStopped = r => {
   if (r && r.cancelled) toast("Not saved: the question closed first. Your edits are still on the form.", 8000);
 }; // round 14
 let DECIDING = 0; // round 17 (reviewer r16 N3, part-timer r16 #1): one decision at a time; the AI poll never re-renders under it
+let decidingId = null;
 async function decide(status, btn) {
   if (!S.cur || $("#dlg").open) return;
-  if (DECIDING && status) return; // a double-click on Approve: the second click is ignored (no "question was closed" toast)
+  if (DECIDING && status) {
+    // a double-click on Approve: the second click is ignored (no "question was closed" toast). On another card it is said.
+    if (S.cur.id !== decidingId) toast(`Card #${decidingId} is still being saved. Try again in a moment.`, 3000);
+    return;
+  }
+  decidingId = S.cur.id;
   DECIDING++;
   try {
     return await decide_(status, btn);
@@ -1716,16 +1738,55 @@ async function decide_(status, btn) {
       return;
     }
   }
+  // 2026-12: everything below waits for the server several times, and the person can go on to another card or page meanwhile. The
+  // card is read once, here. The form is read here and again right before it is sent, while this card is still the one in it.
+  const cur = S.cur,
+    did = {approved: "approved", rejected: "rejected", pending: "moved back to pending"}[status] || "saved",
+    here = () => !!S.cur && S.cur.id === sid && location.hash.split("?")[0] === "#review/" + sid;
+  const body = {status, card_id: sid, version: cur.version};
+  let sent;
+  const readForm = () => {
+    if (!S.cur || S.cur.id !== sid) return;
+    sent = formSnap();
+    body.fields = collect();
+    body.note = $("#note").value;
+    if (status === "approved" && visitId === sid) {
+      syncVisibility();
+      body.review_ms = Math.round(visibleMs);
+    }
+  };
+  readForm();
+  // not saved, and the person is on another card or page: no question and no red box there, only what became of this card
+  const gone = why => {
+    if (here()) return false;
+    const kept = localStorage.getItem(draftKey(sid)) ? " Your edits are kept as a draft." : "";
+    toast(`Card #${sid} was not ${did}: ${why} Open it to try again.${kept}`, 9000);
+    return true;
+  };
+  const closed = r => {
+    if (r.cancelled && !gone("the question was closed first.")) dlgStopped(r);
+  };
+  // saved, and the person is on another card or page: they stay there. Undo is for this card, not for the batch on screen.
+  const tellAway = async (more = "") => {
+    let u = null;
+    try {
+      u = await call("/api/undo" + (cur.batch ? "?batch=" + encodeURIComponent(cur.batch) : ""));
+    } catch {}
+    if (!here()) refreshView();
+    const mine = u && new RegExp(`#${sid}\\b`).test(u.label || "");
+    toast(`✓ #${sid} ${did}.${more}`, 8000, mine ? () => doUndo({id: u.id, batch: u.batch || cur.batch}) : false);
+  };
   // v0.4.1 #5: the duplicate question is asked ONCE, in the Same/Different box (Approve doesn't ask it again in a dialog)
   // v0.4.7 #9: a misread on the form is named first (it, not the look-alike, is what blocks)
   if (status === "approved" && sameOpen()) {
     let h0 = {},
       ov0 = [];
     try {
-      const v0 = await post("/api/validate", {fields: collect(), card_id: sid});
+      const v0 = await post("/api/validate", {fields: body.fields, card_id: sid});
       h0 = v0.hard || {};
       ov0 = v0.admin_can || v0.overridable || [];
     } catch {}
+    if (gone(Object.values(h0)[0] || "answer the question about the look-alike first.")) return;
     if (Object.keys(h0).length) {
       toast(blockedMsg(h0, ov0), 5000);
       return;
@@ -1734,14 +1795,6 @@ async function decide_(status, btn) {
     $("#rDupQ").scrollIntoView({block: "center"});
     return;
   }
-  const sent = formSnap();
-  const body = {
-    fields: collect(),
-    status,
-    note: $("#note").value,
-    card_id: sid,
-    version: S.cur.version,
-  };
   // round 13 (part-timer r5): the AI status on screen can be out of date (queued or started after the page loaded): ask the
   // server first, so the "AI check hasn't finished" prompt always shows, and an AI-only change never gives a silent 409
   clearTimeout(rPoll); // round 14: no AI-poll reload while this decision is being prepared
@@ -1751,24 +1804,19 @@ async function decide_(status, btn) {
       fr0 = await call("/api/cards/" + sid);
     } catch {}
   }
-  // another card was opened while waiting: its form must not be checked, or marked, as this one
-  const moved = () => {
-    if (S.cur && S.cur.id === sid) return false;
-    toast(`Not saved: you moved from card #${sid} to another card.`, 6000);
-    return true;
-  };
-  if (moved()) return;
-  if (fr0 && cardSig(fr0.card) === cardSig(S.cur.card)) body.version = fr0.version;
+  if (fr0 && cardSig(fr0.card) === cardSig(cur.card)) body.version = fr0.version;
   // round 16 (reviewer r15 N1/#7): check the form FIRST, so nobody confirms the "already exported?" dialog only to be refused;
   // the refusal lists every problem at once
   let soft0 = {}; // round 22: soft problems known up front, so the reason is asked in the SAME dialog (at most one dialog)
   if (status === "approved") {
     try {
-      const v_ = await post("/api/validate", {fields: collect(), card_id: sid}),
+      readForm();
+      vSeq++;
+      const v_ = await post("/api/validate", {fields: body.fields, card_id: sid}),
         hard_ = v_.hard || {};
-      if (moved()) return;
       soft0 = v_.errors || {};
       if (Object.keys(hard_).length) {
+        if (gone(Object.values(hard_).join(" "))) return;
         const all_ = {...(v_.errors || {}), ...hard_};
         showErrors(all_, true, v_.admin_can || v_.overridable);
         // round 21 (mctrade-admin r20): a 'looks misread' check can be wrong. When every blocker is that kind and the form is saved, the reviewer may confirm it
@@ -1783,7 +1831,7 @@ async function decide_(status, btn) {
       }
     } catch {}
   }
-  const aiWas = fr0 ? fr0.ai_status : S.cur.ai_status; // approving doesn't wait for the AI; a queued check is cancelled, a running one leaves suggestions
+  const aiWas = fr0 ? fr0.ai_status : cur.ai_status; // approving doesn't wait for the AI; a queued check is cancelled, a running one leaves suggestions
   // round 15 (part-timer): ONE dialog for AI-not-finished + already-known cross-batch look-alikes (no two questions in a row)
   // round 20 (reviewer r19): cards already marked "Different person" don't bring back the 'may send twice' warning
   // v0.4.2 #3 (reviewer Med-High): 'Different' answers the look-alike question, but Approve still says once that this person
@@ -1794,16 +1842,18 @@ async function decide_(status, btn) {
   // person was exported before, Different or not, in ONE dialog. An MC Trade look-alike alone shows no dialog (the box says it).
   // v0.4.6 #6: ONE dialog with the same count as the duplicate box ("Exported before (N)"); Different is remembered per pair
   // (the Same/Different question is not asked again from either card), but Approve still says once that it was exported (v0.4.5 rule)
-  const xe0 = status === "approved" ? (S.cur.exported_elsewhere || []).filter(x => (x.times || 0) > 0) : [];
+  const xe0 = status === "approved" ? (cur.exported_elsewhere || []).filter(x => (x.times || 0) > 0) : [];
   // round 23 (newcomer r22): a choice already made on the card (or 'Different person' when adding as new is the only choice) is sent, so it is not asked again
-  if (status === "approved" && S.cur.dupes && !body.crm_action) {
-    if (S.cur.dupes.crm_action) body.crm_action = S.cur.dupes.crm_action;
-    else if ((S.cur.dupes.crm || []).length && !S.cur.dupes.updates_enabled) body.crm_action = "create_new";
+  if (status === "approved" && cur.dupes && !body.crm_action) {
+    if (cur.dupes.crm_action) body.crm_action = cur.dupes.crm_action;
+    else if ((cur.dupes.crm || []).length && !cur.dupes.updates_enabled) body.crm_action = "create_new";
   }
   const aiBusy =
     (status === "approved" || status === "rejected") &&
     ["queued", "checking"].includes(aiWas) &&
-    S.cur.status === "pending";
+    cur.status === "pending";
+  const asks = status === "rejected" || aiBusy || (status === "approved" && xe0.length > 0);
+  if (asks && gone("there is a question to answer first.")) return;
   // v0.4.1 #6 (reviewer #1): Reject (button or R) asks first; unsaved edits, the note too, are saved with it, never dropped
   if (status === "rejected" && !aiBusy) {
     recomputeDirty();
@@ -1817,12 +1867,11 @@ async function decide_(status, btn) {
       ],
     });
     if (!rr.value) {
-      dlgStopped(rr);
+      closed(rr);
       return;
     }
-    if (!S.cur || S.cur.id !== sid) return;
   }
-  if (aiBusy || (status === "approved" && xe0.length && !body.confirm_cross_batch)) {
+  if (aiBusy || (status === "approved" && xe0.length)) {
     const bits = [];
     // v0.4.3 #8 (newcomer): ONE wording for the AI not being finished
     if (aiBusy)
@@ -1884,7 +1933,7 @@ async function decide_(status, btn) {
       return;
     } // v0.4.3 #8: really waits: a status line, then a message when it is done
     if (!r0.value) {
-      dlgStopped(r0);
+      closed(r0);
       return;
     }
     if (needWhy) {
@@ -1896,13 +1945,13 @@ async function decide_(status, btn) {
     }
     if (warn0 && status === "approved") {
       body.confirm_cross_batch = true;
-      if ((S.cur.dupes.crm || []).length && !S.cur.dupes.updates_enabled && !body.crm_action)
+      if ((cur.dupes.crm || []).length && !cur.dupes.updates_enabled && !body.crm_action)
         body.crm_action = "create_new";
     } // v0.4.1 #5: no second "Already in MC Trade?" question
     clearTimeout(rPoll);
     try {
       const fr = await call("/api/cards/" + sid);
-      if (cardSig(fr.card) === cardSig(S.cur.card)) body.version = fr.version;
+      if (cardSig(fr.card) === cardSig(cur.card)) body.version = fr.version;
     } catch {}
   }
   clearTimeout(rPoll);
@@ -1911,31 +1960,20 @@ async function decide_(status, btn) {
   let busyLabel = "Saving…";
   if (status === "approved") busyLabel = "Approving…";
   else if (status === "rejected") busyLabel = "Rejecting…";
+  let saved = null;
   try {
     await busy(btn, busyLabel, async () => {
       for (let tries = 0; tries < 5; tries++) {
         try {
-          if (!S.cur || S.cur.id !== sid) {
-            toast(
-              `Not saved: you moved from card #${sid} to another card. Your edits on #${sid} are kept as a draft.`,
-              7000,
-            );
-            return;
-          }
+          await draftSent;
           // round 15 (part-timer): values typed WHILE the save/approve was waiting (dialogs, network) are included, not lost
-          const sentNow = formSnap();
-          body.fields = collect();
-          body.note = $("#note").value; // v0.4.7 #10: the baseline is what THIS request sends
-          if (status === "approved" && visitId === sid) {
-            syncVisibility();
-            body.review_ms = Math.round(visibleMs);
-          }
-          const saved = await post("/api/cards/" + sid, body);
+          readForm(); // v0.4.7 #10: the baseline is what THIS request sends
+          saved = await post("/api/cards/" + sid, body);
           if (saved && saved.version && S.cur && S.cur.id === sid) S.cur.version = saved.version; // round 14: the next quick save uses the new version at once
           if (saved && saved.card) LASTOK[sid] = cardSig(saved.card);
-          clearTimeout(keepDraft.t);
+          if (S.cur && S.cur.id === sid) clearTimeout(keepDraft.t);
           delete SS.draft;
-          markSaved(sid, sentNow || sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
+          markSaved(sid, sent); // reviewer r8 / round 12 / round 14: no ghost draft or badge after a save
           await refreshCounts();
           STATUS[sid] = saved.status;
           if (status === "approved" || status === "rejected") {
@@ -1977,7 +2015,7 @@ async function decide_(status, btn) {
               }
             }
             // v0.4.9 #10 (skeptic: two toasts after Approve with an edit): the ONE message below says it, after the page moves on
-            const myB = S.cur.batch || null,
+            const myB = cur.batch || null,
               o = order(),
               i = o.indexOf(sid);
             let pl = null;
@@ -1987,6 +2025,12 @@ async function decide_(status, btn) {
               else qs.set("limit", "500");
               pl = (await call("/api/cards?" + qs)).filter(x => x.id !== sid);
             } catch {} // audit 2026-10: capped without a batch
+            if (!here() || $("#dlg").open) {
+              // moved on, or about to (the question before leaving is open): the page is theirs
+              await tellAway((lastSaved ? " Your last edit was saved too." : "") + aiNote);
+              if (here()) await openCard(sid, {keep: true});
+              return;
+            }
             let nx2;
             if (pl) {
               const ids = new Set(pl.map(x => x.id));
@@ -2008,10 +2052,7 @@ async function decide_(status, btn) {
               location.hash = "review/" + nx2;
               setTimeout(() => toast(msgU, 8000, true), 400);
             } else if (pl) {
-              try {
-                if (S.cur && S.cur.id === sid) await openCard(sid, {keep: true});
-              } catch {} // round 15 (newcomer r14): the card behind the dialog shows its new status
-              const msg_ = `All done: no pending cards are left in ${S.cur.batch_label || "this batch"}.`;
+              const msg_ = `All done: no pending cards are left in ${cur.batch_label || "this batch"}.`;
               location.hash = bq;
               setTimeout(
                 () =>
@@ -2029,24 +2070,50 @@ async function decide_(status, btn) {
             }
           } else {
             const sp = saved.save_problems || {};
+            if (!here()) return await tellAway();
             let msg = "Changes saved.";
             if (status === "pending") msg = `Card #${sid} moved back to pending.`;
             else if (Object.keys(sp).length)
               msg = "Saved, but it can't be approved yet: " + Object.values(sp).join(" ");
             toast(saved.notice || msg, saved.notice || Object.keys(sp).length ? 7000 : 4500, true);
-            if (S.cur && S.cur.id === sid && location.hash === "#review/" + sid) await openCard(sid, {keep: true}); // round 12; round 14: keep typing done during the save: never pull the view back to a card the person already left
-            if (Object.keys(sp).length) {
+            await openCard(sid, {keep: true}); // round 12; round 14: keep typing done during the save
+            if (Object.keys(sp).length && here()) {
               showErrors(sp, true);
-              if (S.cur && S.cur.id === sid) confirmBtn(S.cur.overridable, sid, S.cur.hard);
+              confirmBtn(S.cur.overridable, sid, S.cur.hard);
               // v0.4.1 #8: the Confirm buttons stay after Save
               focusFirstError();
             } // reviewer r7
           }
           return;
         } catch (e) {
-          const need = e.data && e.data.need;
+          if (saved) return await tellAway(); // it is on the server, whatever went wrong after that
+          const need = e.data && e.data.need,
+            why = e.status ? e.message : "The scanner did not answer."; // the browser's own words are "Failed to fetch"
+          if (!e.status) {
+            // no answer: it can be saved all the same, so the card is asked before anything is said about it
+            let now = null;
+            try {
+              now = await call("/api/cards/" + sid);
+            } catch {}
+            if (now && status && now.card.status === status && cur.card.status !== status) {
+              await tellAway();
+              if (here()) await openCard(sid, {keep: true});
+              return;
+            }
+            if (!now || now.version !== body.version) {
+              const m = `No answer from the scanner. Card #${sid} may or may not be ${did}.`;
+              if (!here()) return toast(m + " Open it to check.", 9000);
+              if (now) await openCard(sid, {keep: true});
+              await ask({
+                title: "No answer from the scanner",
+                html: `<p>${m}</p><p class="small">Check it before you try again. Your edits are still here.</p>`,
+                buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
+              });
+              return;
+            }
+          }
 
-          if (need === "confirm_redecide") {
+          if (need === "confirm_redecide" && here()) {
             const r = await ask({
               title: "Change an earlier decision?",
               html: `<p>${esc(e.message)}</p><p class="small">The earlier decision stays in the card's history.</p>`,
@@ -2056,7 +2123,7 @@ async function decide_(status, btn) {
               ],
             });
             if (!r.value) {
-              dlgStopped(r);
+              closed(r);
               return;
             }
             body.confirm_redecide = true;
@@ -2073,13 +2140,14 @@ async function decide_(status, btn) {
               }
             } catch {}
           }
+          if (gone(why)) return;
           if (need === "stale" || need === "wrong_card") {
             await ask({
               title: "The card changed",
               html: `<p>${esc(e.message)}</p><p class="small">Your edits are still here. Check them and save again.</p>`,
               buttons: [{label: "Reload the card", cls: "primary", value: 1, primary: true}],
             });
-            await openCard(sid, {keep: true});
+            if (here()) await openCard(sid, {keep: true});
             return;
           }
           if (need === "confirm_cross_batch") {
@@ -2111,7 +2179,7 @@ async function decide_(status, btn) {
               return;
             }
             if (!r.value) {
-              dlgStopped(r);
+              closed(r);
               return;
             }
             body.confirm_cross_batch = true;
@@ -2132,6 +2200,7 @@ async function decide_(status, btn) {
               const v_ = await post("/api/validate", {fields: collect(), card_id: sid});
               all_ = {...v_.errors, ...v_.hard, ...all_};
             } catch {}
+            if (gone(e.message)) return;
             showErrors(all_, true);
             await ask({
               title: "Not saved: fix these first",
@@ -2152,6 +2221,7 @@ async function decide_(status, btn) {
               const v_ = await post("/api/validate", {fields: collect(), card_id: sid});
               e.data.errors = {...(v_.errors || {}), ...(v_.hard || {}), ...(e.data.errors || {})};
             } catch {} // round 16: every problem
+            if (gone(e.message)) return;
             showErrors(e.data.errors, true);
             await ask({
               title: "These values can't be approved",
@@ -2208,7 +2278,7 @@ async function decide_(status, btn) {
                   ? `<p class="small">Practice contacts only: the card is exported as a <b>new</b> contact.</p>`
                   : ""),
               buttons: [
-                ...(S.cur.dupes.updates_enabled
+                ...(cur.dupes.updates_enabled
                   ? [
                       {
                         label: "Same person: update their contact",
@@ -2221,13 +2291,13 @@ async function decide_(status, btn) {
                 {
                   label: "Add as new contact",
                   value: "create_new",
-                  ...(S.cur.dupes.updates_enabled ? {} : {cls: "primary", primary: true}),
+                  ...(cur.dupes.updates_enabled ? {} : {cls: "primary", primary: true}),
                 },
                 {label: "Cancel", value: null},
               ],
             });
             if (!r.value) {
-              dlgStopped(r);
+              closed(r);
               return;
             }
             body.crm_action = r.value;
@@ -2239,7 +2309,7 @@ async function decide_(status, btn) {
           else if (status === "rejected") title = "Not rejected";
           await ask({
             title,
-            html: `<p>${esc(e.message)}</p><p class="small">Nothing changed. Your edits are still here.</p>`,
+            html: `<p>${esc(why)}</p><p class="small">Nothing changed. Your edits are still here.</p>`,
             buttons: [{label: "OK", cls: "primary", value: 1, primary: true}],
           });
           return;
@@ -2256,13 +2326,19 @@ $("#bReject").onclick = e => decide("rejected", e.currentTarget);
 $("#bSave").onclick = e => decide(null, e.currentTarget);
 $("#bPending").onclick = e => decide("pending", e.currentTarget);
 const step = d => {
-  const o = S.cur ? navOrder(S.cur.id) : order(),
-    i = o.indexOf(S.cur?.id);
+  if (DECIDING && !S.SAVING) {
+    // Approve is still checking the card, and goes on to the next one by itself
+    toast(`Card #${decidingId} is being checked. One moment…`, 2000);
+    return;
+  }
+  const id = S.cur ? S.cur.id : +location.hash.split("/")[1], // the next card can still be loading
+    o = navOrder(id),
+    i = o.indexOf(id);
   // opened from a link (not in the current queue list): J/K go to the nearest card of the list by number
   let n;
   if (i >= 0) n = o[i + d];
-  else if (d > 0) n = o.filter(x => x > S.cur.id).sort((a, b) => a - b)[0];
-  else n = o.filter(x => x < S.cur.id).sort((a, b) => b - a)[0];
+  else if (d > 0) n = o.filter(x => x > id).sort((a, b) => a - b)[0];
+  else n = o.filter(x => x < id).sort((a, b) => b - a)[0];
   if (n !== undefined) location.hash = "review/" + n;
   else toast(d > 0 ? "No next card in the queue list." : "No previous card in the queue list.");
 };
