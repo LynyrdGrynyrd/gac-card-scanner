@@ -921,3 +921,47 @@ def test_saving_during_a_limit_says_that_the_key_was_not_checked(env, provider):
     Stub.limit = (0, 429, {}, "{}")
     r = save(env["adm"], read_source="cloud", cloud_base_url=provider, cloud_api_key=KEY, cloud_consent=True).json()
     assert r["cloud_check"]["ok"] is False and "too many requests" in r["cloud_check"]["note"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.example.com@other.example/v1",  # which of the two gets the cards?
+        "https://api.example.com:pw@other.example/v1",
+        "https://@api.example.com/v1",
+        "https://api.example.com//other.example/v1",
+        "https://api.example.com/v1//",
+        "https://api.example.com\\@other.example/v1",
+        "https://api.example.com/v1/../x",
+        "https://api.example.com/v1 x",
+        "https://api.example.com/v1\nX",
+        "https://api.ex\u0430mple.com/v1",  # a letter that only looks like an a
+        "https://api..example.com/v1",
+        "https://[::1]/v1",
+        "https://api.example.com:99999/v1",
+        "https://api.example.com:/v1",
+        "https:///v1",
+        "http://127.0.0.1.example.com/v1",
+    ],
+)
+def test_an_address_that_can_be_read_in_two_ways_is_refused(env, url):
+    from app import auth, cloud
+
+    assert cloud.safe_base(url) is None
+    r = save(env["adm"], cloud_base_url=url, cloud_consent=True)
+    assert r.status_code == 422 and auth.get_setting("cloud_base_url") == cloud.DEFAULT_BASE
+
+
+def test_the_audit_log_names_only_the_host(env, provider):
+    """Also for an address that got into the settings in another way."""
+    from app import auth
+
+    adm = env["adm"]
+    port, t0 = provider.rsplit(":", 1)[1], time.time()
+    auth.set_setting("cloud_base_url", "https://USERMARK:PWMARK@old.example.com:8443/PATHMARK")
+    r = save(adm, read_source="cloud", cloud_base_url=provider + "/PATHMARK", cloud_api_key=KEY, cloud_consent=True)
+    assert r.status_code == 200
+    text = json.dumps([e for e in adm.get("/api/admin/audit").json() if e["ts"] >= t0], ensure_ascii=False)
+    assert "now go to 127.0.0.1" in text and "→ 127.0.0.1" in text
+    for secret in ("USERMARK", "PWMARK", "PATHMARK", ":" + port, KEY):
+        assert secret not in text, secret

@@ -19,6 +19,7 @@ DEFAULT_MODEL = "gemini-3.8-flash"
 KEY_FILE = paths.data("cloud", "api-key")
 ERROR_MAX = 64_000  # bytes of an error answer that are looked at
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
+BASE_RE = re.compile(r"(?i:https?)://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~:-]+)*/?")
 
 
 def _settings():
@@ -108,19 +109,20 @@ def post(base, path, body, key, timeout):
 
 
 def safe_base(url):
-    """The base URL without a trailing slash, or None when it must not be used: https only (http only for 127.0.0.1), no
-    user:password, no query, no fragment."""
-    if "?" in (url or "") or "#" in (url or ""):
-        return None  # not even an empty query or fragment (urlsplit would let those through)
-    try:
-        u = urlsplit((url or "").strip())
-    except ValueError:
+    """The base URL without a trailing slash, or None when it must not be used: https only (http only for 127.0.0.1), and
+    only an address that everyone reads the same way (BASE_RE): no user:password, query, fragment, // or .. in it."""
+    url = (url or "").strip()
+    if not BASE_RE.fullmatch(url) or ".." in url:
         return None
-    if u.username or u.password or u.query or u.fragment or not u.hostname:
+    try:
+        u = urlsplit(url)
+        if u.port == 0:  # (one above 65535 raises)
+            return None
+    except ValueError:
         return None
     if u.scheme != "https" and not (u.scheme == "http" and u.hostname == "127.0.0.1"):
         return None
-    return url.strip().rstrip("/")
+    return url.rstrip("/")
 
 
 # ---- the key: one owner-only file

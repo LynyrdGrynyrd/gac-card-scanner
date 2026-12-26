@@ -759,7 +759,8 @@ SETTING_NAMES = {
 
 def _sv(k, v):
     if k == "cloud_base_url":
-        return urlsplit(v).netloc or "(empty)"  # the audit names only the host, never a path
+        # the audit names only the host, never a path, a port or a name before an @
+        return urlsplit(v).hostname if cloud.safe_base(v) else "(not a usable address)"
     if k == "read_source":
         return {"local": "On this computer", "cloud": "Cloud service"}.get(v, v)
     return {"1": "on", "0": "off"}.get(v, v) if k.endswith(("_enabled", "_allowed")) else (v or "(empty)")
@@ -854,7 +855,7 @@ def _save_settings(request, body):
                 if not v:
                     return JSONResponse(
                         {
-                            "error": "Cloud service address: enter an https:// address with no password, no ? and no # in it."
+                            "error": "Cloud service address: enter a plain https:// address, like https://api.example.com/v1, with no password, no ? and no # in it."
                         },
                         422,
                     )
@@ -918,7 +919,7 @@ def _save_settings(request, body):
             + "; ".join(f"{SETTING_NAMES.get(k, k)}: {_sv(k, before[k])} → {_sv(k, after[k])}" for k in diff),
             _client(request),
         )
-    host = (cloud.safe_base(after["cloud_base_url"]) or "").split("//")[-1].split("/")[0]
+    host = _sv("cloud_base_url", after["cloud_base_url"])
     if "read_source" in diff and after["read_source"] == "cloud":
         alog(
             request.state.user["username"],
