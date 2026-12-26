@@ -376,10 +376,13 @@ $("#sSave").onclick = e =>
         phone_mode_allowed: $("#sPhone").checked ? "1" : "0",
         update_check_enabled: $("#sUpdChk").checked ? "1" : "0",
         read_source: $("#sSrc").value,
-        cloud_base_url: $("#sCBase").value,
-        cloud_model: $("#sCModel").value,
-        cloud_consent: $("#sCConsent").checked,
-        ...($("#sCKey").value ? {cloud_api_key: $("#sCKey").value} : {}),
+        // the cloud fields only while they are on the screen: what is hidden can't be checked, corrected or ticked
+        ...($("#sSrc").value === "cloud" && {
+          cloud_base_url: $("#sCBase").value,
+          cloud_model: $("#sCModel").value,
+          cloud_consent: $("#sCConsent").checked,
+          ...($("#sCKey").value ? {cloud_api_key: $("#sCKey").value} : {}),
+        }),
         _seen: ADMV.seen || {},
       });
       if (r.cloud_check) toast("Settings saved. Cloud service: " + r.cloud_check.note, 7000);

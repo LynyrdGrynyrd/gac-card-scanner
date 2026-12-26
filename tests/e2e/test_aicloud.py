@@ -102,11 +102,28 @@ def test_settings_page_cloud_flow(admin, server):
         settings(page)
         expect(page.locator("#sSrc")).to_have_value("local")
         page.locator("#sSrc").select_option("cloud")
-        page.locator(
-            "#sCKeyClear"
-        ).click()  # (shown with the cloud fields) expect(page.locator("#toast")).to_contain_text("Saved key removed")
+        page.locator("#sCKeyClear").click()  # (shown with the cloud fields)
+        expect(page.locator("#toast")).to_contain_text("Saved key removed")
     finally:
         srv.shutdown()
+
+
+def test_going_back_to_this_computer_leaves_the_cloud_fields_out(admin):
+    """What was typed in fields that are hidden again neither blocks the save nor is saved: nobody can see it."""
+    page = admin
+    settings(page)
+    preset = page.locator("#sCBase").input_value()
+    page.locator("#sSrc").select_option("cloud")
+    page.locator("#sCBase").fill("https://api.example.com/v1")
+    page.locator("#sCKey").fill(KEY)
+    page.locator("#sSrc").select_option("local")
+    page.locator("#sImg").fill("45")
+    page.locator("#sSave").click()
+    expect(page.locator("#toast")).to_have_text("Settings saved.")
+    settings(page)
+    expect(page.locator("#sImg")).to_have_value("45")
+    expect(page.locator("#sCBase")).to_have_value(preset)
+    expect(page.locator("#sCKeyNote")).to_have_text("No key saved.")
 
 
 def switch(server, source, base="http://127.0.0.1:9/v1"):
