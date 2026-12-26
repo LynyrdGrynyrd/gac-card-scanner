@@ -31,7 +31,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Guides, help pages, privacy texts, licence notices (the texts match the app):** `test_guides.py`
 - **Speed with thousands of cards (reads and SQL work per request, one shared copy of the cards, event loop, photo limit):** `test_speed.py` (22)
 - **Odd input and trust boundaries (bad characters, slow patterns, size limits, desktop bridge, proxies, audit download, file rights):** `test_input_safety.py` and `tests/e2e/test_v049_export_check.py`
-- **Untangled knots (one test per knot, see docs/knots.md):** `test_knots.py`
+- **Untangled knots (one test per knot, see docs/knots.md):** `test_knots.py`, `test_ui_split.py` (the files split out of `ui.py`: every name they use there exists, and is used through it)
 - **Small follow-ups of the 2026-12 reviews (free memory, command-line user list, role change, PDF pages, file handles, Undo text, serve.sh):** `test_followups_2026_12.py`
 
 ## Other test layers

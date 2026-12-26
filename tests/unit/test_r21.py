@@ -244,7 +244,17 @@ def test_readme_checklist_and_428(env):
         assert "now" not in r.json()
     src = "\n".join(
         open(os.path.join(os.path.dirname(U.__file__), n), encoding="utf-8").read()
-        for n in ("ui.py", "exporting.py", "admin_files.py", "privacy.py", "pages.py", "audit_log.py")
+        for n in (
+            "ui.py",
+            "exporting.py",
+            "admin_files.py",
+            "privacy.py",
+            "pages.py",
+            "audit_log.py",
+            "undoing.py",
+            "back_photo.py",
+            "ai_check.py",
+        )
     )  # audit 2026-10 P2: ui.py was split
     assert src.count("Test with two rows") == 0 and "In the file: " in src and "Before importing" in src
 
