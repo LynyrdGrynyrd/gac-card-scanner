@@ -1,7 +1,7 @@
 """Several cards on one photo or page: nobody is dropped without a word, and people read as ONE card are flagged and kept
 out of bulk approve. Invented people only (tests/r18/gen_r18.py)."""
 
-import io, os, sys, time
+import io, json, os, sys, time
 import openpyxl
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -88,7 +88,11 @@ def test_one_card_with_picture_blocks_stays_one_card():
 ONE = [
     "ann.lee@acme.example\ninfo@acme.example",  # a shared mailbox is nobody
     "ann.lee@acme.example\ninfoe@acme.example",  # ... also misread
+    "ann.lee@acme.example\naccounting@acme.example\ncustomerservice@acme.example",  # ... nor is a department
+    "ann.lee@acme.example\ninfo@mail.acme.example\nann.lee@lee.example\nsales@acne.example",  # ... of the same firm
+    "ann.testcard@gmail.com\ninfo@acme.example",  # a private address next to the firm's
     "alee@acme.example\nann.lee77@mail.example",  # one person, two addresses
+    "alee@acme.example\nannlee99@mail.example",  # ... with logins that are not alike
     "ann.lee@acme.example\nann.1ee@acme.example",  # one address read twice
     "ann.lee@acme.example\nlee@acme.example",  # ... once without its start
     "ann.lee@acme.example\nleebakery@mail.example",  # the firm's own mailbox (Lee Bakery)
@@ -115,6 +119,13 @@ def test_odd_values_are_not_flagged():
         ("ann.lee@acme.example\nbob.stone@brick.example", "2 people's emails (ann.lee@acme.example, bob.stone@"),
         ("ann@acme.example\nbob@acme.example", "2 people's emails"),  # colleagues
         ("ann.lee@lee.example\nbob.lee@lee.example", "2 people's emails"),  # a family firm
+        (
+            "mark@acme.example\nmary@brick.example",
+            "2 people's emails (mark@acme.example, mary@",
+        ),  # logins that are alike
+        ("john@acme.example\njoan@brick.example", "2 people's emails"),
+        ("info@acme.example\nbob@brick.example\nAkron, OH 44308", "emails of 2 companies (info@acme.example, bob@"),
+        ("ann@acme.example\ninfo@acme.example\nquotes@brick.example", "emails of 2 companies (quotes@brick.example, "),
         ("ann.lee@acme.example\nbob@brick.example\nCarla.Diaz @ foo .example", "3 people's emails"),
         ("www.acme.com\nAkron, OH 44308\nwww . brick.org\nStow, Ohio 44224", "2 websites (acme.com, brick.org)"),
     ],
@@ -204,6 +215,42 @@ def test_the_message_stays_until_a_person_settled_the_email(env):
     r = rc.post(f"/api/cards/{cid}", json={"fields": {"emails": ["ann@acme.example"]}, "status": "approved"})
     assert r.status_code == 200, r.text
     assert not _several(rc.get(f"/api/cards/{cid}").json())
+
+
+def test_the_kept_answer_is_not_used_for_another_text(env):
+    """Two cards with the same values: only the text read says that one of them holds two people."""
+    rc = env["rev"]
+    one = _mixed(env, "mc-same", "Ann Lee\nann.lee@acme.example")
+    two = _mixed(env, "mc-same", TWO)
+    rows = {c["id"]: c for c in rc.get("/api/cards?batch=mc-same").json()}
+    assert not _several(rows[one]) and _several(rows[two])
+
+
+def test_the_read_score_and_a_confirmed_email(env):
+    rc = env["rev"]
+    mail = ["odalys@acmetooling.example"]
+    # a name and phone of its own: the look-alike notes on cards of other tests would count too
+    more = dict(
+        first_name="Odalys",
+        last_name="Fennick",
+        phones=[{"type": "work", "number": "330-555-0197"}],
+        emails=mail,
+        website="www.acmetooling.example",
+        address="12 Main St, Akron, OH 44308",
+        overall_confidence=0.95,
+    )
+    text = "Odalys Fennick\nodalys@acmetooling.example\ninfo@brick.example"
+    cid = _mixed(env, "mc-conf", text, **more)
+    card = rc.get(f"/api/cards/{cid}").json()
+    assert [a["code"] for a in card["attention"]] == ["several"] and card["conf"] < 0.6
+    assert "If it really is one card" in _several(card)[0]
+    assert _bulk(rc, card, dry_run=True)["skipped"][0]["need"] == "several"
+    # "This is correct" for exactly this email, as confirming it in the card records it
+    said = {"user": "RR", "role": "admin", "reason": "checked", "value": json.dumps(mail)}
+    ok = {"confirmed_ok": {"emails": json.dumps(mail)}, "confirmed_meta": {"emails": said}}
+    cid = _mixed(env, "mc-conf2", text, **more, **ok)
+    card = rc.get(f"/api/cards/{cid}").json()
+    assert not _several(card) and card["conf"] == 0.95
 
 
 def test_one_card_that_names_two_people_can_still_be_approved_on_its_own(env):

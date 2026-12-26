@@ -280,6 +280,21 @@ _MAIL = re.compile(r"(?<![\w.+-])[\w.+-]+\s?@\s?[A-Za-z0-9-]+(?:\s?\.\s?[A-Za-z0
 _ZIP = re.compile(rf"\b(?:{'|'.join([*STATES, *STATES.values()])})[.,]?\s*(\d{{5}})(?!\d)")
 
 
+# Departments that have a mailbox of their own, next to GENERIC (which also counts when a name is checked against an email)
+SHARED = GENERIC | set(
+    "accounting accountspayable accountsreceivable appointments booking bookings catering claims customercare "
+    "customerservice design development dispatch engineering estimates estimating events general leasing maintenance "
+    "manager membership news operations parts payroll permits production projects purchasing quotes receiving "
+    "registration rentals repairs reservations safety scheduling shipping shop store studio training warehouse".split()
+)
+
+
+def _one_firm(a, b):
+    """Two domains can be one firm's: the same, a part or a longer form of the other, or one of them misread."""
+    a, b = _core(reg(a)), _core(reg(b))
+    return a in b or b in a or _sim(a, b) >= 0.75
+
+
 def several_cards(f, text):
     """Does this ONE card hold the text of several? Cards that could not be cut apart (white cards on a white scanner bed)
     are read as one, with the details of several people mixed. Returns None, or (what the photo shows, the fields that
@@ -289,23 +304,34 @@ def several_cards(f, text):
     mails = [re.sub(r"\s+", "", m).lower().strip(".+-_") for m in _MAIL.findall(text)] if text.count("@") > 1 else []
     # 1. personal emails of more than one person
     fn, ln, company = _alpha(f.get("first_name")), _alpha(f.get("last_name")), _alpha(f.get("company"))
-    people = {}
+    people, shared, own = {}, {}, set()  # own: the domains of the mailboxes that are not shared
     for e in mails:
         login, dom = e.split("@", 1)
         la = _alpha(login)
         # info@ (or a misread "infoe@"), and akronbakery@gmail.com at the Akron Bakery, are nobody's own address
-        if len(la) < 2 or any(_sim(la, g) >= 0.85 for g in GENERIC) or (len(la) > 4 and la in company):
+        if any(_sim(la, g) >= 0.85 for g in SHARED):
+            shared.setdefault(dom, e)
             continue
-        # one address read twice, or one person's two addresses. The logins decide: two colleagues share the rest
+        own.add(dom)
+        if len(la) < 2 or (len(la) > 4 and la in company):
+            continue
+        # one address read twice, or one person's two addresses. The logins decide: two colleagues share the rest. Logins
+        # that are only alike (mark@, mary@) are one address only at one firm
         if not any(
-            _sim(la, o) >= 0.75 or ((la in o or o in la) and _sim(dom, x.split("@")[1]) >= 0.75)
+            _sim(la, o) >= 0.9 or ((_sim(la, o) >= 0.75 or la in o or o in la) and _one_firm(dom, x.split("@", 1)[1]))
             for o, x in people.items()
         ):
             people[la] = e
     if len(people) > 1 and not all(_own_login(la, fn, ln) for la in people):
         shown = ", ".join([*people.values()][:4]) + (" …" if len(people) > 4 else "")
         return f"{len(people)} people's emails ({shown})", ("emails",)
-    # 2. cards without an email: two unrelated websites AND two ZIP codes. Neither is enough alone: many a card names two
+    # 2. a shared mailbox is nobody's, but it names a firm: is it another one than everybody else's on the photo?
+    doms = [e.split("@", 1)[1] for e in mails]
+    for d, e in shared.items():
+        others = [x for x, o in zip(mails, doms) if not {d, o} & FREE and not _one_firm(d, o)]
+        if others and not any(_one_firm(d, o) for o in own):
+            return f"emails of 2 companies ({e}, {others[0]})", ("emails",)
+    # 3. cards without an email: two unrelated websites AND two ZIP codes. Neither is enough alone: many a card names two
     # offices, and 4 in 100 single cards seem to show two websites (one is a misread email)
     if len(set(_ZIP.findall(text))) < 2:
         return None
@@ -313,10 +339,9 @@ def several_cards(f, text):
 
     sites = []
     plain = SOCIAL.sub("", EMAIL.sub("", re.sub(r"\bwww\s*\.\s*", "www.", text, flags=re.I)))
-    for d in [m.group(0) for x in (URL, URL_ANY) for m in x.finditer(plain)] + [e.split("@", 1)[1] for e in mails]:
+    for d in [m.group(0) for x in (URL, URL_ANY) for m in x.finditer(plain)] + doms:
         d = reg(_dom(d))
-        c = _core(d)
-        if d not in FREE and not any(c in o or o in c or _sim(c, o) >= 0.75 for o in map(_core, sites)):
+        if d not in FREE and not any(_one_firm(d, o) for o in sites):
             sites.append(d)
     if len(sites) < 2:
         return None
