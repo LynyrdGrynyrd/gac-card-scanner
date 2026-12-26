@@ -274,6 +274,7 @@ def phone_start(request: Request, body: dict = Body(default={})):
     from . import ui
 
     label = str(body.get("batch_label") or "").strip()[:60]
+    named = ui.clean_batch_label(label).lower()
     tok = secrets.token_urlsafe(16)
     batch = "phone-" + secrets.token_hex(4)
     # round 9 (R8-7): phone batch names are unique: a blank name gets the person and the time, and a name another
@@ -299,6 +300,7 @@ def phone_start(request: Request, body: dict = Body(default={})):
             "limit": now + MAX_TTL,
             "batch": batch,
             "batch_label": label,
+            "named": named,  # the name typed on the computer, "" if none: the phone compares it (phone.js state)
             "used": [own] if own else [],  # (batch, name) of each batch it goes on in or has filled
             "earlier": earlier,  # the same of the codes before it
             "uploads": 0,
@@ -521,6 +523,7 @@ def p_state(request: Request):
         "expires": v["expires"],
         "uploads": v["uploads"],
         "batch_label": v["batch_label"],
+        "named": v["named"],
         "max": MAX_UPLOADS,
     }
 

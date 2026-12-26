@@ -413,8 +413,8 @@ def _paired(browser):
         assert r.ok, r.text()
         h["X-CSRF-Token"] = next(c["value"] for c in desk.cookies() if c["name"] == "gac_csrf")
 
-        def code():
-            return desk.request.post(s["base"] + "/api/phone/start", data={"batch_label": "Fair"}, headers=h).json()
+        def code(name="Fair"):
+            return desk.request.post(s["base"] + "/api/phone/start", data={"batch_label": name}, headers=h).json()
 
         def stop():
             assert desk.request.post(s["base"] + "/api/phone/stop", data={}, headers=h).ok
@@ -512,3 +512,32 @@ def test_a_card_that_could_not_be_sent_stays_complete(browser):
         expect(page.locator("#list li")).to_contain_text("Card 1 (front + back)")
         expect(photo[0]).to_be_enabled()
         assert send.is_disabled() and not page.locator("#pBack").get_attribute("src")
+
+
+def test_a_name_typed_for_an_earlier_event_does_not_replace_the_new_one(browser):
+    """The phone remembers the name typed on it: at the next event its cards went into the batch of the one before."""
+    with _paired(browser) as (page, code, stop):
+
+        def scan(name):
+            p = page.context.new_page()
+            p.goto(code(name)["url"])
+            expect(p.locator("#who")).to_contain_text("Connected to")
+            return p.locator("#batch")
+
+        def type_(field, name):
+            field.fill(name)
+            field.press("Tab")
+
+        first = page.locator("#batch")
+        expect(first).to_have_value("Fair")
+        type_(first, "Morning Fair")
+        expect(scan("fair ")).to_have_value("Morning Fair")  # the same event goes on
+        expect(scan("")).to_have_value("Morning Fair")  # the computer gave no name
+        dinner = scan("Evening Dinner")
+        expect(dinner).to_have_value("Evening Dinner")
+        expect(first).to_have_value("Morning Fair")  # a card kept on the first page still belongs to that event
+        dinner.page.reload()
+        expect(dinner).to_have_value("Evening Dinner")
+        # typed for a code without a name, so it says nothing about the event that has one
+        type_(scan(""), "Garden Gala")
+        expect(scan("Evening Dinner")).to_have_value("Evening Dinner")

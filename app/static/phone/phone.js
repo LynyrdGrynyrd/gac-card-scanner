@@ -9,7 +9,8 @@ let target = "front",
   stream = null,
   expires = 0,
   sending = false,
-  cards = 0; // sent from this page, over all its codes
+  cards = 0, // sent from this page, over all its codes
+  named = ""; // the batch name this page's code got on the computer
 const taking = {front: 0, back: 0}, // number of the newest photo of each side, and whether it is still being made ready
   wait = {front: false, back: false};
 // 2026-12: the photos exist only in this page, so it stays open when the code has ended. The new code opens in a page of its own,
@@ -207,7 +208,10 @@ $("#snap").onclick = async () => {
 
 /* ---- upload ---- */
 $("#batch").value = localStorage.getItem("gacBatch") || "";
-$("#batch").onchange = () => localStorage.setItem("gacBatch", $("#batch").value.trim());
+$("#batch").onchange = () => {
+  localStorage.setItem("gacBatch", $("#batch").value.trim());
+  localStorage.setItem("gacBatchOf", named);
+};
 $("#send").onclick = async () => {
   if (sendOff()) return;
   sending = true;
@@ -345,6 +349,13 @@ async function state() {
   const j = await r.json();
   expires = j.expires;
   $("#who").textContent = `Connected to ${j.by}'s scanner. Cards go into their review queue.`;
+  named = j.named;
+  // 2026-12: a name typed here is remembered for the next codes, but not for one that has another name on the computer: that is
+  // another event, and its cards went into the batch of the one before
+  if (named && localStorage.getItem("gacBatch") && localStorage.getItem("gacBatchOf") !== named) {
+    localStorage.removeItem("gacBatch");
+    $("#batch").value = "";
+  }
   if (!$("#batch").value && j.batch_label) $("#batch").value = j.batch_label;
 }
 function left() {
