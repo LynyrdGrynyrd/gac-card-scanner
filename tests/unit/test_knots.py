@@ -102,8 +102,8 @@ def test_dryrun_finds_the_companions_under_the_names_the_app_gives(env, tmp_path
 
 
 def test_contacts_name_hint_follows_the_loaded_list(env, monkeypatch):
-    """Knot 3: the same-name hint cached the MC Trade contacts under id(list) without holding the list, so a later list
-    that reused a freed list's id got the old names (people from a removed contacts file). Forcing equal ids shows it."""
+    """Knot 3: the lookup of a contact by name was kept under id(list) without holding the list, so a later list that reused
+    a freed list's id got the old names (people from a removed contacts file). Forcing equal ids shows it."""
     from test_app import mk
     from app import crm_source
 
@@ -114,15 +114,15 @@ def test_contacts_name_hint_follows_the_loaded_list(env, monkeypatch):
         monkeypatch.setattr(crm_source, "real", lambda: rows)
         c = store.get(cid)
         d = ui.dupes(c, *ui._active())
-        return " ".join(x["text"] for x in ui.attention(c, d) if x["code"] == "same_name")
+        assert [x["code"] for x in ui.attention(c, d)].count("dup_crm") == 1
+        return [x["profile_id"] for x in d["crm"]]
 
     row = {"organization": "Elsewhere Ltd", "email": "q@elsewhere.example", "phone": ""}
     old = [row | {"profile_id": "A-1", "first_name": "Quintus", "last_name": "Marlowe"}]
     new = [row | {"profile_id": "B-2", "first_name": "Quintus", "last_name": "Marlowe"}]
     monkeypatch.setattr(ui, "id", lambda o: 1, raising=False)  # every list gets the same id(), as a recycled one can
-    assert "profile A-1" in hint(old)
-    h = hint(new)
-    assert "profile B-2" in h and "A-1" not in h, h
+    assert hint(old) == ["A-1"]  # by the name alone
+    assert hint(new) == ["B-2"]
 
 
 def test_importing_main_starts_no_memory_watcher_and_ui_drops_its_own_caches():

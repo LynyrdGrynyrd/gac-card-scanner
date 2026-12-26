@@ -252,7 +252,12 @@ def test_contacts_upload_used_by_export_and_dryrun(env):
     assert (
         rev.post(
             f"/api/cards/{cid}",
-            json={"status": "approved", "crm_action": "update_existing", "confirm_cross_batch": True},
+            json={
+                "status": "approved",
+                "crm_action": "update_existing",
+                "crm_seen": ["990001"],
+                "confirm_cross_batch": True,
+            },
         ).status_code
         == 200
     )

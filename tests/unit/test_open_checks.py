@@ -64,7 +64,7 @@ def test_history_says_when_nobody_chose_add_as_new(fresh, contact, way):  # noqa
         assert h["detail"] == "create_new" and h["text"] == "chose: add as new MC Trade contact"
         return
     assert h["detail"] == {"choice": "create_new", "auto": True}
-    assert h["text"] == "added as new MC Trade contact automatically (may already be in MC Trade)"
+    assert h["text"] == "approved without an MC Trade choice (may already be in MC Trade)"
     assert privacy._redact("mc_trade_choice", json.dumps(h["detail"]))["choice"] == "create_new"
     # the page sends the stored choice again with the next approval: that is not a new choice
     ui.update(mia, fresh.req(), {"status": "pending", "confirm_redecide": True, "version": _v(fresh, mia)})

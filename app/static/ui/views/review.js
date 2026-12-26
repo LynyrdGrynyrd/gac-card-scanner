@@ -396,9 +396,7 @@ async function openCard(id, opts = {}) {
     $$("#rDupBox .dCopy").forEach(b => (b.onclick = () => decide("rejected", $("#bReject"))));
     $("#rDupBox").hidden = kids.every(k => k.hidden);
     // v0.4.2 #8: once the question is answered the box is no longer orange (a plain note)
-    const ans =
-      (d.status !== "pending" && kids[0].hidden) ||
-      ((!liveDupes(d) || d.dup_decided) && !$("#rDupC .btns") && kids[0].hidden);
+    const ans = kids[0].hidden && !$("#rDupC .btns") && (d.status !== "pending" || !liveDupes(d) || d.dup_decided);
     $("#rDupBox").className = ans ? "dupdone small" : "alert warn";
   }
   $("#rWarn").hidden = !f.fallback_reason;
@@ -1017,9 +1015,11 @@ function histText(h) {
   if (h.action === "scanned") return "scanned" + (h.detail && h.detail.file ? ` from ${h.detail.file}` : "");
   if (h.action === "merged_from") return `merged details from card #${h.detail.card}`;
   if (h.action === "mc_trade_choice")
-    return h.detail === "update_existing"
-      ? "chose: update existing MC Trade contact"
-      : "chose: add as new MC Trade contact";
+    return h.detail === "undecided"
+      ? "took the MC Trade choice back"
+      : h.detail === "update_existing"
+        ? "chose: update existing MC Trade contact"
+        : "chose: add as new MC Trade contact";
   if (h.action === "duplicate_kept_both") return "marked as a different person (keep both)";
   if (h.action === "ai_checked")
     return (
@@ -1490,51 +1490,89 @@ function renderDupes(d) {
       "beforeend",
       `<p class="small">May already be in MC Trade: <b>${esc(crm[0].name)}</b>${crm[0].sample ? " (practice contacts)" : ""}.</p>`,
     );
-  if (crm.length && !openQ && !d.dupes.updates_enabled && d.status === "pending" && !d.dupes.crm_action) {
+  if (!crm.length || openQ) return;
+  const m = crm[0],
+    ch = d.dupes.crm_chosen,
+    now = d.status === "pending" || (d.status === "approved" && !d.exported);
+  let btns = "";
+  if (m.sample && !d.dupes.updates_enabled && d.status === "pending" && !ch) {
     // only one outcome is possible: say it, no button
-    const m = crm[0];
     $("#rDupC").innerHTML =
-      `<b>May already be in MC Trade:</b> <b>${esc(m.name)}</b>${m.sample ? ` <span class="chip low">Practice contacts</span>` : ""}. Approve adds it as new.`;
-  } else if (crm.length && !openQ) {
-    const m = crm[0],
-      ch = d.dupes.crm_action;
+      `<b>May already be in MC Trade:</b> <b>${esc(m.name)}</b> <span class="chip low">Practice contacts</span>. Approve adds it as new.`;
+  } else if (m.sample) {
     $("#rDupC").innerHTML =
-      `<b>${ch ? "MC Trade:" : "May already be in MC Trade:"}</b> <b>${esc(m.name)}</b> (${esc(m.why_text)})${m.sample ? ` <span class="chip low">Practice contacts</span>` : ""}` +
-      `<p class="small">${esc(m.organization)}, MC Trade #${esc(m.profile_id)}.</p>` +
-      crmChoice(d, ch);
-    const set = (v, msg) => e => {
-      let more = "";
-      if (v === "create_new" && m.why.includes("email exact") && !m.sample)
-        more =
-          " It is exported as a new row and listed in the READ-ME (same email as MC Trade number " +
-          m.profile_id +
-          ").";
-      else if (v === "update_existing" && m.sample)
-        more = " (Sample data: it will be listed for checking in MC Trade, not exported.)";
-      return act(e.currentTarget, {crm_action: v}, msg + more);
-    };
-    $("#cUpd") && ($("#cUpd").onclick = set("update_existing", "Will update the existing MC Trade contact."));
-    $("#cNew") && ($("#cNew").onclick = set("create_new", "Will be added as a new contact."));
-    $("#cChange") &&
-      ($("#cChange").onclick = () => {
-        ($("#rDupC").querySelector(".btns") || $("#rDupC").querySelector("p:last-child")).outerHTML =
-          `<div class="btns"><button type="button" class="btn small" id="cUpd">Update existing contact</button><button type="button" class="btn small" id="cNew">Add as new contact</button></div>`;
-        $("#cUpd").onclick = set("update_existing", "Will update the existing MC Trade contact.");
-        $("#cNew").onclick = set("create_new", "Will be added as a new contact.");
-      });
+      `<b>${ch ? "MC Trade:" : "May already be in MC Trade:"}</b> ${crmList(crm)}` +
+      (d.status === "pending" ? (ch ? crmDecided(ch) : (btns = crmBtns(d))) : "");
+  } else {
+    const st = d.dupes.crm_state,
+      who = [$("#first_name").value, $("#last_name").value].join(" ").trim();
+    btns = crmBtns(d);
+    $("#rDupC").innerHTML =
+      `<b>${ch ? "MC Trade:" : st === "same" ? "Already in MC Trade:" : "May already be in MC Trade:"}</b> ${crmList(crm)}` +
+      (st === "ask" && who ? `<p class="small">The card says <b>${esc(who)}</b>.</p>` : "") +
+      (now ? (ch ? crmDecided(ch) : "") + `<p class="small">${crmFate(d)}</p>` + (ch ? "" : btns) : "");
   }
+  const set = (v, msg) => e => {
+    // the contacts on the page go along: the choice is about them, not about whoever is in the next contacts list
+    const seen = crm.map(x => x.profile_id);
+    if (v === "update_existing" && m.sample)
+      msg += " (Sample data: it will be listed for checking in MC Trade, not exported.)";
+    return act(e.currentTarget, {crm_action: v, crm_seen: v === "update_existing" ? seen.slice(0, 1) : seen}, msg);
+  };
+  const wire = () => {
+    $("#cUpd") && ($("#cUpd").onclick = set("update_existing", "Will update the existing MC Trade contact."));
+    $("#cNew") &&
+      ($("#cNew").onclick = set("create_new", "Will be added as a new contact" + (m.sample ? "." : ", marked Check.")));
+    $("#cUndo") && ($("#cUndo").onclick = set("undecided", "The choice was taken back."));
+  };
+  wire();
+  $("#cChange") &&
+    ($("#cChange").onclick = () => {
+      const back = `<button type="button" class="link" id="cUndo">Take the choice back</button>`;
+      $("#cChange").closest("p").outerHTML = crmBtns(d).replace("</div>", (m.sample ? "" : back) + "</div>") || back;
+      wire();
+    });
 }
-// the MC Trade line's choice: none on a decided card, the decision made, or the buttons to make it
-function crmChoice(d, ch) {
-  if (d.status !== "pending") return "";
-  if (ch)
-    return `<p>Decision: <b>${ch === "update_existing" ? "update the existing contact" : "add as a new contact"}</b>. <button type="button" class="link" id="cChange">Change</button></p>`;
-  // round 22: after 'Different person' one button, not a second same/different pair
-  if (d.dup_decided)
-    return `<div class="btns"><button type="button" class="btn small" id="cNew">Add as new</button> <button type="button" class="link" id="cChange">Change</button></div>`;
+// who it may be: all of them, "add as new" says the person on the card is none of these
+function crmList(crm) {
+  const one = x =>
+    `<b>${esc(x.name)}</b> (${esc(x.why_text)})${x.sample ? ` <span class="chip low">Practice contacts</span>` : ""}` +
+    `<p class="small">${x.organization ? esc(x.organization) + ", " : ""}MC Trade #${esc(x.profile_id)}${x.inactive ? ", <b>inactive there</b>" : ""}.</p>`;
+  const more = crm.slice(3);
+  return (
+    crm.slice(0, 3).map(one).join("") +
+    (more.length
+      ? `<details class="small"><summary>${more.length} more</summary>${more.map(one).join("")}</details>`
+      : "")
+  );
+}
+const crmDecided = ch =>
+  `<p>Decision: <b>${ch === "update_existing" ? "update the existing contact" : "add as a new contact"}</b>. <button type="button" class="link" id="cChange">Change</button></p>`;
+// what the MC Trade file does with the card as it stands (the server's answer, dupes.crm_state)
+function crmFate(d) {
+  const {crm_state: st, crm_chosen: ch, crm_sure: sure, updates_enabled: on} = d.dupes;
+  if (st === "new") return `${d.status === "pending" ? "Approve adds it as new" : "It is added as new"}, marked Check.`;
+  if (st === "update") return `${d.status === "pending" ? "Approve puts it" : "It is"} in the updates file.`;
+  const out = "The MC Trade file leaves this card out";
+  if (ch) return `${out}: check this contact in MC Trade.`;
+  const self = "update the contact in MC Trade yourself";
+  if (st === "same") return on && sure ? `${out} until you choose.` : `${out}. For new details, ${self}.`;
+  return `${out} until you say who it is.${on && sure ? "" : ` The same person? Then ${self}.`}`;
+}
+// updating is offered only for a contact the export would really update; "as new" never for the contact itself
+function crmBtns(d) {
+  const {crm, crm_state: st, crm_sure: sure, updates_enabled: on} = d.dupes,
+    real = !crm[0].sample,
+    b = [];
   // v0.3.2: one 'Different person' button on the page (the look-alike box has it)
   // v0.4.1 newcomer-v040 #2: one duplicate question only (Same/Different above)
-  return `<div class="btns">${d.dupes.updates_enabled ? `<button type="button" class="btn small" id="cUpd">Same person: update their MC Trade contact</button>` : ""}<button type="button" class="btn small" id="cNew">Add as new contact</button></div>`;
+  if (on && (!real || sure))
+    b.push(`<button type="button" class="btn small" id="cUpd">Same person: update their MC Trade contact</button>`);
+  if (st === "ask" || !real || (on && st !== "same"))
+    b.push(
+      `<button type="button" class="btn small" id="cNew">${st === "ask" ? "Somebody else: add as new" : "Add as new contact"}</button>`,
+    );
+  return b.length ? `<div class="btns">${b.join(" ")}</div>` : "";
 }
 function collect() {
   const v = id => $("#" + id).value.trim();
@@ -1853,7 +1891,9 @@ async function decide_(status, btn) {
   const xe0 = status === "approved" ? (cur.exported_elsewhere || []).filter(x => (x.times || 0) > 0) : [];
   // round 23 (newcomer r22): a choice already made on the card (or 'Different person' when adding as new is the only choice) is sent, so it is not asked again
   if (status === "approved" && cur.dupes && !body.crm_action) {
-    if (cur.dupes.crm_action) body.crm_action = cur.dupes.crm_action;
+    // one that was about other contacts than today's is not sent where there is a choice: the server asks
+    if (cur.dupes.crm_action && (cur.dupes.crm_chosen || !cur.dupes.updates_enabled))
+      body.crm_action = cur.dupes.crm_action;
     else if ((cur.dupes.crm || []).length && !cur.dupes.updates_enabled) body.crm_action = "create_new";
     if (body.crm_action) body.crm_auto = true; // the page's answer: History doesn't call it the reviewer's choice
   }
@@ -2284,29 +2324,26 @@ async function decide_(status, btn) {
             return;
           }
           if (need === "crm_choice") {
+            const {matches, sure, state} = e.data,
+              sample = matches[0].sample,
+              upd = cur.dupes.updates_enabled && (sample || sure),
+              main = {cls: "primary", primary: true};
             const r = await ask({
               title: "Already in MC Trade?",
               html:
-                `<p><b>${esc(e.data.match.name)}</b>, ${esc(e.data.match.organization)} looks like this person (${esc(e.data.match.why_text || "")}).</p>` +
-                (e.data.match.sample
+                `<p>The card says <b>${esc([$("#first_name").value, $("#last_name").value].join(" ").trim())}</b>. In MC Trade:</p>${crmList(matches)}` +
+                (sample
                   ? `<p class="small">Practice contacts only: the card is exported as a <b>new</b> contact.</p>`
                   : ""),
               buttons: [
-                ...(cur.dupes.updates_enabled
-                  ? [
-                      {
-                        label: "Same person: update their contact",
-                        cls: "primary",
-                        value: "update_existing",
-                        primary: true,
-                      },
-                    ]
-                  : []),
-                {
-                  label: "Add as new contact",
-                  value: "create_new",
-                  ...(cur.dupes.updates_enabled ? {} : {cls: "primary", primary: true}),
-                },
+                ...(upd ? [{label: "Same person: update their contact", value: "update_existing", ...main}] : []),
+                ...(state === "same"
+                  ? []
+                  : [{label: "Add as new contact", value: "create_new", ...(upd || !sample ? {} : main)}]),
+                // approved, and the MC Trade file leaves it out: the box on the card asks again
+                ...(sample
+                  ? []
+                  : [{label: "Approve, decide later", value: "later", ...(upd ? {} : {...main, focus: true})}]),
                 {label: "Cancel", value: null},
               ],
             });
@@ -2314,8 +2351,10 @@ async function decide_(status, btn) {
               closed(r);
               return;
             }
-            body.crm_action = r.value;
-            body.crm_auto = false;
+            body.crm_auto = r.value === "later";
+            body.crm_action = body.crm_auto ? "create_new" : r.value;
+            const ids = matches.map(x => x.profile_id);
+            body.crm_seen = r.value === "update_existing" ? ids.slice(0, 1) : ids;
             continue;
           }
           // round 13 (part-timer r5): never fail silently: say why in a dialog, not only a short toast

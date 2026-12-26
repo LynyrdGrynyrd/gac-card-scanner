@@ -342,7 +342,7 @@ def test_counts_follow_the_updates_switch_at_once(env, monkeypatch):
 
     ui, st, adm = env["ui"], env["store"], env["adm"]
     a = _appr(ui, st, "dxw", first_name="Uma", last_name="Update", company="Up Co", emails=["uma@dxw.example.com"])
-    ui.set_meta(a, crm_action="update_existing")
+    ui.set_meta(a, crm_action="update_existing", crm_seen='["77"]')
     who = {"profile_id": "77", "first_name": "Uma", "last_name": "Update", "email": "uma@dxw.example.com"}
     rows = [who | {"phone": "", "organization": "Up Co"}]
     info = crm_source.info() | {"real": True, "source": "made-up contacts"}

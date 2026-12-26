@@ -321,6 +321,7 @@ META_COLS = [
     "ai_rejected",
     "needs_admin",
     "job_id",
+    "crm_seen",
 ]
 
 
@@ -349,6 +350,7 @@ def _init_ui(c):
         ("ai_rejected", "TEXT"),
         ("needs_admin", "TEXT"),
         ("job_id", "TEXT"),  # the upload this card came from, see _job_card
+        ("crm_seen", "TEXT"),  # store._step_3
     ):
         _add_column(c, "card_meta", col, typ)
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_meta_job ON card_meta(job_id)")  # one upload = at most one card
@@ -472,6 +474,17 @@ def log(cid, reviewer, action, frm=None, to=None, detail=None):
             "INSERT INTO card_history(card_id,ts,reviewer,action,from_status,to_status,detail) VALUES(?,?,?,?,?,?,?)",
             (cid, time.time(), reviewer, action, frm, to, json.dumps(detail) if detail is not None else None),
         )
+
+
+def _seen_ids(body, f):
+    """The MC Trade contacts that were on the page when a person chose (body crm_seen), as far as they match the card. An
+    update is for one of them. None named (another client, a page from before): the export asks again."""
+    rows, ids = crm_source.real(), body.get("crm_seen")
+    if not rows or not isinstance(ids, list):
+        return []
+    known = {str(x["profile_id"]) for x in _exporting.crm_hits(f, rows)}
+    ids = [i for i in dict.fromkeys(str(x) for x in ids if isinstance(x, (str, int))) if i in known]
+    return ids[:1] if body["crm_action"] == "update_existing" else ids
 
 
 AS_NEW_AUTO = {"choice": "create_new", "auto": True}  # history: the MC Trade answer that nobody gave
@@ -1461,23 +1474,6 @@ def _crm_index(rows):
         return _CRM_IX["ix"]
 
 
-_CRM_NM = {"rows": None, "names": None}
-
-
-def _crm_names(rows):
-    """Contacts by _nm (first + last name) for the same-name hint, rebuilt like _crm_index: the list is held and compared
-    by identity (an id() key could match a later list that reuses a freed list's id, and serve a removed file's names)."""
-    with _CRM_IXL:
-        if _CRM_NM["rows"] is not rows:
-            names = {}
-            for rr in rows:
-                n = _nm(rr)
-                if n:
-                    names.setdefault(n, []).append(rr)
-            _CRM_NM.update(rows=rows, names=names)
-        return _CRM_NM["names"]
-
-
 def _updates_on(others):
     """The admin setting 'update existing MC Trade contact': read once per request, not once per listed card."""
     memo = getattr(others, "memo", {})
@@ -1486,11 +1482,48 @@ def _updates_on(others):
     return memo["updates"]
 
 
+def _crm_part(c, m, others):
+    """The MC Trade half of dupes(): the contacts this card may be, the contact an update would go to first, and what the
+    export does with it as things stand (exporting.crm_state; nothing to decide for practice contacts)."""
+    rows, sample = crm_source.rows_for_hints()
+    crm = [d | {"sample": sample} for d in _exporting.crm_hits(c["fields"], rows, sample)]
+    on = _updates_on(others)
+    out = {"crm": crm, "updates_enabled": on, "crm_state": "", "crm_chosen": m.get("crm_action") or ""}
+    out["crm_sure"] = None
+    if crm and not sample:
+        out["crm_state"], out["crm_chosen"], out["crm_sure"] = _exporting.crm_state(c, m, rows, crm, on)
+        crm.sort(key=lambda d: str(d["profile_id"]) != out["crm_sure"])
+    return out
+
+
+def _crm_reason(c, d):
+    """The queue's line about a contact, in step with what the MC Trade file does (d["crm_state"])."""
+    x, chose, real = d["crm"][0], d["crm_chosen"], not d["crm"][0]["sample"]
+    maybe = f"May already be in MC Trade: {x['name']}"
+    if real and d["crm_state"] == "same":
+        t = f"Already in MC Trade: {x['name']}. The MC Trade file leaves this card out"
+        t += " until you choose to update them." if d["updates_enabled"] and not chose else "."
+    elif real and d["crm_state"] == "ask":
+        t = f"{maybe}. The MC Trade file leaves this card out" + ("." if chose else " until you say who it is.")
+    elif not d["crm_action"]:
+        t = maybe
+    elif not real and "email exact" in x["why"]:  # newcomer r8 N6: still a match after 'add as new'
+        # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
+        t = f"{maybe} (same email; practice contacts only). The export lists it under To check."
+    elif c["status"] == "pending" and chose:
+        did = "update that contact" if chose == "update_existing" else "add as new"
+        t = f"Similar to MC Trade contact {x['name']} (you chose: {did})"
+    elif c["status"] == "pending":
+        t = maybe
+    else:
+        return []
+    return [{"code": "dup_crm", "text": t} | ({"field": "emails"} if "email exact" in x["why"] else {})]
+
+
 def dupes(c, others, metas):
     f = c["fields"]
     m = metas.get(c["id"]) or {}
-    _crm_rows, _crm_sample = crm_source.rows_for_hints()
-    crm = [d | {"sample": _crm_sample} for d in _crm_index(_crm_rows).match(f) if d["score"] >= 0.3]
+    part = _crm_part(c, m, others)
     ctx = _dctx(others, metas)
     # the card's OWN meta is part of the key: approval_check() changes it in place (kept_apart) before asking again
     ck = (
@@ -1502,12 +1535,10 @@ def dupes(c, others, metas):
     )
     if ck in ctx["res"]:
         r = copy.deepcopy(ctx["res"][ck])
-        r.update(crm=crm, meta=m, updates_enabled=_updates_on(others))
-        return r
-    r = _dupes(c, _cands(c, others, metas, ctx), metas, crm)
+        return r | part | {"meta": m}
+    r = _dupes(c, _cands(c, others, metas, ctx), metas, part["crm"])
     ctx["res"][ck] = copy.deepcopy({k_: v for k_, v in r.items() if k_ not in ("crm", "meta")})
-    r["updates_enabled"] = _updates_on(others)
-    return r
+    return r | part
 
 
 def _dupes(c, others, metas, crm):
@@ -2025,22 +2056,8 @@ def attention(c, d, cards=None, names=None):
                     + tail,
                 }
             )
-    if d["crm"] and not d["crm_action"]:
-        r.append({"code": "dup_crm", "text": f"May already be in MC Trade: {d['crm'][0]['name']}"})
-    elif d["crm"] and "email exact" not in (d["crm"][0].get("why") or []) and c["status"] == "pending":
-        chose = "update that contact" if d["crm_action"] == "update_existing" else "add as new"
-        r.append({"code": "dup_crm", "text": f"Similar to MC Trade contact {d['crm'][0]['name']} (you chose: {chose})"})
-    # newcomer r8 N6: still an MC Trade email match after 'add as new'
-    elif d["crm"] and "email exact" in (d["crm"][0].get("why") or []):
-        # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
-        same_ = "same email; practice contacts only" if crm_source.real() is None else "same email"
-        r.append(
-            {
-                "code": "dup_crm",
-                "field": "emails",
-                "text": f"May already be in MC Trade: {d['crm'][0]['name']} ({same_}). The export lists it under To check.",
-            }
-        )
+    if d["crm"]:
+        r.extend(_crm_reason(c, d))
     m = d.get("meta") or {}
     if m.get("ai_rejected"):  # reviewer r8: 'Keep current' over an AI suggestion is not 'Looks good'
         # round 16 (coordinator r15 #3): a field the person has since set to the AI's value themselves is no longer "kept"
@@ -2103,17 +2120,6 @@ def attention(c, d, cards=None, names=None):
                     + ": MC Trade may merge them. Check they are different people.",
                 }
             )
-        rows = crm_source.real()
-        if rows:
-            hits = _crm_names(rows).get(nm) or []
-            if hits and not d.get("crm_action"):
-                r.append(
-                    {
-                        "code": "same_name",
-                        "field": "name",
-                        "text": f"Same first and last name as MC Trade contact {hits[0].get('first_name')} {hits[0].get('last_name')} (profile {hits[0].get('profile_id')}): confirm they are different people before exporting as new",
-                    }
-                )
     return r
 
 
@@ -5716,16 +5722,17 @@ def _update(cid, request, body, internal=False):
         for k in changes:
             src[k] = "edited:" + rv
         set_meta(cid, field_sources=json.dumps(src))
-    if body.get("crm_action") in ("update_existing", "create_new"):
+    if body.get("crm_action") in ("update_existing", "create_new", "undecided"):
         # (update_existing is refused earlier unless an admin switched it on)
         # crm_auto: with updates off the page sends the only possible answer itself. That is no choice of the reviewer, and
         # an answer stored before is no new one.
-        auto_ = body.get("crm_auto") is True
-        if not (auto_ and meta(cid).get("crm_action") == body["crm_action"]):
-            as_new = auto_ and body["crm_action"] == "create_new"
+        # 'undecided' takes a choice back.
+        auto_, act_ = body.get("crm_auto") is True, body["crm_action"]
+        if not (auto_ and meta(cid).get("crm_action") == act_):
             # manager-r8 L-r8-5: this call sat inside the comment
-            log(cid, rv, "mc_trade_choice", detail=AS_NEW_AUTO if as_new else body["crm_action"])
-        set_meta(cid, crm_action=body["crm_action"])
+            log(cid, rv, "mc_trade_choice", detail=AS_NEW_AUTO if auto_ and act_ == "create_new" else act_)
+            seen_ = None if auto_ or act_ == "undecided" else json.dumps(_seen_ids(body, f2))
+            set_meta(cid, crm_action=None if act_ == "undecided" else act_, crm_seen=seen_)
     if apart_:
         ids = _keep_ids(c, f2, cs_, metas_, body)
         set_meta(cid, kept_apart=json.dumps(sorted(_kept(meta(cid)) | set(ids))), dup_resolution="keep_both")
@@ -6030,7 +6037,8 @@ def approval_check(c, f2, body, changes=None, loaded=None):
             sorted(_kept(metas.get(cid) or {}) | set(_keep_ids(c, f2, cs, metas, body)))
         )
     if body.get("crm_action"):
-        metas.setdefault(cid, {})["crm_action"] = body["crm_action"]
+        act_ = body["crm_action"]
+        metas.setdefault(cid, {})["crm_action"] = None if act_ == "undecided" else act_
     d = dupes(c | {"fields": f2, "status": "approved"}, cs, metas)
     appr = [
         x
@@ -6083,12 +6091,21 @@ def approval_check(c, f2, body, changes=None, loaded=None):
             },
             409,
         )
-    if d["crm"] and not d["crm_action"]:
+    # with updates on there is a choice: one that was about another contact is asked again
+    again = (
+        d["crm_state"] in ("ask", "same")
+        and d["updates_enabled"]
+        and not d["crm_chosen"]
+        and not body.get("crm_action")
+    )
+    if d["crm"] and (not d["crm_action"] or again):
         return JSONResponse(
             {
                 "error": f"{d['crm'][0]['name']} may already be in MC Trade.",
                 "need": "crm_choice",
-                "match": d["crm"][0] | {"why_text": _why(d["crm"][0]["why"])},
+                "matches": [x | {"why_text": _why(x["why"])} for x in d["crm"]],
+                "sure": d["crm_sure"],
+                "state": d["crm_state"],
             },
             409,
         )
@@ -6847,7 +6864,9 @@ def _bulk(request, body):
                     }
                 )
             if i in as_new and d["crm"]:
-                crm_new.append({"id": i, "name": d["crm"][0]["name"], "sample": bool(d["crm"][0].get("sample"))})
+                x = d["crm"][0]  # held: the MC Trade file leaves the card out, "as new" is not a person's answer here
+                held = d["crm_state"] in ("ask", "same")
+                crm_new.append({"id": i, "name": x["name"], "sample": bool(x.get("sample")), "held": held})
             low, ai_ = _open_checks(c, _mi)
             if low:
                 to_check[i] = {"id": i, "fields": low, "ai": ai_}
@@ -6890,7 +6909,7 @@ def _bulk(request, body):
         )
         for c in todo:
             if c["id"] in as_new:
-                set_meta(c["id"], crm_action="create_new")
+                set_meta(c["id"], crm_action="create_new", crm_seen=None)
                 log(c["id"], rv, "mc_trade_choice", detail=AS_NEW_AUTO)
             nt = c.get("note")
             if st == "approved" and STALE_DUP.search(nt or ""):

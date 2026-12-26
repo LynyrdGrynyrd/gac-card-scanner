@@ -93,9 +93,17 @@ def _step_2(c):
     )
 
 
+def _step_3(c):
+    """The MC Trade contacts a person had on the screen when choosing "update" or "add as new" (JSON list of Profile IDs).
+    NULL = nobody chose: the page's own answer, or a choice from before this column, which is asked again."""
+    from . import ui
+
+    ui._add_column(c, "card_meta", "crm_seen", "TEXT")
+
+
 # STEPS[n-1] brings a database from version n-1 to version n. Only ever add at the end: a released step has already run on
 # people's databases. A step works on the connection it gets, not on db().
-STEPS = [_step_1, _step_2]
+STEPS = [_step_1, _step_2, _step_3]
 COPY = ".before-upgrade"
 
 

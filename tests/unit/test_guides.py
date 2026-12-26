@@ -130,7 +130,7 @@ def _decision(action, updates_on, look):
 
 def test_updates_are_switched_on_only_to_make_the_test_file():
     """With the switch off no update row exists, so 'off until an update was tested' can't be done as it stands."""
-    member = {"email": ["70001"], "strong": ["70001"], "sure": "70001"}
+    member = {"email": ["70001"], "strong": ["70001"], "sure": "70001", "seen": ["70001"]}
     assert auth.DEFAULTS["mctrade_updates_enabled"] == "0"
     assert _decision("update_existing", False, member) == mx.REVIEW
     assert _decision("update_existing", True, member) == mx.UPDATE
@@ -145,9 +145,11 @@ def test_the_import_test_never_deletes_a_member():
 
 
 def test_a_match_with_mc_trade_is_left_out_of_the_import_file():
-    """Also when it was approved as new, and also when it is another person with the same name or a shared email."""
+    """Also when it was approved as new, and also when it is another person with the same name or a shared email, until a
+    person who saw the contact says so."""
     for look in ({"email": ["70001"], "strong": ["70001"]}, {"name": ["70001"]}):
         assert _decision("create_new", False, look) == _decision("create_new", True, look) == mx.REVIEW
+        assert _decision("create_new", False, look | {"seen": ["70001"]}) == mx.NEW
     assert "left out of the import file" in flat("DATA-TEAM-GUIDE.md") and "to decide" in flat("DATA-TEAM-GUIDE.md")
 
 
@@ -161,7 +163,7 @@ def test_no_promise_that_undo_brings_every_batch_back():
     "name, source, guide",
     [
         ("Move back to pending", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
-        ("Update existing contact", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
+        ("Somebody else: add as new", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
         ("Same person: update their MC Trade contact", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
         ("Same person: update their MC Trade contact", "app/static/ui/views/review.js", "docs/GO-LIVE-CHECKLIST.md"),
         ("Allow updating existing contacts", "app/static/ui/index.html", "docs/GO-LIVE-CHECKLIST.md"),
