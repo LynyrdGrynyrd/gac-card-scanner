@@ -993,9 +993,12 @@ def build_export(
                     w_.append(f"changes the {lab_} in MC Trade profile {pid_} from {o_.get(k_)} to {f_.get(k_)}")
                     if k_ == "last_name":
                         _renamed.append(c_["id"])
-            if f_.get("emails") and not o_.get("email"):
+            if mctrade_sync.norm_email(o_.get("email")) not in [
+                mctrade_sync.norm_email(x) for x in f_.get("emails") or []
+            ]:
                 w_.append(
-                    f"matched MC Trade profile {pid_} by name and phone only (no email there): a relative with the same name?"
+                    f"matched MC Trade profile {pid_} by name and phone only (no email to compare): a relative with the "
+                    "same name?"
                 )
             if o_.get("inactive"):
                 w_.append(f"MC Trade profile {pid_} is marked Inactive")

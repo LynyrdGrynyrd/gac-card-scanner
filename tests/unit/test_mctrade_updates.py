@@ -364,11 +364,12 @@ def test_every_new_last_name_is_in_the_read_me(env, crm):
     assert "can't overwrite a member's real date" not in readme and "MemberSince" in readme
 
 
-def test_an_update_that_rests_on_name_and_phone_is_to_check(env, crm):
+@pytest.mark.parametrize("on_card, in_mctrade", [("carl.jr@hoyt.example", ""), ("", "carl@hoyt.example"), ("", "")])
+def test_an_update_that_rests_on_name_and_phone_is_to_check(env, crm, on_card, in_mctrade):
     """The son with his father's name, on the firm's one phone line."""
     crm.updates(True)
-    crm("504,FALSE,,Carl,Hoyt,Hoyt Roofing,,330-555-0304,FALSE")
-    c = Card(env, "Carl", "Hoyt", "Hoyt Roofing", "carl.jr@hoyt.example", "330-555-0304").by_person("update_existing")
+    crm(f"504,FALSE,,Carl,Hoyt,Hoyt Roofing,{in_mctrade},330-555-0304,FALSE")
+    c = Card(env, "Carl", "Hoyt", "Hoyt Roofing", on_card, "330-555-0304").by_person("update_existing")
     assert c.updates() == ["504"]
     assert "Matched MC Trade profile 504 by name and phone only" in c.check()
 
