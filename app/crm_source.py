@@ -5,7 +5,7 @@ data/mctrade_contacts.<ext>, or MCTRADE_CRM_EXPORT points at one. Without it the
 (data/existing_contacts.csv, 5 fake rows from the test fixtures): it may show 'possible existing member' hints, labelled
 SAMPLE, but it NEVER assigns a Profile ID from it (mctrade-r4 R4-2: sample IDs would overwrite real profiles)."""
 
-import os, csv, io, zipfile, importlib.util, contextlib, threading
+import os, csv, io, time, zipfile, importlib.util, contextlib, threading
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 from . import paths
@@ -13,7 +13,7 @@ from . import paths
 DATA = paths.DATA  # user data (uploaded contacts export); GAC_DATA_DIR in desktop builds
 SAMPLE = os.path.join(ROOT, "data", "existing_contacts.csv")  # bundled fake sample
 DRYRUN = os.path.join(ROOT, "mctrade-dryrun", "dryrun.py")
-_cache = {"key": None, "rows": None}
+_cache = {"key": None, "rows": None, "bad": None}
 _lock = threading.Lock()
 
 
@@ -51,7 +51,8 @@ def parse(path):
         if not g["profile_id"]:
             continue
         rows.append(
-            {
+            ({"inactive": True} if dr.truthy(g["inactive"]) else {})
+            | {
                 "profile_id": str(g["profile_id"]).strip(),
                 "first_name": g["first_name"],
                 "last_name": g["last_name"],
@@ -139,22 +140,50 @@ def secure_delete(p):
     return True
 
 
-def real():
-    """Rows of the REAL MC Trade export, or None when none was uploaded (or the uploaded file is the SAMPLE file)."""
+RETRY = 3  # seconds until a list that could not be read is tried again (the queue asks once per card)
+UNREADABLE = (
+    "The MC Trade contacts file can't be read right now, so the scanner can't see who is already in MC Trade. No MC Trade "
+    "file is made until then. Close the file if it is open in another program and try again in a moment. If that doesn't "
+    "help, an admin can upload it again (Admin > Settings)."
+)
+
+
+def _read():
+    """-> (rows or None, a list is there but could not be read). A failed read is not kept as the answer: the file may only
+    be open in Excel or in a virus scanner for a moment, and for the rest of the day everybody would count as new."""
     p = uploaded_path()
     if not p:
-        return None
-    key = (p, os.path.getmtime(p))
+        return None, False
+    try:
+        key = (p, os.path.getmtime(p))
+    except OSError:
+        return None, True
     with _lock:
         if _cache["key"] != key:
+            if _cache["bad"] and _cache["bad"][0] == key and time.monotonic() < _cache["bad"][1]:
+                return None, True
             try:
                 rows, is_sample, _ = parse(p)
-            except Exception:
-                rows, is_sample = None, True
-            if not is_sample and looks_like_sample(rows):
-                is_sample = True
-            _cache.update(key=key, rows=None if is_sample else skip_sample_rows(rows)[0])
-        return _cache["rows"]
+            except Exception as e:
+                print("the MC Trade contacts file can't be read:", type(e).__name__, flush=True)
+                _cache.update(key=None, rows=None, bad=(key, time.monotonic() + RETRY))
+                return None, True
+            is_sample = is_sample or looks_like_sample(rows)
+            _cache.update(key=key, bad=None, rows=None if is_sample else skip_sample_rows(rows)[0])
+        return _cache["rows"], False
+
+
+def real():
+    """Rows of the REAL MC Trade export, or None when none was uploaded (or the uploaded file is the SAMPLE file), or when it
+    can't be read right now: see real_checked()."""
+    return _read()[0]
+
+
+def real_checked():
+    """-> (rows as real(), True when there is a list that can't be read): both from one read, so that a list that becomes free
+    in between is not taken for no list."""
+    r = real()
+    return (r, False) if r is not None else _read()
 
 
 _hints = {"key": None, "rows": []}
@@ -179,7 +208,9 @@ def sample_rows():
 
 def rows_for_hints():
     """-> (rows, is_sample). The review box may hint from SAMPLE data (labelled so); IDs never come from it."""
-    r = real()
+    r, bad = real_checked()
+    if bad:
+        return [], False  # no hints: the practice contacts are nobody's
     return (r, False) if r is not None else (sample_rows(), True)
 
 
@@ -188,7 +219,7 @@ def loader_path():
 
 
 def write_loader(user):
-    import json, time
+    import json
 
     with open(os.open(loader_path(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as fh:
         json.dump(
@@ -197,20 +228,25 @@ def write_loader(user):
 
 
 def loader():
-    import json, time
+    import json
 
     try:
         d = json.load(open(loader_path(), encoding="utf-8"))
     except Exception:
         return ""
-    return f"loaded by {d.get('by')} at {time.strftime('%b %d %H:%M', time.localtime(d.get('at') or 0))}"
+    at = d.get("at") or 0
+    days = int(max(0, time.time() - at) // 86400)
+    age = f"{days} day{'s' if days != 1 else ''} ago" if days else "today"
+    return f"loaded by {d.get('by')} on {time.strftime('%b %d, %Y %H:%M', time.localtime(at))}, {age}"
 
 
 def info():
     p = uploaded_path()
-    r = real()
+    r, bad = real_checked()
     ld = loader() if r is not None else ""
-    if r is None and sample_rows() and not looks_like_sample(sample_rows()):
+    if bad:
+        source = UNREADABLE.rstrip(".")
+    elif r is None and sample_rows() and not looks_like_sample(sample_rows()):
         source = (
             f"data/existing_contacts.csv ({len(sample_rows())} people): used for hints only, no Profile IDs. "
             "Upload the contacts export in Admin > Settings instead"

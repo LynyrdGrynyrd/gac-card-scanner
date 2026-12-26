@@ -207,13 +207,15 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
     loaded = U._active()
     sel, metas, probs = _export_set(status, batch, loaded)
     flagged = [c["id"] for c in sel if (metas.get(c["id"]) or {}).get("override") or U.validate(c["fields"])]
-    rows_, held_, sc_ = None, [], None
+    rows_, held_, sc_, stop_ = None, [], None, ""
     if sel and len(sel) <= 500:  # v0.4.2 #4: ONE source: the page line uses the sheet's own "to check" list
         try:
             sc_ = counts_for(sel, metas, status, _inc(request), waiting=waiting_ids(batch, loaded) if batch else None)
             flagged = sc_["check_ids"]
             rows_ = sc_.get("rows")
             held_ = (sc_.get("changed_ids") or []) + (sc_.get("repeat_ids") or [])
+        except HTTPException as e:  # the contacts list can't be read
+            stop_ = e.detail
         except Exception:
             sc_ = None
     ok_batches = []
@@ -242,6 +244,8 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
         )
     if sent_before:
         why_ = f"{plural(sent_before, 'card')} already exported. Nothing new to import."
+    elif stop_:
+        why_, rows_ = stop_, 0
     elif sc_ or not sel:
         why_ = why_line(sc_, len(sel))
     else:
@@ -750,7 +754,9 @@ def build_export(
         def _kept_pair(a, b_):
             return b_ in U._kept(metas.get(a) or {}) or a in U._kept(metas.get(b_) or {})
 
-        _real = crm_source.real()
+        _real, bad_ = crm_source.real_checked()
+        if bad_:  # never without a word against no list, or the practice one
+            raise HTTPException(409, crm_source.UNREADABLE)
         _hint_rows, _ = crm_source.rows_for_hints()
 
         def _hint(c):
