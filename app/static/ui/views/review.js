@@ -51,11 +51,17 @@ function mirrorDraft(id, retried) {
         }, 2000);
     }); // a failed mirror, or a failed clear, is tried once more with the values of that moment
 }
+// a field as text, for "changed?" and the drafts: the Business only tick has no text of its own ("on", ticked or not)
+const fieldVal = el => (el.id === "no_person" ? (el.checked ? "yes" : "") : el.value);
+function setField(el, v) {
+  if (el.id === "no_person") el.checked = v === "yes";
+  else el.value = v;
+}
 function dirtyVals() {
   const o = {};
   dirtyIds.forEach(i => {
     const el = document.getElementById(i);
-    if (el) o[i] = el.value;
+    if (el) o[i] = fieldVal(el);
   });
   return o;
 }
@@ -273,6 +279,7 @@ async function openCard(id, opts = {}) {
   $("#rConf").innerHTML =
     "Scan " + confBar(d.conf ?? f.overall_confidence, d.status === "pending" && Object.keys(d.hard || {}).length > 0); // newcomer r9 N5: same number as the queue
   ["first_name", "last_name", "title", "company", "website", "address"].forEach(x => ($("#" + x).value = f[x] || ""));
+  $("#no_person").checked = f.no_person === true && !f.first_name && !f.last_name; // a name wins, as on the server
   $("#emails").value = (f.emails || []).join(", ");
   $("#social").value = (f.social || []).join(" ");
   $("#phones").value = (f.phones || []).map(p => `${p.type}: ${p.number}`).join("\n");
@@ -411,7 +418,7 @@ async function openCard(id, opts = {}) {
   dirtyIds.clear();
   ORIG = {};
   $$("#rForm input[id], #rForm textarea[id]").forEach(el => {
-    if (el.type !== "file") ORIG[el.id] = el.value;
+    if (el.type !== "file") ORIG[el.id] = fieldVal(el);
   });
   let restore = keep;
   if (!restore) {
@@ -458,7 +465,7 @@ async function openCard(id, opts = {}) {
   if (restore)
     Object.entries(restore).forEach(([i, v]) => {
       const el = document.getElementById(i);
-      if (el && normV(i, v) !== normV(i, el.value)) el.value = v;
+      if (el && normV(i, v) !== normV(i, fieldVal(el))) setField(el, v);
     });
   if (caret) typing.setSelectionRange(...caret);
   recomputeDirty();
@@ -567,7 +574,7 @@ function dirtyNames() {
 function formSnap() {
   const o = {};
   $$("#rForm input[id], #rForm textarea[id]").forEach(el => {
-    if (el.type !== "file") o[el.id] = el.value;
+    if (el.type !== "file") o[el.id] = fieldVal(el);
   });
   return o;
 }
@@ -591,7 +598,7 @@ function recomputeDirty() {
   dirtyIds.clear();
   Object.keys(ORIG).forEach(i => {
     const el = document.getElementById(i);
-    if (el && normV(i, el.value) !== normV(i, ORIG[i])) dirtyIds.add(i);
+    if (el && normV(i, fieldVal(el)) !== normV(i, ORIG[i])) dirtyIds.add(i);
   });
   S.dirty = dirtyIds.size > 0;
   $$("#fields .f.unsaved").forEach(x => x.classList.remove("unsaved")); // reviewer r9: mark each unsaved field
@@ -718,10 +725,17 @@ addEventListener("pageshow", e => {
 let vT = null,
   vSeq = 0; // 2026-12: only the answer to the newest check of the form is shown, and only on its card
 $("#rForm").addEventListener("input", e => {
+  // "Business only" and a name rule each other out, in both directions
+  const names = [$("#first_name"), $("#last_name")];
+  if (e.target.id === "no_person" && e.target.checked) names.forEach(x => (x.value = ""));
+  else if (e.target.id === "no_person")
+    names.forEach(x => (x.value = ORIG[x.id] || "")); // ticked by mistake
+  else if (names.includes(e.target) && e.target.value.trim()) $("#no_person").checked = false;
   // round 17 (part-timer r16 #5): a field's own warning (e.g. "StSuite looks like two words") is about the OLD value: it goes
   // as soon as the field is edited; Save re-checks the card and shows it again only if it still applies
   {
-    const f_ = e.target.closest && e.target.closest(".f");
+    // the tick answers what is said about the name
+    const f_ = e.target.id === "no_person" ? names[0].closest(".f") : e.target.closest && e.target.closest(".f");
     if (f_ && f_.querySelector(".fhint")) {
       f_.querySelectorAll(".fhint").forEach(x => x.remove());
       f_.classList.remove("hinted");
@@ -1598,6 +1612,7 @@ function collect() {
     ...extra,
     first_name: v("first_name"),
     last_name: v("last_name"),
+    no_person: $("#no_person").checked,
     title: v("title"),
     company: v("company"),
     website: v("website"),

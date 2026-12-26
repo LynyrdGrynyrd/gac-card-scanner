@@ -10,7 +10,7 @@ import os, re, json, html, unicodedata
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 from . import paths, textclean
 from .consistency import STATES as STATE_NAMES
-from .mctrade_sync import name_key
+from .mctrade_sync import business_only, name_key
 
 TEMPLATE_XLSX = os.environ.get("MCTRADE_TEMPLATE", paths.data("mctrade_template.xlsx"))
 COLMAP = os.path.join(ROOT, "mctrade-dryrun", "column_map.json")
@@ -501,6 +501,7 @@ def _merge_into(g, c, r, why):
 
 
 REVIEW, NEW, UPDATE, LEFT = "review", "new", "update", "left"
+BUSINESS_WHY = "Business only: no person to import"
 
 
 def classify(c, action, hard, crm_real, updates_on, look):
@@ -515,7 +516,10 @@ def classify(c, action, hard, crm_real, updates_on, look):
       profiles said 'add as new' (the file then carries a Check line). Not for a card with the name and the email of a
       profile: a second one would be a duplicate;
     - an email shared by two MC Trade profiles is always 'review' (ambiguous);
-    - without a real contacts export no Profile ID is ever assigned ('update existing' -> review, 'possible existing')."""
+    - without a real contacts export no Profile ID is ever assigned ('update existing' -> review, 'possible existing').
+    - a card that names nobody ("Business only") is in neither file: MC Trade's import is one row per person."""
+    if business_only(c.get("fields")):
+        return LEFT, BUSINESS_WHY, None
     if hard:
         return LEFT, "FIX FIRST: " + "; ".join(hard.values()), None
     lk = look(c) if crm_real else {}
