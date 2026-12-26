@@ -1,7 +1,7 @@
 # Publishing: GitHub repo + Hugging Face Space
 
 Status: the GitHub repository is public at https://github.com/LynyrdGrynyrd/gac-card-scanner and desktop installers are
-published on its Releases page (see README "Building the installers"). The Hugging Face Space (step 2) is **not published
+published on its Releases page (see docs/DEVELOPING.md "Building the installers"). The Hugging Face Space (step 2) is **not published
 yet**. Run the commands from a clean clone of the repository; replace `<hf-user>` with the Hugging Face account name.
 
 ## 0. Re-check before publishing (optional, 1 minute)
@@ -12,8 +12,8 @@ git status --short                               # expect: empty (data/, models/
 
 ## 1. Public GitHub repository (done)
 https://github.com/LynyrdGrynyrd/gac-card-scanner. `space/README.md` already links to it.
-After the Space exists (step 2), replace the "Live demo" sentence near the top of README.md with its link
-(`https://huggingface.co/spaces/<hf-user>/gac-card-scanner`), commit and push.
+After the Space exists (step 2), add its link (`https://huggingface.co/spaces/<hf-user>/gac-card-scanner`) to the line of links
+near the top of README.md, commit and push.
 
 ## 2. Hugging Face Space (Docker SDK, free CPU basic)
 The Space needs `README.md` (with the YAML header: `sdk: docker`, `app_port: 7860`) and `Dockerfile` at its root.

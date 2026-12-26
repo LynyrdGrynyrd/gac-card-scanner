@@ -48,6 +48,7 @@ flowchart LR
 - The browser signs a person out after 30 minutes without a click (`GAC_IDLE_MINUTES`, `auth.idle_minutes`; not during uploads). On the server a session slides by 12 h and ends 7 days after sign-in at the latest (`SESSION_HOURS`, `GAC_SESSION_MAX_HOURS`).
 
 ## Run
+Step by step, with Docker, HTTPS (`certs/`), the public demo, tests, benchmarks and releases: docs/DEVELOPING.md. In short:
 ```bash
 # dev (Linux/Mac)
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock.txt   # + system tesseract-ocr; Python 3.12 (CI/release) or 3.13
@@ -84,7 +85,7 @@ The real-card benchmark (`bench/eval_bench.py <set>/gt.json <set>`) needs real c
 After a change to `help.html` or `help-admin.html`, make the two printable guides again: `python scripts/build_help_pdf.py` (needs the Playwright Chromium).
 
 ## Packaging
-Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see README "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker, the Space and start.command / start.bat all install it.
+Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see docs/DEVELOPING.md "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker, the Space and start.command / start.bat all install it.
 
 ## Known limits / next steps
 1. **Not hardened for the internet.** Intended for one office computer / office Wi-Fi. No rate limiting beyond login lockout (CSP, Origin check + CSRF token and body limits exist; see the audit round below and docs/AUDIT-2026-10-15.md). Put it behind proper HTTPS + SSO before wider use.

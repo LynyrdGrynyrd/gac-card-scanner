@@ -174,6 +174,13 @@
 - Tabs, menu links and Undo in a message are bigger, and "More", "Format" and similar lines show an arrow again.
 - With the keyboard only: both MC Trade uploads in Settings can be reached with Tab, and the focus stays on a button after it has done its work. Screen readers now read out the reason at every card field with a problem, and why a new reviewer or a new password was refused.
 
+### A clearer front page
+- **The project's front page is new and much shorter:** what the scanner does, how well it reads real cards and where it fails, how to install it, and what goes online. The pictures show today's app.
+- **The AI helper needs a computer with at least 12 GB of memory.** It used up to 6.4 GB in a test; the page recommended 8 GB before.
+- **The privacy note now mentions the check for a newer version:** when it starts, the scanner asks GitHub (an admin can turn this off). No card data is sent.
+- There is now a page that says how to report a security problem privately and what the scanner is not built for (`SECURITY.md`).
+- Instructions for developers (running from source, Docker, HTTPS, tests, building the installers) moved to `docs/DEVELOPING.md`.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
