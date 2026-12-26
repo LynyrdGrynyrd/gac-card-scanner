@@ -190,6 +190,11 @@ async function openCard(id, opts = {}) {
   // round 14 (LOST SAVE): what the person typed WHILE the card was loading is kept too (it used to be read before the fetch)
   if (opts.keep && S.cur && S.cur.id === id) recomputeDirty();
   const keep = opts.keep && S.cur && S.cur.id === id && S.dirty ? dirtyVals() : null;
+  // 2026-12: filling in the form moves the cursor to the end of the field, in the middle of a word somebody is typing
+  const typing = opts.keep && !switching && document.activeElement,
+    caret = typing &&
+      $("#rForm").contains(typing) &&
+      typing.selectionStart != null && [typing.selectionStart, typing.selectionEnd];
   $("#rForm").inert = false;
   $("#rForm").classList.remove("loading");
   $$("#rForm [data-ro16]").forEach(el => {
@@ -457,6 +462,7 @@ async function openCard(id, opts = {}) {
       const el = document.getElementById(i);
       if (el && normV(i, v) !== normV(i, el.value)) el.value = v;
     });
+  if (caret) typing.setSelectionRange(...caret);
   recomputeDirty();
   renderAI(d);
   markRisks(d);

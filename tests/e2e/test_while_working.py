@@ -345,6 +345,24 @@ def test_a_draft_on_its_way_does_not_come_back_after_the_save(new_page, server):
     assert d["card"]["fields"]["title"] == "Vice President" and "my_draft" not in d
 
 
+def test_the_cursor_stays_where_it_is_when_the_card_is_read_again(new_page, server):
+    page = signed_in_admin(new_page)
+    (a,) = _cards(page, server, "E2E cursor", _person("Pete", "Garner", 90))
+    save = Held(page, f"**/api/cards/{a}", "POST")
+    page.locator("#title").fill("Owner")
+    page.locator("#bSave").click()
+    save.arrived()
+    page.locator("#company").focus()
+    page.evaluate("() => document.getElementById('company').setSelectionRange(6, 6)")
+    page.keyboard.type("AB")
+    save.let_go()
+    expect(page.locator("#toast")).to_contain_text("Changes saved.")
+    expect(page.locator("#bSave")).to_be_enabled()
+    page.wait_for_timeout(500)
+    page.keyboard.type("CD")
+    expect(page.locator("#company")).to_have_value("GarnerABCD Works")
+
+
 # ---------------------------------------------------------------- sign-out and Undo
 def test_a_failed_sign_out_says_so_and_keeps_the_page_safe(new_page, server):
     page = signed_in_admin(new_page)
