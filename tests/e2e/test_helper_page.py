@@ -78,14 +78,15 @@ def test_cards_the_ai_did_not_read_say_so(new_page, server):
         expect(page.locator(f'#qBody tr[data-id="{cid}"]')).to_be_visible()
 
     for status, detail, text in (
-        ("failed", {"error": "The AI check hit a problem."}, "Not read by the AI: the check didn't finish"),
-        ("busy", {"error": "The AI was too busy to answer."}, "Not read by the AI: The AI was too busy"),
-        ("skipped", {"note": "AI check skipped by an admin (busy event)"}, "Not read by the AI: skipped by an admin"),
+        ("failed", {"error": "The AI check hit a problem."}, "AI check failed: it didn't finish"),
+        ("busy", {"error": "The AI was too busy to answer."}, "AI check failed: The AI was too busy"),
+        ("skipped", {"note": "AI check skipped by an admin (busy event)"}, "AI check skipped: by an admin"),
         ("unavailable", {}, "Not read by the AI: it was off when this card was scanned"),
         ("checked", {"not_applied": "bad_answer"}, "the AI gave no usable answer"),
     ):
         card(status, **detail)
-        expect(pill).to_have_text("Not read by the AI")
+        last = {"unavailable": "Not read by the AI", "skipped": "AI check skipped"}
+        expect(pill).to_have_text(last.get(status, "AI check failed"))
         page.goto(f"/ui#review/{cid}")
         expect(page.locator("#rAI")).to_contain_text(text)
     card("checked")

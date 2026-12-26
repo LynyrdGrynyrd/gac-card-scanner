@@ -247,6 +247,24 @@
 - **A card photographed sideways or upside down is now turned upright by itself**, before it is read and before the photo is saved, front and back. Before, only photos that carry the phone's own direction mark were turned; on others the name, the title or the street often ended up in the wrong field, and you had to tilt your head to compare. Cards that are already saved stay as they are.
 - **The scanner now says when a photo is the problem**: "This photo looks blurred. Take it again if you still have the card." There are similar messages when the text is very small or when hardly any text could be read. You see it in the queue, on the card and on the phone, a few seconds after you send the card. It is advice only and blocks nothing; it goes away once the card is approved or rejected. A card with only a logo on its front doesn't get the message once its QR code or its back has given the contact details.
 
+### The AI helper on the computer (Admin → Settings)
+- **The page says when a computer is probably too small for the AI.** With less than 12 GB of memory you see a warning before Download and before Start. You can still go on. We recommend 16 GB of memory and 5 GB of free disk space. Scanning works without the AI.
+- **The download no longer fills up the disk.** If there is not enough room, it does not start and tells you how much is needed. If the disk fills up meanwhile, the unfinished file is deleted, so the scanner can still save cards.
+- **An interrupted download goes on by itself** ("Connection lost, continuing"). Before, it could throw away up to 3 GB and start again with a message that sounded like a damaged file. If you close the app while it checks the finished download, the next try now works.
+- **After a crash, the AI no longer stays behind in memory.** The next start of the app ends the old one and starts a new one. Stop and Remove work on it too. Before, only restarting the computer helped.
+- If another program is in the way of the AI helper, the page says so.
+- **Update AI helper** appears when the app comes with a newer version of it. The large model file is not downloaded again.
+- **Remove AI helper** is also there for an unfinished download.
+- The AI now works on computers that use an office proxy. Before, it looked switched off there.
+- A slow computer now gets 10 minutes for a card (it was 4). Before, a card that took longer was not read.
+
+### What the AI fills in
+- The AI no longer replaces a company name with the web address.
+- An office and a cell number that end in the same seven digits are kept apart. Before, both could become "mobile", or one was lost.
+- A name the AI made up no longer replaces a rare name that was read correctly. The field still shows **Check**.
+- **Two email addresses of different companies on one card show Check**, because the second one is often from a sticker or small print. If a card has a work and a private address, have a quick look and go on.
+- **Not read by the AI** marks cards that were scanned while the AI was off, in the Review queue and on the card. Before, they looked like cards it had read.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

@@ -813,21 +813,21 @@ function renderAI(d) {
     h = "<b>Not read by the AI:</b> it was off when this card was scanned.";
   else if (s === "skipped")
     h = /skipped at scan/i.test(x.note || "")
-      ? "<b>Not read by the AI:</b> skipped at scan."
-      : "<b>Not read by the AI:</b> " +
-        esc((x.note || "a person reviewed this card first").replace(/^AI check skipped/i, "skipped")) +
+      ? "<b>AI check skipped</b> at scan."
+      : "<b>AI check skipped:</b> " +
+        esc((x.note || "a person reviewed this card first").replace(/^AI check skipped\s*/i, "")) +
         "."; // round 24 (coordinator r23): said "AI check skipped" twice
   else if (s === "failed" && x.offline)
-    h = "<b>Not read by the AI.</b> AI check is off right now. Scanning still works."; // round 20 (a)
+    h = "<b>AI check failed:</b> the AI is off right now. Scanning still works."; // round 20 (a)
   else if (s === "failed")
     h =
-      "<b>Not read by the AI:</b> the check didn't finish" +
+      "<b>AI check failed:</b> it didn't finish" +
       (/timeout|timed out/i.test(x.error || "") ? " in time (the computer was busy)" : "") +
       ". Check the fields against the photo, or try again." +
       (x.error && !/errno|urlerror|refused|exception/i.test(x.error)
         ? ` <span class="small">(${esc(x.error)})</span>`
         : "");
-  else if (s === "busy") h = "<b>Not read by the AI:</b> " + esc(x.error || "the AI model didn't answer in time");
+  else if (s === "busy") h = "<b>AI check failed:</b> " + esc(x.error || "the AI model didn't answer in time");
   if (canAsk)
     h += ` <button type="button" class="link" id="aiAsk" title="Checks the saved card">${s === "checked" || s === "suggested" ? "Check again with AI" : "Check with AI"}</button>`;
   const diff = x.diff || {},
