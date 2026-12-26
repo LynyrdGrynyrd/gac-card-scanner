@@ -269,4 +269,4 @@ def test_merge_vlm_long_prompt_default_keeps_r7_hints(monkeypatch):
     assert "verify these" not in vlm._prompt_for(None, "x", "")
     import inspect
 
-    assert inspect.signature(vlm.extract).parameters["timeout"].default == int(os.getenv("VLM_TIMEOUT", "240"))
+    assert inspect.signature(vlm.extract).parameters["timeout"].default == int(os.getenv("VLM_TIMEOUT", "600"))

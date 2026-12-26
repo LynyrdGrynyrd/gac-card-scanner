@@ -79,7 +79,7 @@ def _capture(monkeypatch):
         seen["headers"] = {k.lower(): v for k, v in req.header_items()}
         return R()
 
-    monkeypatch.setattr(vlm.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(vlm, "_open", fake_urlopen)
     from PIL import Image
 
     b = io.BytesIO()
