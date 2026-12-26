@@ -3,7 +3,7 @@ import {S} from "./core/state.js";
 import {$} from "./core/dom.js";
 import {call} from "./core/api.js";
 import {toast} from "./ui/toast.js";
-import {aiQueueTick, loadMe, refreshCounts, refreshUndo, updateCheck} from "./header.js";
+import {aiQueueTick, backupCheck, loadMe, refreshCounts, refreshUndo, updateCheck} from "./header.js";
 import {route} from "./router.js";
 import {enqueue, refreshBatchCards} from "./views/upload.js";
 import {phoneRefresh} from "./views/phone.js";
@@ -26,6 +26,8 @@ call("/api/batches")
   route();
   refreshCounts();
   refreshUndo();
+  backupCheck();
+  setInterval(backupCheck, 30 * 60000); // the window can stay open for days
 })();
 fetch("/health")
   .then(r => r.json())

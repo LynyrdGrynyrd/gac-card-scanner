@@ -674,7 +674,7 @@ def backup_status():
     """Round 11 (manager-r10 L-r10-1): the same-disk backup warning is shown in Admin > Settings, not only in the server log."""
     from . import backup as _b
 
-    return _b.status() | {"same_disk": _b.same_disk(), "enabled": os.getenv("GAC_BACKUP", "1") != "0"}
+    return _b.status() | {"same_disk": _b.same_disk()}
 
 
 SETTING_NAMES = {

@@ -92,18 +92,13 @@ async function loadAdmin() {
       .then(b => {
         const w = $("#sBackupWarn");
         // audit 2026-10 P1: a failed or missing backup is shown here too, not only in the server console
-        const old_ = b.enabled && (!b.last_at || Date.now() / 1000 - b.last_at > 50 * 3600),
-          when_ = t => new Date(t * 1000).toLocaleString();
         const msgs = [];
-        if (b.last_error)
+        if (b.problem) msgs.push(`<b>Backups:</b> ${esc(b.problem.text)}`);
+        else if (b.enabled && !b.last_at)
+          msgs.push("<b>No backup yet.</b> The first one is made about 10 minutes after the scanner starts.");
+        if (b.safety_copies.length)
           msgs.push(
-            `<b>The last backup failed</b> (${esc(when_(b.last_error_at))}): ${esc(b.last_error)}. The scanner tries again every 10 minutes.`,
-          );
-        else if (old_)
-          msgs.push(
-            b.last_at
-              ? `<b>No backup since ${esc(when_(b.last_at))}.</b> Backups run at night while the scanner is open.`
-              : `<b>No backup yet.</b> The first one is made within a few minutes, then every night.`,
+            `<b>Old data from before a restore is still here.</b> It holds contact details. Delete it once the cards are checked: ${b.safety_copies.map(esc).join(", ")}`,
           );
         if (b.same_disk)
           msgs.push(

@@ -38,10 +38,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - name: Tesseract (Windows, Chocolatey)
         if: runner.os == 'Windows'
+        timeout-minutes: 10
         shell: pwsh
         run: |
           choco install tesseract --version "$env:CHOCO_TESSERACT_VERSION" -y --no-progress
           if (!(Test-Path "C:\Program Files\Tesseract-OCR\tesseract.exe")) { throw "tesseract not installed" }
+          # The installer sometimes reports success without its language files (2026-12). Installing again hangs: it waits for
+          # a click in its own uninstaller. So only the missing files are fetched; they are the ones Ubuntu's package has.
+          $dir = "C:\Program Files\Tesseract-OCR\tessdata"
+          $want = @{
+            eng = "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+            osd = "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff"
+          }
+          foreach ($lang in $want.Keys) {
+            $file = "$dir\$lang.traineddata"
+            if (Test-Path $file) { continue }
+            Write-Host "$lang.traineddata is missing: fetching it"
+            Invoke-WebRequest "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/$lang.traineddata" -OutFile $file
+            if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $want[$lang]) { throw "wrong checksum: $lang.traineddata" }
+          }
           "C:\Program Files\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Tesseract (macOS, Homebrew)
         if: runner.os == 'macOS'
@@ -96,6 +111,18 @@ jobs:
         run: python -m playwright install --with-deps chromium
       - name: Browser tests
         run: python -m pytest -q -p no:cacheprovider tests/e2e
+
+  docker:
+    # The container starts, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker compose build
+      - name: Restore a backup in the container
+        run: tests/docker_restore.sh
 
   lint:
     # Strict-but-passing start: syntax errors, undefined names, mutable/called defaults. FastAPI's Body()/File()/Form()

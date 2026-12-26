@@ -72,9 +72,11 @@
 <details>
 <summary>More: backups</summary>
 <ul>
-<li>Automatic every night at 02:30. The last 7 are kept in <code>backups/</code>.</li>
+<li>Automatic every night at 02:30, or about 10 minutes after the scanner starts if the computer was off: leave it open until then. The last 7 are kept.</li>
+<li>A red bar on top of the page means there is a problem with the backups.</li>
 <li>Another disk: start with <code>GAC_BACKUP_DIR=&lt;folder&gt;</code>.</li>
 <li>Restore: stop the scanner, run <code>scripts/restore_backup.sh &lt;file&gt;</code>, type <strong>YES</strong>.</li>
+<li>After a restore, check <strong>Admin → Reviewers</strong>: accounts and passwords are as they were at the time of the backup. Delete the <code>before-restore</code> folder once the cards are checked: it holds contact details.</li>
 </ul>
 </details>
 <hr />

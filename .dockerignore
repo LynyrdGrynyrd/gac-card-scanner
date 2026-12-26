@@ -22,16 +22,9 @@ docs
 tests/*
 !tests/synth2
 !tests/synth2_gt.json
-# runtime data (only data/existing_contacts.csv is copied)
-data/*.db
-data/*.db-*
-data/uploads
-data/exports
-data/qa-backup-uploads
-data/server.log
-data/inbox
-data/jobs_done
-data/*.qa-backup*
-data/thumbs
-data/ai-helper
-data/corrections
+# runtime data: only data/existing_contacts.csv is copied (also not: data moved aside by a restore, backups)
+data/*
+!data/existing_contacts.csv
+data.*
+data*Backups
+**/*.tgz

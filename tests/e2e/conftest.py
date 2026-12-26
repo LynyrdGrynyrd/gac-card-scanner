@@ -128,5 +128,7 @@ def new_page(browser, server):
 
     yield make
     for c in ctxs:
+        for pg in c.pages:
+            pg.unroute_all(behavior="wait")  # a page.route handler still at work would fail inside the NEXT test
         c.close()
     assert not errors, "\n".join(errors)

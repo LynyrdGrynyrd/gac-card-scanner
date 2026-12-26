@@ -151,6 +151,7 @@ def test_restore_keeps_newer_tombstones(tmp_path):
     db = data / "cards.db"
     c = sqlite3.connect(db)
     c.execute("CREATE TABLE cards(id INTEGER PRIMARY KEY)")
+    c.execute("INSERT INTO cards DEFAULT VALUES")  # audit 2026-12: a backup without cards is not restored
     c.commit()
     c.close()
     bk = backup.make(dest=str(tmp_path / "bk"), data=str(data), db=str(db))

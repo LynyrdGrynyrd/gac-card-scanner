@@ -76,6 +76,25 @@
 - The upload list and Cancel keep working while the database is busy, for example during a backup.
 - Public demo: the card limit now counts every card in a photo or PDF page.
 
+### Backups you can rely on
+- **Admins see a bar on every page when there is a problem with the backups**: the last one failed, there has been none for more than 3 days, the scanner has far fewer cards than a backup, or a file could not be read. You can dismiss it until the next day. Before, this was only shown in Admin → Settings and forgotten when the scanner was restarted.
+- **If the scanner is always closed again within a few minutes, it now tells you** that it makes its backup about 10 minutes after it starts, so leave it open until then. Before, such a scanner never got another backup and nobody was told.
+- **A computer that is off at night now gets a backup every working day**, about 10 minutes after the scanner starts. Before, it was every second working day.
+- **Backups without cards never push out good ones.** If the cards are suddenly gone or far fewer, the last backup from before is kept for 30 days.
+- One file that can't be read no longer stops the whole backup: it is left out and named.
+- A failed backup no longer leaves readable copies of the contacts in the backup folder, and the free space is checked first.
+- A backup folder inside the data folder no longer makes every backup twice as big as the last one. Corrected test cards are no longer backed up. The public demo makes no backups.
+
+### Restoring a backup
+- **A backup is checked completely before anything is changed.** A damaged or empty one is refused and your data stays as it is. If the computer stops in the middle of a restore, the next start of the scanner finishes it.
+- The data from before a restore is kept. It holds contact details, so delete it once the cards are checked; Admin → Settings reminds you.
+- **Restoring now works in Docker**: the commands are at the top of `docker-compose.yml`.
+- People removed on request stay removed after a restore, and staff who were deactivated stay deactivated. Accounts and passwords are otherwise as they were at the time of the backup: check Admin → Reviewers.
+- `python -m app.backup --list` shows the backups with their date and number of cards.
+
+### For whoever builds the pilot zip
+- The pilot zip now holds only the files of the last commit, so card photos, contacts and settings in the project folder can't end up in it.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
