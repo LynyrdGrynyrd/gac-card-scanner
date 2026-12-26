@@ -24,6 +24,18 @@ def first_run_setup(page):
     STATE["admin"] = page.context.storage_state()
 
 
+def own_password(page, given, own):
+    """The box at the first sign-in: the password from the admin is temporary."""
+    dlg = page.locator("#dlg[open]")
+    expect(dlg.get_by_role("heading", name="Change password")).to_be_visible()
+    dlg.get_by_label("Current password").fill(given)
+    dlg.get_by_label("New password").fill(own)
+    with page.expect_navigation():  # the page starts over
+        dlg.get_by_role("button", name="Change password").click()
+    expect(page.locator("#whoText")).to_contain_text("(")
+    expect(dlg).to_have_count(0)
+
+
 def signed_in_admin(new_page):
     if "admin" not in STATE:
         first_run_setup(new_page())
@@ -135,8 +147,7 @@ def test_reviewer_cannot_open_admin(new_page):
     page.get_by_label("Username").fill("rita")
     page.get_by_label(re.compile(r"^Password")).fill("temp-pass-12345")
     page.get_by_role("button", name="Sign in").click()
-    expect(page.get_by_role("heading", name="Change password")).to_be_visible()  # the given password is temporary
-    page.get_by_role("button", name="Later").click()
+    own_password(page, "temp-pass-12345", "her-own-pass-12345")
     expect(page.get_by_role("navigation", name="Main").get_by_role("link", name="Admin")).to_be_hidden()
     page.goto("/ui#admin")
     expect(page.locator("#toast")).to_contain_text("Only admins can open the Admin page.")

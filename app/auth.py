@@ -18,6 +18,8 @@ PUBLIC_PREFIX = ("/static/", "/api/auth/")
 # v0.4.2 #10: public help
 PUBLIC = {"/login", "/setup", "/health", "/favicon.ico", "/privacy", "/api/demo", "/help", "/ui/help"}
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+# all that works with a temporary password: the page that asks for a new one. Its files, sign-out and Help are public
+WITH_TEMPORARY = {"/ui", "/api/me", "/api/me/password"}
 
 
 def _init_auth(c):
@@ -408,6 +410,15 @@ async def _route(request: Request, call_next):
         nobody = await run_in_threadpool(user_count) == 0
         return RedirectResponse("/setup" if nobody else "/login?next=" + quote(p, safe="/"), 303)
     request.state.user = u
+    if u["must_change"] and p not in WITH_TEMPORARY:
+        # 2026-12: only the page asked for a new password, and had a "Later" button
+        if p.startswith("/api/") or request.method != "GET":
+            return JSONResponse(
+                {"error": "Choose your own password first.", "need": "change_password"},
+                403,
+                headers={"X-GAC-User": str(u["id"])},
+            )
+        return RedirectResponse("/ui", 303)
     if (p.startswith("/api/admin/") or p.startswith("/sync/")) and u["role"] != "admin":
         return JSONResponse({"error": "Admins only."}, 403)
     resp = await call_next(request)
@@ -432,6 +443,23 @@ def _clear_fails_after_reset(un):
     r = db().execute("SELECT pw FROM users WHERE username=?", (un,)).fetchone()
     if r and _FAIL_PW.get(un, r[0]) != r[0]:
         _clear_fails(un)
+
+
+def _locked_out(un, ip):
+    # audit 2026-10 P1: wrong passwords are counted per (username, address) and per address. Someone else on the network
+    # can no longer lock a colleague (or the admin) out by guessing at their username from another computer.
+    since = time.time() - 300
+    mine = sum(1 for t in _fails.get((un, ip), []) if t > since)
+    per_ip = sum(1 for (u_, ip_), ts in list(_fails.items()) if ip_ == ip for t in ts if t > since)
+    if mine >= 5 or per_ip >= 20:
+        return JSONResponse({"error": "Too many wrong passwords. Wait 5 minutes or ask an admin to reset it."}, 429)
+
+
+def _count_fail(un, ip, stored):
+    now = time.time()
+    _fails[(un, ip)] = [t for t in _fails.get((un, ip), []) if t > now - 300] + [now]
+    if stored:
+        _FAIL_PW[un] = stored
 
 
 def prune_fails(now=None):
@@ -490,27 +518,30 @@ def setup_page(request: Request):
     return FileResponse(os.path.join(STATIC, "ui", "login.html"), headers={"Cache-Control": "no-cache"})
 
 
-def _start_session(request, uid):
+def _start_session(request, uid, pw):
+    """-> the token, or None when the account was switched off or got another password since pw (the stored one) was read.
+    2026-12: checking a password takes a moment, and a sign-in with the old one that was under way outlived the reset."""
     tok = secrets.token_urlsafe(32)
     with db() as c:
         c.execute("DELETE FROM sessions WHERE expires<?", (time.time(),))
-        c.execute(
-            "INSERT INTO sessions(token,user_id,created,expires,ip) VALUES(?,?,?,?,?)",
+        added = c.execute(
+            "INSERT INTO sessions(token,user_id,created,expires,ip) SELECT ?,id,?,?,? FROM users WHERE id=? AND pw=? AND active=1",
             (
                 hashlib.sha256(tok.encode()).hexdigest(),
-                uid,
                 time.time(),
                 time.time() + SESSION_HOURS * 3600,
                 "" if demo.enabled() else _client(request),
+                uid,
+                pw,
             ),
-        )
+        ).rowcount
         # v0.4.5 #1 guard: at most MAX_SESSIONS open sign-ins per person (a script signing in every few seconds can't pile them up)
         c.execute(
             """DELETE FROM sessions WHERE user_id=? AND token NOT IN
                      (SELECT token FROM sessions WHERE user_id=? ORDER BY created DESC LIMIT ?)""",
             (uid, uid, MAX_SESSIONS),
         )
-    return tok
+    return tok if added else None
 
 
 def _set_cookie(resp, request, tok):
@@ -584,7 +615,8 @@ def setup(request: Request, body: dict = Body(...)):
     except ValueError as e:
         return JSONResponse({"error": str(e)}, 422)
     alog(body.get("username"), "setup_admin_created", _client(request))
-    return _set_cookie(JSONResponse({"ok": True}), request, _start_session(request, uid))
+    pw = db().execute("SELECT pw FROM users WHERE id=?", (uid,)).fetchone()[0]
+    return _set_cookie(JSONResponse({"ok": True}), request, _start_session(request, uid, pw))
 
 
 @router.post("/api/auth/login")
@@ -599,26 +631,19 @@ def login(request: Request, body: dict = Body(...)):
         # wrong box
         un = "(not a valid username)"
     ip = _client(request)
-    # audit 2026-10 P1: wrong passwords are counted per (username, address) and per address. Someone else on the network
-    # can no longer lock a colleague (or the admin) out by guessing at their username from another computer.
-    now = time.time()
     _clear_fails_after_reset(un)
-    f = [t for t in _fails.get((un, ip), []) if t > now - 300]
-    per_ip = sum(1 for (u_, ip_), ts in list(_fails.items()) if ip_ == ip for t in ts if t > now - 300)
-    if len(f) >= 5 or per_ip >= 20:
-        return JSONResponse({"error": "Too many wrong passwords. Wait 5 minutes or ask an admin to reset it."}, 429)
+    if locked := _locked_out(un, ip):
+        return locked
     # same work for unknown names (no timing hint)
     ok = check_pw(body.get("password") or "", r["pw"] if r else _DUMMY_PW)
-    if not r or not r["active"] or not ok:
-        f.append(now)
-        _fails[(un, ip)] = f
-        if r:
-            _FAIL_PW[un] = r["pw"]
+    tok = _start_session(request, r["id"], r["pw"]) if r and ok else None
+    if not tok:
+        _count_fail(un, ip, r and r["pw"])
         alog(un, "login_failed", ip)
         return JSONResponse({"error": "Wrong username or password."}, 401)
     _clear_fails(un)
     alog(un, "login", ip)
-    return _set_cookie(JSONResponse({"ok": True, "user": pub(dict(r))}), request, _start_session(request, r["id"]))
+    return _set_cookie(JSONResponse({"ok": True, "user": pub(dict(r))}), request, tok)
 
 
 @router.post("/api/auth/logout")
@@ -634,17 +659,33 @@ def logout(request: Request):
 
 @router.post("/api/me/password")
 def change_pw(request: Request, body: dict = Body(...)):
-    u = request.state.user
+    u, ip = request.state.user, _client(request)
+    if locked := _locked_out(u["username"], ip):
+        return locked
     if not check_pw(body.get("old") or "", u["pw"]):
+        _count_fail(u["username"], ip, u["pw"])  # 2026-12: at an open computer it could be guessed without end
+        alog(u["username"], "password_wrong", ip)
         return JSONResponse({"error": "Current password is wrong."}, 422)
     p = pw_problem(body.get("new"))
+    if not p and u["must_change"] and body["new"] == body["old"]:
+        p = "Choose a new password, not the temporary one."
     if p:
         return JSONResponse({"error": p}, 422)
+    from . import phone
+
+    new = hash_pw(body["new"])
     keep = hashlib.sha256((request.cookies.get(COOKIE) or "").encode()).hexdigest()
     with db() as c:
-        c.execute("UPDATE users SET pw=?, must_change=0 WHERE id=?", (hash_pw(body["new"]), u["id"]))
-        c.execute("DELETE FROM sessions WHERE user_id=? AND token!=?", (u["id"], keep))  # sign out other devices
-    alog(u["username"], "password_changed", _client(request))
+        done = c.execute(
+            "UPDATE users SET pw=?, must_change=0 WHERE id=? AND pw=? AND active=1", (new, u["id"], u["pw"])
+        ).rowcount
+        if done:
+            c.execute("DELETE FROM sessions WHERE user_id=? AND token!=?", (u["id"], keep))  # sign out other devices
+    if not done:  # an admin reset it or switched the account off in the meantime, which counts
+        return JSONResponse({"error": "Sign in to continue.", "need": "login"}, 401)
+    _clear_fails(u["username"])
+    phone.end_pairings(u["id"])
+    alog(u["username"], "password_changed", ip)
     return {"ok": True}
 
 
@@ -705,6 +746,10 @@ def edit_user(uid: int, request: Request, body: dict = Body(...)):
                 c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
         if "role" in body:
             c.execute("UPDATE users SET role=? WHERE id=?", (body["role"], uid))
+    if "password" in body or not body.get("active", True):
+        from . import phone
+
+        phone.end_pairings(uid)
     what = []
     if "active" in body:  # its own audit row, so "deactivated" can't be misread as "activated"
         alog(

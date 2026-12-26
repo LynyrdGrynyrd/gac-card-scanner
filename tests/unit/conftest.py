@@ -114,6 +114,18 @@ class Client(TestClient):
         return super().request(method, url, headers=h, **kw)
 
 
+def new_user(adm, username, display, pw="temp-pass-1234", **more):
+    """An account like a real one: the admin gives a temporary password, and the person replaces it with pw at the first
+    sign-in (until then the server answers nothing else). -> the person's client"""
+    given = "first-" + pw
+    r = adm.post("/api/admin/users", json={"username": username, "display": display, "password": given} | more)
+    assert r.status_code == 200, r.text
+    c = Client(adm.app)
+    assert c.post("/api/auth/login", json={"username": username, "password": given}).status_code == 200
+    assert c.post("/api/me/password", json={"old": given, "new": pw}).status_code == 200
+    return c
+
+
 @pytest.fixture(scope="session")
 def env(tmp_path_factory):
     from app import store
@@ -131,12 +143,6 @@ def env(tmp_path_factory):
     from app import auth as _auth
 
     _auth.set_setting("mctrade_updates_enabled", "1")  # older tests use 'update existing' (round 7: admin switch)
-    r = c.post("/api/admin/users", json={"username": "rev", "display": "Rita Rev", "password": "temp-pass-1234"})
-    assert r.status_code == 200, r.text
-    r = c.post("/api/admin/users", json={"username": "rev2", "display": "Ray Two", "password": "temp-pass-1234"})
-    assert r.status_code == 200
-    rc = Client(main.app)
-    assert rc.post("/api/auth/login", json={"username": "rev", "password": "temp-pass-1234"}).status_code == 200
-    r2 = Client(main.app)
-    assert r2.post("/api/auth/login", json={"username": "rev2", "password": "temp-pass-1234"}).status_code == 200
+    rc = new_user(c, "rev", "Rita Rev")
+    r2 = new_user(c, "rev2", "Ray Two")
     return {"adm": c, "rev": rc, "rev2": r2, "ui": ui, "store": store}

@@ -52,8 +52,7 @@ async function call(u, o = {}) {
       `<div id="swapWarn" class="alert bad" role="alert">Someone else signed in on this browser in another tab, so your actions would be saved under <b>their name</b>. <a href="/ui">Reload</a> or sign in again.</div>`,
     );
   }
-  if (r.status === 401) throw httpError(handleAuth(401, j), 401, j || {});
-  if (!r.ok) throw httpError((j && (j.error || j.detail)) || "Server error " + r.status, r.status, j || {});
+  if (!r.ok) throw httpError(handleAuth(r.status, j) || "Server error " + r.status, r.status, j || {});
   if (o.meta) o.meta.headers = r.headers; // audit 2026-10: paged lists read X-Total
   const sm = o.method === "POST" && u.match(/^\/api\/cards\/(\d+)$/);
   if (sm) dropDraft(+sm[1]); // saved: the draft is no longer needed
@@ -66,7 +65,13 @@ let uploadsHeld = () => false;
 const onSignInLost = fn => {
   uploadsHeld = fn;
 };
+// 2026-12: with a temporary password the server answers nothing else; header.js registers the box that asks for a new one
+let askNewPw = () => {};
+const onTemporaryPw = fn => {
+  askNewPw = fn;
+};
 function handleAuth(status, j) {
+  if (j && j.need === "change_password") askNewPw();
   if (status !== 401) return (j && (j.error || j.detail)) || null;
   if (uploadsHeld()) return "Your sign-in expired. Sign in again: the waiting photos upload after that.";
   saveDraft();
@@ -92,4 +97,4 @@ function httpError(msg, status, data) {
 }
 const post = (u, b) =>
   call(u, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(b)});
-export {call, csrf, fetchOk, onSignInLost, post};
+export {call, csrf, fetchOk, onSignInLost, onTemporaryPw, post};

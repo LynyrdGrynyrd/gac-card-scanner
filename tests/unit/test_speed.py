@@ -510,17 +510,14 @@ def off_loop(env, monkeypatch):
 
 def test_uploads_and_cancel_keep_the_event_loop_free(env, off_loop, monkeypatch):
     """An upload during a long save froze the whole server for up to 30 seconds: it waited for the database on the event loop."""
-    from conftest import Client
+    from conftest import Client, new_user
 
     # the module the shared clients run: two older tests import app.main a second time and leave that copy as 'app.main'
     # on the package, so 'from app import main' can be another one
     main = sys.modules["app.main"]
     ui, rc, up = env["ui"], env["rev"], lambda: {"image": ("speed.jpg", _jpg(), "image/jpeg")}
     # a second reviewer of this test's own: other tests reset the shared one's password, which signs that person out
-    u = {"username": "speed.two", "display": "Sam Second", "password": "temp-pass-1234"}
-    assert env["adm"].post("/api/admin/users", json=u).status_code == 200
-    two = Client(main.app)
-    assert two.post("/api/auth/login", json={"username": u["username"], "password": u["password"]}).status_code == 200
+    two = new_user(env["adm"], "speed.two", "Sam Second")
     r = rc.post("/api/jobs", files=up(), data={"batch_label": "Speed loop"})
     assert r.status_code == 200, r.text
     r2 = rc.post("/api/jobs", files=up(), data={"batch": r.json()["batch"], "batch_label": "Speed loop"})

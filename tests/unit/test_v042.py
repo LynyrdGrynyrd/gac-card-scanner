@@ -6,13 +6,10 @@ from test_app import mk
 
 # ---- #1 export rights on the server
 def test_v042_reviewer_exports_only_own_batch(env):
-    from conftest import Client
-    from app import main
+    from conftest import new_user
 
     ui, st, rev, adm = env["ui"], env["store"], env["rev"], env["adm"]
-    adm.post("/api/admin/users", json={"username": "rev42", "display": "Rex Fortytwo", "password": "temp-pass-1234"})
-    rev2 = Client(main.app)
-    assert rev2.post("/api/auth/login", json={"username": "rev42", "password": "temp-pass-1234"}).status_code == 200
+    rev2 = new_user(adm, "rev42", "Rex Fortytwo")
     cid = mk(ui, st, first_name="Own", last_name="Batch", emails=["ob@v042own.example.com"])
     ui.set_meta(cid, batch="v042own", batch_label="Own")
     st.update(cid, status="approved", reviewer="RR")

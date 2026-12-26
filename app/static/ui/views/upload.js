@@ -125,7 +125,7 @@ async function authCheck() {
   } catch {
     return;
   }
-  if (!s || !s.user || !AUTH_PAUSED) return;
+  if (!s || !s.user || s.user.must_change || !AUTH_PAUSED) return; // nothing is accepted before the new password
   if (S.ME && s.user.id !== S.ME.id) {
     $("#authPause").innerHTML =
       `This browser is now signed in as <b>${esc(s.user.display)}</b>, not <b>${esc(S.ME.display)}</b>, so uploading stays paused (the photos would be saved under their name). Sign in as ${esc(S.ME.display)} in the other tab.`;
