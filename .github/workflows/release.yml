@@ -191,8 +191,8 @@ jobs:
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: bash packaging/macos/sign_notarize.sh --sign-only "dist/GAC Card Scanner.app"
-      - name: Minimum macOS version of the main executable (information)
-        run: otool -l "dist/GAC Card Scanner.app/Contents/MacOS/GAC Card Scanner" | grep -A3 -E "LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX" | grep -E "minos|version" || true
+      - name: No bundled file needs a newer macOS than the app promises
+        run: python packaging/macos/check_min_macos.py "dist/GAC Card Scanner.app"
       - name: Smoke test (bundle)
         run: python packaging/smoke_test.py "dist/GAC Card Scanner.app/Contents/MacOS/GAC Card Scanner"
       - name: DMG

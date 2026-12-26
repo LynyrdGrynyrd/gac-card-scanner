@@ -132,6 +132,26 @@ def test_release_waits_for_green_ci():
         assert wf["jobs"][name]["needs"] == "check"
 
 
+def _run(wf, job):
+    """What a job runs, in one text."""
+    return "\n".join(str(st.get("run", "")) for st in wf["jobs"][job]["steps"])
+
+
+def test_the_mac_app_says_which_macos_it_needs():
+    """2026-12: the app promised nothing itself, and the release only printed the version its small starter needs. Now the
+    app carries the number from the README, and the release compares every bundled file with it."""
+    readme = read("README.md")
+    apple = re.search(r"Apple silicon[^|]*macOS (\d+) or newer", readme).group(1)
+    intel = re.search(r"Intel processor, macOS (\d+) or newer", readme).group(1)
+    assert f"macOS {apple} or newer; Intel Macs need macOS {intel}" in read("QUICKSTART.md")
+    spec = code(read("packaging", "gac.spec"))
+    assert re.search(rf'min_macos = "{apple}\.0" if .* == "arm64" else "{intel}\.0"', spec)
+    assert '"LSMinimumSystemVersion": min_macos' in spec
+    assert f'MIN_MACOS="${{GAC_MIN_MACOS:-{apple}.0}}"' in read("packaging", "macos", "bundle_tesseract.sh")
+    run = _run(_workflow("release.yml")[1], "macos")
+    assert run.index("gac.spec") < run.index("check_min_macos.py") < run.index("make_dmg.sh")
+
+
 def test_docker_image_uses_the_lock_and_ships_what_the_app_reads():
     t = code(read("Dockerfile"))
     assert "pip install -r requirements.lock.txt" in t and "requirements.txt" not in t.replace(
