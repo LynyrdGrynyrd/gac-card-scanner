@@ -190,7 +190,8 @@ def test_the_last_card_of_a_chain_forgets_the_email_and_phone(p):
     merge(p, a, b)
     merge(p, b, c)
     delete(p, a)
-    assert "marblefinch" not in json.dumps(ui.history(c)) and "8123" not in json.dumps(ui.history(c))
+    left = json.dumps([h | {"ts": 0} for h in ui.history(c)])  # (a time can hold the digits of the phone by chance)
+    assert "marblefinch" not in left and "8123" not in left
     assert st.get(c)["fields"]["emails"] == ["ida@mossmill.example.com", "orla@harbour.example.com"]
 
 
