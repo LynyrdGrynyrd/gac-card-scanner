@@ -1,2 +1,6 @@
 # Mechanical reformat (ruff format, prettier), 2026-12-15. It also adjusted 10 source-text tests, the CI lint job and CLAUDE.md.
 3f6c5d1d27eed168f05146ce5fbaad50b8f7c775
+# Code moved out of app/ui.py into app/undoing.py, app/back_photo.py and app/ai_check.py, 2026-12-26. Only moved.
+3313f3a19e7cd487fac4a9f83ab945204476da62
+3b9a54ecc3038b3d84737a372e5ebf2795f8ed9e
+6eb0f482c0e9fab73d0e0c2697740ad3353a2f3c
