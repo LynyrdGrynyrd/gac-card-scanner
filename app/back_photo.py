@@ -70,6 +70,8 @@ def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None)
             },
             409,
         )
+    if not store.get(cid):  # deleted permanently while its back was being read: the photo isn't written at all
+        return U.BACK_GONE
     if turn := (b0.get("photo") or {}).get("turn"):  # saved upright, like the front (ingest)
         data, ext = formats.turned(data, turn), ".jpg"
     name = uuid.uuid4().hex + "_back" + (ext if ext in (".jpg", ".jpeg", ".png", ".webp") else ".jpg")
@@ -81,7 +83,7 @@ def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None)
         with U.WRITE_LOCK, store.tx():
             if store.get(cid):
                 return U._attach_back_write(cid, c, r, name, initials, user)
-        U.remove_photo(name)  # the card was deleted permanently while its back was being read
+        U.remove_photo(name)  # deleted in the last moment
         return U.BACK_GONE
     except BaseException:
         U.remove_photo(name)

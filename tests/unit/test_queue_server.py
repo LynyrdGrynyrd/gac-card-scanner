@@ -682,6 +682,8 @@ def test_delete_permanently_while_the_card_s_upload_is_being_finished(q, monkeyp
     enrich = ui.enrich
     if at == "end":  # the card's details are already on their way to the job list
         monkeypatch.setattr(ui, "enrich", lambda *a, **k: (enrich(*a, **k), here.is_set() or hold())[0])
+    remove = ui.remove_photo  # a slow computer: a photo that is written and then removed again would be seen
+    monkeypatch.setattr(ui, "remove_photo", lambda name: (go.is_set() and time.sleep(0.5), remove(name))[1])
     photos, batch = set(os.listdir(ui.UP)), "qs-del-" + at
     back = photo("its back") if at == "back" else None
     jid = ui._enqueue_one(photo(at), "quill.jpg", "auto", batch, batch, "", "RR", back, skip_ai=bool(back))["job"]

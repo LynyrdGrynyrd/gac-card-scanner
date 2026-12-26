@@ -324,6 +324,7 @@
 ### More tests
 - (Section for developers; nothing changes for users.) More of the scanner's safety rules now have a test that fails when the rule is missing: signing in and out, deleting a person on request, merging, Undo and what goes into an export. Of 186 deliberately planted mistakes the tests now notice 169, against 126 before.
 - Deleting a person on request takes only the card's own number as the confirmation. Before, a script that sent `true` could delete card number 1. The page always sent the number.
+- If a card is deleted permanently while the photo of its back is still being read, that photo is no longer saved at all. Before, it was saved and removed again a moment later.
 
 ## v0.4.15 (2026-11-12)
 
