@@ -4,7 +4,6 @@ const S = {
   ME: null, // the signed-in user (/api/me)
   B: null, // the upload batch on the Scan page: {id, label, rows: [...]}, kept in sessionStorage
   BATCHES: [], // /api/batches as last loaded
-  AI_ON: false, // the AI check is switched on (/api/ai/status)
   cur: null, // the card open on the Review page
   dirty: false, // the Review form has unsaved edits
   setDirty: false, // Admin → Settings has a change that is not saved
