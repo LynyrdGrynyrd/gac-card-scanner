@@ -554,6 +554,7 @@ def test_phone_and_admin_uploads_keep_the_event_loop_free(env, off_loop, monkeyp
     v |= dict(
         sess="speed-sess", ip="testclient", batch="BPHONE-speed", batch_label="Phone", uploads=0, times=[], jobs=[]
     )
+    v |= dict(used=[], earlier=[])
     monkeypatch.setitem(phone.TOKENS, "speed-qr", v)
     pc = TestClient(phone.phone_app)
     pc.cookies.set(phone.COOKIE, "speed-sess")

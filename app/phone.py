@@ -4,13 +4,14 @@ How it works
 - The desktop app itself keeps listening on 127.0.0.1 only. When a signed-in user clicks "Scan with phone", a SECOND,
   minimal web server is started on this computer's LAN address (PHONE_PORT, default 8766). It serves ONLY the phone page
   and one upload endpoint: no review queue, no exports, no admin, no card data can be read through it.
-- The QR code carries http://<lan-ip>:8766/m?t=<pairing token>. The token is random (128 bit), expires after
-  PHONE_TOKEN_MINUTES (default 15), and only allows uploading photos into the desktop's job queue, attributed to the
-  user who showed the QR code. On first open the token moves into an HttpOnly SameSite=Strict cookie and is removed
-  from the address bar.
+- The QR code carries http://<lan-ip>:8766/m?t=<pairing token>. The token is random (128 bit), expires PHONE_TOKEN_MINUTES
+  (default 15) after the last photo that arrived, at the latest PHONE_MAX_MINUTES (default 240) after it was shown, and only
+  allows uploading photos into the desktop's job queue, attributed to the user who showed the QR code. On first open the
+  token moves into an HttpOnly SameSite=Strict cookie and is removed from the address bar.
 - Uploads need the double-submit CSRF header + a same-origin Origin header, are rate limited per token and per IP, and
   go through the same image checks and duplicate check as desktop uploads.
-- When the last token expires or is stopped (or the admin turns phone mode off), the LAN server is shut down again.
+- When the last token is stopped (or the admin turns phone mode off), the LAN server is shut down again. When it expires, the
+  server goes on for GRACE seconds: it takes no photo, and tells the phone to scan a new code.
 - HTTPS is not available on the LAN, so browsers treat the page as insecure: live camera preview (getUserMedia) and the
   service worker are unavailable there. The page then uses <input type=file capture=environment>, which opens the
   phone's camera app over plain http on iOS Safari and Android Chrome. See docs/PHONE-MODE.md.
@@ -24,7 +25,10 @@ from . import auth
 from .jsonio import CleanText
 
 PORT = int(os.getenv("PHONE_PORT", "8766"))
-TTL = int(os.getenv("PHONE_TOKEN_MINUTES", "15")) * 60
+TTL = int(os.getenv("PHONE_TOKEN_MINUTES", "15")) * 60  # with no photo; each one that arrives starts it again
+MAX_TTL = max(TTL, int(os.getenv("PHONE_MAX_MINUTES", "240")) * 60)  # 2026-12: and then the code ends all the same
+GRACE = 5 * 60  # the listener answers this long after a code expired, or the phone gets the browser's own error page
+SAME_BATCH = 12 * 3600  # a new code goes on in a batch of that name (the Scan page does the same, views/upload.js)
 MAX_UPLOADS = int(os.getenv("PHONE_MAX_UPLOADS", "300"))  # per pairing
 RATE_PER_MIN = int(os.getenv("PHONE_RATE_PER_MIN", "20"))  # uploads per token per minute
 BAD_PER_MIN = 10  # wrong/expired token attempts per IP per minute
@@ -36,7 +40,7 @@ CSRF_HEADER = "x-csrf-token"
 TOKENS: dict = {}  # token -> {user, initials, display, expires, batch, batch_label, uploads, times[]}
 _BAD: dict = {}  # ip -> [timestamps]
 _LOCK = threading.Lock()
-_SRV = {"server": None, "thread": None, "host": None}
+_SRV = {"server": None, "thread": None, "host": None, "ended": 0}  # ended: when the last code expired by itself
 
 
 def allowed():
@@ -135,8 +139,8 @@ def _purge():
     now = time.time()
     with _LOCK:
         for t in [t for t, v in TOKENS.items() if v["expires"] < now]:
-            TOKENS.pop(t, None)
-        alive = bool(TOKENS)
+            _SRV["ended"] = max(_SRV["ended"], TOKENS.pop(t)["expires"])
+        alive = bool(TOKENS) or now - _SRV["ended"] < GRACE
     if not alive or not allowed():
         stop_server()
 
@@ -211,7 +215,7 @@ def stop_server():
         srv = _SRV.get("server")
         if srv:
             srv.should_exit = True
-        _SRV.update(server=None, thread=None, host=None)
+        _SRV.update(server=None, thread=None, host=None, ended=0)
 
 
 def running():
@@ -239,6 +243,29 @@ def _qr_svg(url):
     return "data:image/svg+xml;base64," + base64.b64encode(b.getvalue()).decode()
 
 
+def _own_batch(uid, label, used=()):
+    """(batch, name) of the phone batch this person is filling under this name, or None. 2026-12: every new code started a
+    batch of its own, so one event ended up as "Fair", "Fair (2)" and "Fair (3)". used: the batches its codes have filled; their
+    photos may not be read yet, so there is no card to find them by."""
+    from . import store, ui
+
+    label = ui.clean_batch_label(label).lower()
+    if not label:
+        return None
+    rows = list(used)
+    with contextlib.closing(store.connect()) as c:
+        rows += c.execute(
+            """SELECT m.batch, m.batch_label FROM card_meta m JOIN cards c ON c.id=m.card_id JOIN batch_owners o ON o.batch=m.batch
+               WHERE o.user_id=? AND m.batch LIKE 'phone-%' AND m.archived=0 AND m.batch_label IS NOT NULL
+               GROUP BY m.batch HAVING MIN(c.created)>? ORDER BY MAX(c.id) DESC""",
+            (uid, time.time() - SAME_BATCH),
+        ).fetchall()
+    # " (2)" was added by the scanner because another batch has the name (ui.unique_batch_label); "(2026)" is part of the name
+    return next(
+        (tuple(r) for r in rows if re.sub(r" \(\d{1,2}\)$", "", r[1].lower()) == label or r[1].lower() == label), None
+    )
+
+
 @router.post("/api/phone/start")
 def phone_start(request: Request, body: dict = Body(default={})):
     if not allowed():
@@ -247,6 +274,7 @@ def phone_start(request: Request, body: dict = Body(default={})):
     from . import ui
 
     label = str(body.get("batch_label") or "").strip()[:60]
+    named = ui.clean_batch_label(label).lower()
     tok = secrets.token_urlsafe(16)
     batch = "phone-" + secrets.token_hex(4)
     # round 9 (R8-7): phone batch names are unique: a blank name gets the person and the time, and a name another
@@ -254,16 +282,28 @@ def phone_start(request: Request, body: dict = Body(default={})):
     if not label:
         label = f"Phone scans {u['initials']} " + time.strftime("%b %d %I:%M %p").replace(" 0", " ")
     with _LOCK:
+        live = None
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
-            TOKENS.pop(t)  # one live pairing per user
-        label = ui.unique_batch_label(label, batch, [v["batch_label"] for v in TOKENS.values()])
+            live = TOKENS.pop(t)  # one live pairing per user
+        earlier = live["used"] + live["earlier"] if live else []
+        own = _own_batch(u["id"], label, earlier)
+        if own:
+            batch, label = own
+        else:
+            label = ui.unique_batch_label(label, batch, [v["batch_label"] for v in TOKENS.values()])
+        now = time.time()
         TOKENS[tok] = {
             "user": u["id"],
             "initials": u["initials"],
             "display": u["display"],
-            "expires": time.time() + TTL,
+            "expires": now + TTL,
+            "limit": now + MAX_TTL,
             "batch": batch,
-            "batch_label": label,
+            "batch_label": label,  # of the last photo; another page can have changed it
+            "first_label": label,  # what a page shows when it opens
+            "named": named,  # the name typed on the computer, "" if none: the phone compares it (phone.js state)
+            "used": [own] if own else [],  # (batch, name) of each batch it goes on in or has filled
+            "earlier": earlier,  # the same of the codes before it
             "uploads": 0,
             "times": [],
             "jobs": [],
@@ -278,7 +318,9 @@ def phone_start(request: Request, body: dict = Body(default={})):
     ui.claim_batch(batch, u)
     url = f"http://{host}:{PORT}/m?t={tok}"
     auth.alog(
-        u["username"], f"phone mode: pairing QR shown (LAN {host}:{PORT}, {TTL // 60} min)", auth._client(request)
+        u["username"],
+        f"phone mode: pairing QR shown (LAN {host}:{PORT}, {TTL // 60} min after the last photo, {MAX_TTL // 60} at most)",
+        auth._client(request),
     )
     v = TOKENS[tok]
     return {
@@ -317,6 +359,7 @@ def phone_stop(request: Request):
     with _LOCK:
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
             TOKENS.pop(t)
+    _SRV["ended"] = 0
     _purge()
     return {"ok": True, "listening": running()}
 
@@ -480,7 +523,8 @@ def p_state(request: Request):
         "by": v["display"],
         "expires": v["expires"],
         "uploads": v["uploads"],
-        "batch_label": v["batch_label"],
+        "batch_label": v["first_label"],
+        "named": v["named"],
         "max": MAX_UPLOADS,
     }
 
@@ -497,7 +541,11 @@ def _upload_refused(request):
 
 @phone_app.post("/m/api/upload")
 async def p_upload(
-    request: Request, image: UploadFile = File(...), back: UploadFile | None = File(None), batch_label: str = Form("")
+    request: Request,
+    response: Response,
+    image: UploadFile = File(...),
+    back: UploadFile | None = File(None),
+    batch_label: str = Form(""),
 ):
     from starlette.concurrency import run_in_threadpool
 
@@ -532,20 +580,33 @@ async def p_upload(
         problem = await run_in_threadpool(ui._check_image, bdata)
         if problem:
             return JSONResponse({"error": "Back photo: " + problem}, 422)
-    if batch_label.strip() and ui.clean_batch_label(batch_label.strip()[:60]) != v["batch_label"]:
 
-        def rename():
-            with _LOCK:
-                v["batch_label"] = ui.unique_batch_label(
-                    batch_label.strip()[:60], v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
-                )
+    def choose():
+        """(batch, name) for this photo. 2026-12: one phone can have two pages open, each with the name of another event."""
+        name = ui.clean_batch_label(batch_label.strip()[:60])
+        with _LOCK:
+            if name and name != v["batch_label"]:
+                own = _own_batch(v["user"], name, v["used"] + v["earlier"])
+                if own:
+                    v["batch"], v["batch_label"] = own
+                else:
+                    if v["used"]:  # that batch has cards and keeps its name, so another name is another batch
+                        v["batch"] = "phone-" + secrets.token_hex(4)
+                        ui.claim_batch(v["batch"], {"id": v["user"]})
+                    v["batch_label"] = ui.unique_batch_label(
+                        name, v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
+                    )
+            now_in = (v["batch"], v["batch_label"])
+            if now_in not in v["used"]:
+                v["used"].append(now_in)
+            return now_in
 
-        await run_in_threadpool(rename)
+    batch, label = await run_in_threadpool(choose)
     r = await ui.enqueue_upload(
         data,
         image.filename or "phone.jpg",
-        batch=v["batch"],
-        batch_label=v["batch_label"] or "Phone scans",
+        batch=batch,
+        batch_label=label or "Phone scans",
         who=v["initials"],
         back=bdata,
         t0=request.scope.get("gac_started"),
@@ -558,6 +619,10 @@ async def p_upload(
     with _LOCK:
         v["uploads"] += 1
         v["jobs"].extend(ids)
+        # 2026-12: the code ended 15 minutes after it was shown, in the middle of a stack of cards
+        if any(x is v for x in TOKENS.values()):  # not when it was stopped while this photo was on its way
+            v["expires"] = max(v["expires"], min(time.time() + TTL, v.get("limit", 0)))
+            _set(response, tok, v)
     return {
         "ok": True,
         "job": r["job"],
@@ -565,6 +630,7 @@ async def p_upload(
         "cards": len(ids),
         "ahead": r.get("ahead", 0),
         "uploads": v["uploads"],
+        "expires": v["expires"],
         **({"pdf": True, "pages": r.get("pages")} if r.get("pdf") else {}),
         **({"back_skipped": True} if r.get("back_skipped") else {}),
     }

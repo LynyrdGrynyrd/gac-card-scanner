@@ -30,7 +30,9 @@ async function call(u, o = {}) {
   } catch {}
   const av = r.headers.get("X-GAC-Asset"); // round 9: the app was updated while this tab was open
   if (av && ASSET_V && av !== ASSET_V && !$("#verWarn")) {
-    if (!S.dirty && !S.setDirty && !S.SAVING && !$("#dlg").open && !$$('[aria-busy="true"]').length) {
+    // photos waiting to upload exist only in this page (gacBusy is set by views/upload.js, which core must not import)
+    const photos = window.gacBusy && window.gacBusy();
+    if (!photos && !S.dirty && !S.setDirty && !S.SAVING && !$("#dlg").open && !$$('[aria-busy="true"]').length) {
       saveDraft();
       location.reload();
     } // round 11 (newcomer r10): never mid-action

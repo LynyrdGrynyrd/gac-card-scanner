@@ -4,11 +4,22 @@
 Wi-Fi; the phone opens a small page where you photograph the front (and optionally the back) of each card and tap
 **Send card to computer**. Cards land in this computer's job queue / review queue, in a batch of their own with the
 batch name typed on *Scan cards* ("(2)" is added if that name is taken), attributed to the person who showed the QR code.
+A new code from the same person with the same batch name goes on in the same batch, for 12 hours after its first card.
+Another name typed on the phone starts another batch, also between two cards. The phone remembers that name until a code
+with another batch name is scanned.
+
+**How long a code works:** 15 minutes, and each photo that arrives starts the 15 minutes again, up to 4 hours after the code
+was shown. When it has ended, the phone keeps the photo and says so: show a new code, scan it, go back to the first page
+on the phone and tap **Send card to computer** again. If the phone opens the new code in another browser than the first page, take the photo again there.
 
 ## Security model
 - The main app keeps listening on `127.0.0.1` only. Clicking "Scan with phone" starts a **second, upload-only server**
-  on this computer's LAN address, port **8766** (`PHONE_PORT`). It stops when the code expires (15 min,
-  `PHONE_TOKEN_MINUTES`), when you click **Stop**, or when an admin turns phone mode off.
+  on this computer's LAN address, port **8766** (`PHONE_PORT`). It stops at once when you click **Stop** or when an admin
+  turns phone mode off, and 5 minutes after the last code has expired. In those 5 minutes it accepts no photo; it only
+  tells the phone to scan a new code.
+- A code expires 15 minutes after the last photo (`PHONE_TOKEN_MINUTES`), at the latest 4 hours after it was shown
+  (`PHONE_MAX_MINUTES`). A phone that gets lost can add photos until then, but only from the same network address: click
+  **Stop**. Signing out on the computer does not end the code.
 - That server answers only: the phone page, its icons/manifest/service worker, `POST /m/api/upload`, and the progress
   (state words only) of that phone's own uploads. No card data, queue, exports or admin pages are reachable.
 - Pairing token: 128-bit random, single live code per user, moved into an HttpOnly SameSite=Strict cookie on first open
@@ -45,4 +56,6 @@ for phone scanning.
 - "Couldn't start phone scanning. Restart the scanner or ask IT.": the port is taken, or `PHONE_HOST` is not an address
   of this computer.
 - Phone can't open the link: phone on guest Wi-Fi / client isolation, or firewall blocking port 8766.
-- "This pairing has expired": show a new code (codes last 15 minutes).
+- "This pairing has expired": show a new code (a code lasts until 15 minutes after the last photo, at most 4 hours).
+- "Can't reach the computer" on the phone: the phone left the Wi-Fi, or the code ended more than 5 minutes ago. The photo is
+  still on the page: connect again or scan a new code, go back to the page and tap **Send card to computer** again.

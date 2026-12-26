@@ -113,7 +113,8 @@ If the person was approved or exported before in another batch, **Approve** asks
 
 ## 9. Phones
 1. Open **Scan cards → More → Scan with phone** and scan the QR code with a phone on the **same office Wi-Fi**.
-2. Take the photos on the phone. They arrive in a **batch of their own**, with the batch name you typed; if that name is already used, **(2)** is added. Click **Stop** when done. The code stops working after 15 minutes anyway.
+2. Take the photos on the phone. They arrive in a **batch of their own**, with the batch name you typed; if that name is already used, **(2)** is added. Click **Stop** when done. The code stops working 15 minutes after the last photo anyway, and after 4 hours at most.
+3. The phone says the code has ended? Click **Scan with phone** again, scan the new code, go back to the first page on the phone and tap **Send card to computer** again: the photo is still there. With the same batch name the cards go into the same batch.
 - Windows may ask about the firewall: allow **Private networks** only.
 - An admin can switch phones off: **Admin → Settings → Phone scanning → Allow "Scan with phone"**.
 - Not available when the scanner runs in Docker.

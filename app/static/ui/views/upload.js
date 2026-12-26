@@ -74,6 +74,18 @@ async function filesFromDrop(dt) {
 }
 
 S.B = JSON.parse(SS.batch || "null"); // {id,label,rows:[{key,file,state,msg,job,card,thumb}]}
+// v0.4.2 #12: after a reload a photo that was still waiting is no longer in the page (its file is gone): say so, never "Waiting"
+// forever. 2026-12: the same for one that was on its way (its request ended with the page). Done here, not when the Scan page
+// opens: the review queue reads these states too, to show a batch that is still being read.
+if (S.B)
+  S.B.rows.forEach(r => {
+    if (!["wait", "up"].includes(r.state)) return;
+    r.unsure = r.state === "up" || r.tries > 0; // sent, but no answer came back
+    r.state = "rej";
+    r.msg = r.unsure
+      ? "This photo may have arrived. Check the queue before adding it again."
+      : "Not sent before the page reloaded. Add this photo again.";
+  });
 const saveB = () => {
   if (S.B) SS.batch = JSON.stringify({...S.B, rows: S.B.rows.map(r => ({...r, thumb: undefined, blob: undefined}))});
 };
@@ -81,6 +93,12 @@ let uploading = 0;
 const UPCONC = 3,
   upq = [];
 const upPending = () => !!(upq.length || uploading || (S.B && S.B.rows.some(r => r.state === "wait" && r.blob)));
+// 2026-12: the photos exist only in this page, so a reload or closing it loses the ones not sent yet
+addEventListener("beforeunload", e => {
+  if (S.SIGNING_OUT || !upPending()) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
 // audit 2026-10: a 401 while uploading used to mark every photo "Not added: Please sign in" and the files were lost. Now the
 // queue pauses, the photos stay "waiting", one message offers a sign-in in a new tab, and the uploads resume by themselves.
 let AUTH_PAUSED = false,
@@ -179,7 +197,12 @@ async function confirmWho() {
   if (r.value === "out") {
     try {
       await post("/api/auth/logout", {});
-    } catch {}
+    } catch (e) {
+      if (e.status !== 401) {
+        toast("You are still signed in. Try again.", 10000); // the sign-in page sent a signed-in person straight back
+        return false;
+      }
+    }
     location.href = "/login";
   }
   return false;
@@ -324,6 +347,7 @@ function upload(row, allowDup = false) {
       x.setRequestHeader("X-CSRF-Token", csrf());
       row.state = "up";
       row.pct = 0;
+      saveB(); // after a reload from here on nobody knows whether the photo arrived
       renderBatch();
       x.upload.onprogress = e => {
         if (e.lengthComputable) {
@@ -629,7 +653,7 @@ function rowHTML(r) {
     err: 100,
     cancel: 100,
   }[r.state];
-  let st = esc(ST[r.state]);
+  let st = esc(r.unsure ? "Not confirmed" : ST[r.state]);
   const cls = {done: "done", rej: "err", dup: "err", err: "err", cancel: "err"}[r.state] || "work";
   if (r.state === "done")
     st = `<a href="#review/${r.card.id}">✓ ${esc(r.card.name)} (#${r.card.id})</a> ` + cardBadge(r.card);
@@ -848,14 +872,6 @@ $("#clearBatch").onclick = () => {
   );
 };
 function restoreBatch() {
-  // v0.4.2 #12: after a reload a photo that was still waiting is no longer in the page (its file is gone): say so, never "Waiting" forever
-  if (S.B)
-    S.B.rows.forEach(r => {
-      if (r.state === "wait" && !r.blob) {
-        r.state = "rej";
-        r.msg = "Not sent before the page reloaded. Add this photo again.";
-      }
-    });
   renderBatch();
   poll();
   refreshBatchCards();

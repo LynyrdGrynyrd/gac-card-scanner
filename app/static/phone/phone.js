@@ -7,7 +7,18 @@ const shots = {front: null, back: null};
 const sent = [];
 let target = "front",
   stream = null,
-  expires = 0;
+  expires = 0,
+  sending = false,
+  cards = 0, // sent from this page, over all its codes
+  named = ""; // the batch name this page's code got on the computer
+const taking = {front: 0, back: 0}, // number of the newest photo of each side, and whether it is still being made ready
+  wait = {front: false, back: false};
+// 2026-12: the photos exist only in this page, so it stays open when the code has ended. The new code opens in a page of its own,
+// and both pages share its cookies.
+const AGAIN = "then come back to this page and press Send again.",
+  ENDED = "This code has ended. Scan a new code, " + AGAIN,
+  UNREACHABLE = "Can't reach the computer. Check the Wi-Fi. If the code has ended, scan a new one, " + AGAIN;
+const plain = e => (e instanceof TypeError ? UNREACHABLE : e.message); // fetch: "Failed to fetch", "Load failed"
 function isPdf(f) {
   return /\.pdf$/i.test(f.name || "") || f.type === "application/pdf";
 }
@@ -31,6 +42,21 @@ async function shrink(file, max = 2400) {
     return file;
   }
 }
+// 2026-12: Send could still be pressed while a retaken photo was being made ready, and sent the old one
+async function take(side, photo) {
+  const n = ++taking[side];
+  wait[side] = true;
+  setShot(side, null);
+  const blob = await photo;
+  if (n !== taking[side]) return; // taken once more meanwhile
+  wait[side] = false;
+  setShot(side, blob);
+}
+// no new photo while a card is on its way: when that fails, Send must find the same front and back again, not one of the next card
+function sendOff() {
+  for (const b of ["#bFront", "#bBack", "#bFile", "#snap", "#camApp"]) $(b).disabled = sending;
+  return ($("#send").disabled = sending || wait.front || wait.back || !shots.front);
+}
 function setShot(side, blob) {
   shots[side] = blob;
   const img = side === "front" ? $("#pFront") : $("#pBack");
@@ -39,7 +65,7 @@ function setShot(side, blob) {
     img.dataset.url = URL.createObjectURL(blob);
     img.src = img.dataset.url;
   } else img.removeAttribute("src");
-  $("#send").disabled = !shots.front;
+  sendOff();
   const b = $(side === "front" ? "#bFront" : "#bBack");
   if (blob) b.textContent = "Retake";
   else b.textContent = side === "front" ? "📷 Front" : "📷 Back";
@@ -59,20 +85,22 @@ $("#bBack").onclick = () => pick("back");
 // offered even while the live preview is on
 $("#camApp").onclick = () => $(target === "back" ? "#fBack" : "#fFront").click();
 $("#fFront").onchange = async e => {
-  if (e.target.files[0]) setShot("front", await shrink(e.target.files[0]));
+  const f = e.target.files[0];
   e.target.value = "";
+  if (f) await take("front", shrink(f));
 };
 $("#bFile").onclick = () => $("#fFile").click(); // round 18: saved photo / HEIC / PDF (no camera)
 $("#fFile").onchange = async e => {
   const f = e.target.files[0];
   e.target.value = "";
   if (!f) return;
-  setShot("front", await shrink(f));
+  await take("front", shrink(f));
   if (isPdf(f)) msg(`PDF “${f.name}” chosen. Each card in it becomes a card. Tap Send.`);
 };
 $("#fBack").onchange = async e => {
-  if (e.target.files[0]) setShot("back", await shrink(e.target.files[0]));
+  const f = e.target.files[0];
   e.target.value = "";
+  if (f) await take("back", shrink(f));
 };
 
 /* ---- live preview with a light "card in frame" detector (secure context only) ---- */
@@ -163,36 +191,36 @@ function detect() {
   };
   tick();
 }
-$("#snap").onclick = () => {
+$("#snap").onclick = async () => {
   const v = $("#video");
   if (!stream || !v.videoWidth) return; // audit 2026-10: the preview is restarting (page was hidden)
   const c = document.createElement("canvas");
   c.width = v.videoWidth;
   c.height = v.videoHeight;
   c.getContext("2d").drawImage(v, 0, 0);
-  c.toBlob(
-    b => {
-      setShot(target, b);
-      if (target === "front" && !shots.back) {
-        target = "back";
-        msg("Front captured. Turn the card over for the back, or tap Send.");
-      }
-    },
-    "image/jpeg",
-    0.9,
-  );
+  const side = target;
+  await take(side, new Promise(r => c.toBlob(r, "image/jpeg", 0.9)));
+  if (side === "front" && !shots.back) {
+    target = "back";
+    msg("Front captured. Turn the card over for the back, or tap Send.");
+  }
 };
 
 /* ---- upload ---- */
 $("#batch").value = localStorage.getItem("gacBatch") || "";
-$("#batch").onchange = () => localStorage.setItem("gacBatch", $("#batch").value.trim());
+$("#batch").onchange = () => {
+  localStorage.setItem("gacBatch", $("#batch").value.trim());
+  localStorage.setItem("gacBatchOf", named);
+};
 $("#send").onclick = async () => {
-  if (!shots.front) return;
-  $("#send").disabled = true;
+  if (sendOff()) return;
+  sending = true;
+  sendOff();
   msg("Sending…");
+  const {front, back} = shots;
   const fd = new FormData();
-  fd.append("image", shots.front, "front.jpg");
-  if (shots.back) fd.append("back", shots.back, "back.jpg");
+  fd.append("image", front, "front.jpg");
+  if (back) fd.append("back", back, "back.jpg");
   fd.append("batch_label", $("#batch").value.trim());
   try {
     const r = await fetch("/m/api/upload", {
@@ -202,18 +230,18 @@ $("#send").onclick = async () => {
       credentials: "same-origin",
     });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401) {
-      location.href = "/m";
-      return;
-    }
-    if (!r.ok) throw new Error(j.error || `Upload failed (${r.status}).`);
+    if (r.status === 401) ended();
+    if (!r.ok) throw new Error(r.status === 401 ? ENDED : j.error || `Upload failed (${r.status}).`);
+    expires = j.expires; // each photo keeps the code working for longer
+    left();
+    cards = Math.max(cards + 1, j.uploads); // a new code counts from 1 again
     const ids = j.jobs && j.jobs.length ? j.jobs : [j.job]; // round 18: a PDF or a sheet of cards is several cards
     ids.forEach((id, k) =>
       sent.unshift({
         id,
         state: "queued",
-        n: ids.length > 1 ? `${j.uploads}.${k + 1}` : j.uploads,
-        back: ids.length === 1 && !!shots.back && !j.back_skipped,
+        n: ids.length > 1 ? `${cards}.${k + 1}` : cards,
+        back: ids.length === 1 && !!back && !j.back_skipped,
       }),
     );
     setShot("front", null);
@@ -223,14 +251,16 @@ $("#send").onclick = async () => {
     const noBack = j.back_skipped ? " The back photo was not used: send a card with a back on its own." : "";
     msg(
       ids.length > 1
-        ? `Upload ${j.uploads} sent: ${ids.length} cards found.${noBack} Ready for the next one.`
-        : `Card ${j.uploads} sent${j.ahead ? ` (${j.ahead} ahead in the queue)` : ""}.${noBack} Ready for the next card.`,
+        ? `Upload ${cards} sent: ${ids.length} cards found.${noBack} Ready for the next one.`
+        : `Card ${cards} sent${j.ahead ? ` (${j.ahead} ahead in the queue)` : ""}.${noBack} Ready for the next card.`,
     );
     render();
     poll();
   } catch (e) {
-    msg(e.message, true);
-    $("#send").disabled = false;
+    msg(plain(e), true);
+  } finally {
+    sending = false;
+    sendOff();
   }
 };
 const WORDS = {
@@ -241,6 +271,7 @@ const WORDS = {
   splitting: "reading PDF…",
   split: "✓ PDF read",
   cancelled: "stopped",
+  sent: "✓ sent to the computer",
 };
 function render() {
   $("#count").textContent = sent.length;
@@ -263,16 +294,13 @@ $("#list").onclick = async e => {
       credentials: "same-origin",
     });
     const j = await r.json().catch(() => ({}));
-    if (r.status === 401) {
-      location.href = "/m";
-      return;
-    }
-    if (!r.ok) throw new Error(j.error || `That didn't work (${r.status}).`);
+    if (r.status === 401) ended();
+    if (!r.ok) throw new Error(r.status === 401 ? ENDED : j.error || `That didn't work (${r.status}).`);
     s.state = "queued";
     s.canRetry = false;
     msg("");
   } catch (x) {
-    msg(x.message, true);
+    msg(plain(x), true);
   }
   render();
   poll();
@@ -280,10 +308,17 @@ $("#list").onclick = async e => {
 let pT = null;
 async function poll() {
   clearTimeout(pT);
+  const asked = [...sent];
   try {
     const r = await fetch("/m/api/jobs", {credentials: "same-origin"});
-    if (r.status === 401) return;
+    if (r.status === 401) return ended();
     const j = await r.json();
+    // a new code knows only its own photos: for the ones before it there is no more news
+    for (const s of asked)
+      if (!j.jobs.some(x => x.id === s.id)) {
+        s.canRetry = false;
+        if (["queued", "reading", "splitting"].includes(s.state)) s.state = "sent";
+      }
     for (const x of j.jobs) {
       const s = sent.find(y => y.id === x.id);
       if (s) Object.assign(s, {state: x.state, canRetry: !!x.can_retry});
@@ -314,14 +349,29 @@ async function state() {
   const j = await r.json();
   expires = j.expires;
   $("#who").textContent = `Connected to ${j.by}'s scanner. Cards go into their review queue.`;
+  named = j.named;
+  // 2026-12: a name typed here is remembered for the next codes, but not for one that has another name on the computer: that is
+  // another event, and its cards went into the batch of the one before
+  if (named && localStorage.getItem("gacBatch") && localStorage.getItem("gacBatchOf") !== named) {
+    localStorage.removeItem("gacBatch");
+    $("#batch").value = "";
+  }
   if (!$("#batch").value && j.batch_label) $("#batch").value = j.batch_label;
 }
-setInterval(() => {
-  const m = Math.max(0, Math.round((expires - Date.now() / 1000) / 60));
+function left() {
+  const s = expires - Date.now() / 1000,
+    m = Math.max(0, Math.round(s / 60));
   let t = "";
-  if (expires) t = m ? `${m} min left` : "expiring";
+  if (expires < 0)
+    t = "Code ended"; // the computer said so: the phone's own clock can be wrong
+  else if (expires) t = m ? `${m} min left` : "expiring";
   $("#exp").textContent = t;
-}, 5000);
+}
+function ended() {
+  expires = -1;
+  left();
+}
+setInterval(left, 5000);
 if ("serviceWorker" in navigator && window.isSecureContext)
   navigator.serviceWorker.register("/m/sw.js", {scope: "/m"}).catch(() => {});
 state().then(() => ($("#exp").textContent = ""));

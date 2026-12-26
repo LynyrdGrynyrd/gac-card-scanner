@@ -208,6 +208,21 @@
 - The phone page now says when a back photo was not used, because the front photo held several cards or was a PDF.
 - The Scan page, the help page and the team guide say that one card per photo is safest, and what happens with several.
 
+### Slow or broken connections, and the phone
+- **Photos are no longer lost when the page reloads or the scanner is updated during an upload.** The page asks before it closes while photos are still waiting, and after an update it shows a bar instead of reloading by itself. If you reload anyway, the list says which photos may have arrived and which to add again.
+- You can go on to another card or page while Approve is still working. You stay where you are, and a message says "#12 approved" with Undo, or why the card was not approved. Before, the page could jump to another card or say "Nothing changed" although the card was approved.
+- When the connection drops during a save, the scanner looks at the card again before it says anything about it.
+- When the connection drops during an export, the page says "The file was made but did not arrive. Download it below." Before, it said the export had failed, and a second try found nothing new.
+- If signing out does not work, the page says "You are still signed in. Try again." and keeps your unsaved changes.
+- The Undo button on the Scan cards and Export pages undoes the action it names. Before, it was refused there.
+- J and K also work while the next card is still loading. A late check no longer shows its warnings on another card, a saved card no longer comes back with an old unsaved edit, and the cursor stays where it is when a card is read again.
+- **Scan with phone: a code works for as long as photos keep arriving.** Each photo gives 15 more minutes, up to 4 hours after the code was shown. A code without photos still ends after 15 minutes, and Stop still ends it at once. Set `PHONE_MAX_MINUTES` to change the 4 hours.
+- The phone keeps a card that could not be sent, front and back together. When the code has ended, scan a new one, go back to the first page on the phone and tap Send again. The phone now says this instead of showing the browser's error page.
+- A new phone code with the same batch name goes on in the same batch (within 12 hours). Before, every new code started another batch: "Fair", "Fair (2)", "Fair (3)".
+- Another batch name typed on the phone starts another batch, also between two cards. Before, the cards after it stayed in the first batch.
+- When a new phone code has another batch name on the computer, the phone shows that name. Before, it went on showing the name typed on the phone for the earlier event.
+- When you take a photo again on the phone, Send waits until the new one is ready, so the old one is never sent. While a card is being sent, the photo buttons wait too.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

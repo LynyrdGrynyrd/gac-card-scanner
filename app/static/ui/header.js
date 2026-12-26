@@ -124,6 +124,18 @@ $("#logout").onclick = async () => {
   S.SIGNING_OUT = true;
   S.dirty = false;
   clearTimeout(keepDraft.t);
+  try {
+    await post("/api/auth/logout", {});
+  } catch (e) {
+    if (e.status !== 401) {
+      // 2026-12: nothing on screen said so, and the drafts and the question before leaving stayed off until a reload
+      S.SIGNING_OUT = window.gacIdleOut = false;
+      S.dirty = Object.keys(dirtyVals()).length > 0;
+      keepDraft();
+      toast("You are still signed in. Try again.", 10000);
+      return;
+    }
+  }
   clearDrafts(); // reviewer r8/r9, v0.4.4 #10: no draft stays in the browser after any sign-out (an idle one keeps it on the server)
   const back =
     location.hash && !location.hash.startsWith("#upload") ? location.hash.replace(/^#queue\?.*$/, "#queue") : "#queue"; // reviewer r7: signing back in returns here (newcomer r9: without a remembered batch)
@@ -143,7 +155,6 @@ $("#logout").onclick = async () => {
     } catch {}
   });
   // v0.4.8 #12 (newcomer: a blank sign-in page after sign-out): the sign-in page says why
-  await post("/api/auth/logout", {});
   location.href = "/login?out=" + (window.gacIdleOut ? "idle" : "1") + "&next=" + encodeURIComponent("/ui" + back);
 };
 /* ---------- undo ---------- */
@@ -172,6 +183,7 @@ async function refreshUndo() {
     undoTitle();
     btn.dataset.label = u.label || "";
     btn.dataset.id = u.id || "";
+    btn.dataset.batch = u.batch || b;
   } catch {
     $("#undoBtn").hidden = true;
     $("#undoBtn").dataset.id = "";
@@ -190,10 +202,11 @@ function undoTitle() {
   btn.title = `Undo: ${btn.dataset.what} · ${m < 1 ? "less than a minute ago" : m + " min ago"}. Works for ${span}, in this batch only. (U)`;
 }
 $("#undoBtn").addEventListener("mouseenter", undoTitle);
-async function doUndo() {
+// target: the action a button names, {id, batch}. Without one (the keys) it is the last action in the batch you are in.
+async function doUndo(target) {
   try {
-    const id_ = Number($("#undoBtn").dataset.id) || null,
-      b = undoBatch();
+    const id_ = Number((target || $("#undoBtn").dataset).id) || null,
+      b = target ? target.batch : undoBatch();
     const r = await post("/api/undo", {...(id_ ? {id: id_} : {}), ...(b ? {batch: b} : {})});
     refreshCounts();
     // v0.4.3 #8 (newcomer): a short "Undone" that survives the move to the card (a route change clears the message)
@@ -207,8 +220,7 @@ async function doUndo() {
       location.hash = "review/" + r.cards[0];
       setTimeout(show, 500);
     } else {
-      if (v === "queue") loadQueue();
-      else if (v === "export") exportInfo();
+      refreshView();
       show();
     }
     refreshUndo();
@@ -217,7 +229,14 @@ async function doUndo() {
     refreshUndo();
   } // v0.4.4 #10: a refused action is closed; the button moves on
 }
-$("#undoBtn").onclick = doUndo;
+// 2026-12: the click undoes what the button names. On Scan and Export it asked for the batch of that page and was refused
+$("#undoBtn").onclick = e => doUndo(e.currentTarget.dataset);
+// the queue or the export count, after a card was changed from another page
+function refreshView() {
+  const {v} = parseHash();
+  if (v === "queue") loadQueue(true);
+  else if (v === "export" && !$("#dlg").open) exportInfo();
+}
 onCardUndo(doUndo, refreshUndo);
 async function refreshCounts() {
   // round 15 (part-timer r14): the badge counts YOUR pending cards (batches you scanned), from a cheap server count; it never
@@ -327,7 +346,19 @@ async function backupCheck() {
     };
   } catch {}
 }
-export {aiHeader, aiQueueTick, aiWord, backupCheck, doUndo, loadMe, refreshCounts, refreshUndo, updateCheck, who};
+export {
+  aiHeader,
+  aiQueueTick,
+  aiWord,
+  backupCheck,
+  doUndo,
+  loadMe,
+  refreshCounts,
+  refreshUndo,
+  refreshView,
+  updateCheck,
+  who,
+};
 // v0.4 #8: light/dark. Follows the system unless the person picked one with the light/dark button (kept on this computer).
 {
   const r = document.documentElement,

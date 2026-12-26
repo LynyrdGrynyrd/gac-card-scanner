@@ -396,6 +396,7 @@ async function loadExportHistory() {
     everyone = S.ME && S.ME.role === "admin" && $("#exHistEveryone") && $("#exHistEveryone").checked; // part-timer r3: yours by default
   const all = everyone ? every : every.filter(x => x.own),
     h = all.slice(0, exHistShow);
+  loadExportHistory.newest = Math.max(0, ...every.filter(x => x.own).map(x => x.id)); // tileExport: was my file made?
   $("#exHistMore").hidden = all.length <= h.length;
   $("#exHistCount").textContent = `${h.length} of ${all.length} shown` + (everyone ? " (everyone's)" : "");
   $("#exHist").innerHTML =
@@ -627,6 +628,7 @@ async function tileExport(t) {
   });
   if (!r.value) return;
   t.setAttribute("aria-busy", "true");
+  const before = loadExportHistory.newest;
   try {
     const sv = seenV
       ? Object.entries(seenV)
@@ -711,9 +713,23 @@ async function tileExport(t) {
     exportInfo();
     refreshCounts(); // round 24 (newcomer r23): stay on the exported batch   // round 20 (newcomer r19)
   } catch (e) {
+    let msg = "Export failed: " + e.message;
+    if (!e.status) {
+      // 2026-12: the server makes the file and marks the cards before it answers, so a lost answer is not a failed export: the
+      // history says whether the file is there (a second try would only find nothing new)
+      msg = "No answer from the scanner. If the file appears under Export history below, download it there.";
+      try {
+        exportInfo.picked = true;
+        await exportInfo();
+        await loadExportHistory();
+        if (loadExportHistory.newest !== before) msg = "The file was made but did not arrive. Download it below.";
+      } catch {}
+      refreshCounts();
+    }
     $("#exDone").hidden = false;
     $("#exDone").className = "alert bad";
-    $("#exDone").textContent = "Export failed: " + e.message;
+    $("#exDone").textContent = msg;
+    $("#exDone").dataset.batch = $("#exBatch").value;
   } finally {
     t.removeAttribute("aria-busy");
   }
