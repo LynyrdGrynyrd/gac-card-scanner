@@ -18,7 +18,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Exports (CSV, vCard, MC Trade Excel), sign-off, READ-ME:** `test_dup_export.py` (8), `test_r8.py` (7), `test_r16.py` (4), `test_r7.py` (4), `test_r15ui.py` (3), `test_r17.py` (3), `test_r23.py` (3), `test_r5.py` (3), `test_r6.py` (3)
 - **Privacy: delete on request, retention, tombstones, thumbnails:** `test_queue_server.py` (3: kept copies, unfinished uploads), `test_dup_export.py` (4), `test_audit_p0.py` (3), `test_audit_p1_backend.py` (3), `test_audit_merge.py` (2), `test_r5.py` (2), `test_r8.py` (2), `test_app.py` (1), `test_dm1.py` (1), `test_frontend_static.py` (1)
 - **Backups and restore:** `test_backups.py` (all), `test_recovery.py` (from the desktop app), `test_audit_p1_backend.py` (4), `test_r8.py` (2), `test_audit_p0.py` (1), `test_r15_realcard_rules.py` (1), `test_r7.py` (1), `test_r9.py` (1)
-- **Phone mode:** `test_identity.py` (4), `test_queue_server.py` (1: try again), `test_r6_features.py` (4), `test_r9.py` (2), `test_audit_p1_backend.py` (1), `test_r13.py` (1), `test_r15ui.py` (1), `test_r16.py` (1), `test_r18.py` (1), `test_r6.py` (1)
+- **Phone mode:** `test_phone_pairing.py` (how long a code works, new codes), `test_identity.py` (4), `test_queue_server.py` (1: try again), `test_r6_features.py` (4), `test_r9.py` (2), `test_audit_p1_backend.py` (1), `test_r13.py` (1), `test_r15ui.py` (1), `test_r16.py` (1), `test_r18.py` (1), `test_r6.py` (1)
 - **Admin settings, users, audit log:** `test_identity.py` (who owns what, command-line reset and list), `test_audit_p1_backend.py` (3), `test_r15ui.py` (2), `test_audit_p0.py` (1), `test_demo.py` (1), `test_dm1.py` (1), `test_r16.py` (1), `test_r17.py` (1), `test_r22.py` (1)
 - **Public demo:** `test_identity.py` (2), `test_audit_p1_backend.py` (2), `test_demo.py` (2), `test_desktop_v021.py` (1)
 - **Desktop app, launcher, packaging, CI:** `test_recovery.py` (the window "Backups and passwords", also `tests/e2e/test_recovery_window.py`; the daily version check), `test_audit_p1_backend.py` (4), `test_packaging_files.py` (4), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
@@ -45,6 +45,7 @@ Install the test tools once: `pip install -r requirements.lock.txt -r requiremen
   test cards: `tests/unit/test_reading_score.py` (13), `test_accuracy_bench.py` (4), `test_extract_eval_set.py` (7).
 - **Browser end-to-end (Playwright, Chromium):** `python -m playwright install chromium` once, then
   `python -m pytest -q tests/e2e` (~1 min; needs Tesseract). Starts the real app on a free port with a temp data folder:
-  first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors.
+  first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors. `test_while_working.py`: the pages on a slow or failing
+  network (reload and update during an upload, leaving a card during Approve, lost and late answers, a phone's code ending).
 - **Accessibility:** `tests/e2e/test_accessibility.py`: axe-core (WCAG 2.2 A and AA) on the main screens in the light and the
   dark theme, and keyboard, focus, field errors and sizes; the colours of the theme as pairs: `test_v04_screens.py`

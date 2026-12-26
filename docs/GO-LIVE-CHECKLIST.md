@@ -19,7 +19,7 @@ Do these steps, in order, before the first real event. Tick each one off and not
 ## 3. Computer, network and backups
 - [ ] The scanner normally answers only on the computer it runs on. Leave it that way: don't set `GAC_HOST` unless the whole scanner really must be reachable from the network.
 - [ ] Do you start it from the source code (`start.bat` or `start.command`)? Then the start window must say **Listening on this computer only**. If it says that the whole scanner is reachable from the network, remove the setting `GAC_HOST` and start the scanner again.
-- [ ] Phones use **Scan cards → More → Scan with phone**. This opens only the phone's upload page, for 15 minutes at a time. If you don't want it, switch it off: **Admin → Settings → Allow "Scan with phone"**.
+- [ ] Phones use **Scan cards → More → Scan with phone**. This opens only the phone's upload page, until 15 minutes after the last photo (4 hours at most). If you don't want it, switch it off: **Admin → Settings → Allow "Scan with phone"**.
 - [ ] Put the backups on another disk, such as a USB drive or network share: set `GAC_BACKUP_DIR` to that folder. **Admin → Settings** warns while they are on the same computer. Without it they are in a folder next to the data folder (desktop app), in the `gac-backups` volume (Docker) or in `backups/` (source install).
 - [ ] Know the way back: **File → Backups and passwords** in the Windows or Mac app lists the backups and puts one back. The admin Help (section 2, **More: backups**) has the steps for Docker and the source code.
 - [ ] Decide on the update check: **Admin → Settings → Advanced → Check for new versions once a day**. It only looks; it never installs anything. **Admin → Settings** says when there is a new version.

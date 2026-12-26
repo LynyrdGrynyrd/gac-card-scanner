@@ -332,7 +332,7 @@ def test_marks_stay_with_the_card_they_belong_to(page):
         for route in held:
             route.continue_()
         page.unroute_all(behavior="wait")
-        expect(page.locator("#toast")).to_contain_text("you moved from card")
+        expect(page.locator("#toast")).to_contain_text("was not approved")
         page.wait_for_load_state("networkidle")
         assert page.locator("#fields [aria-invalid]").count() == 0
         expect(page.locator("#rErr")).to_be_hidden()

@@ -4,13 +4,14 @@ How it works
 - The desktop app itself keeps listening on 127.0.0.1 only. When a signed-in user clicks "Scan with phone", a SECOND,
   minimal web server is started on this computer's LAN address (PHONE_PORT, default 8766). It serves ONLY the phone page
   and one upload endpoint: no review queue, no exports, no admin, no card data can be read through it.
-- The QR code carries http://<lan-ip>:8766/m?t=<pairing token>. The token is random (128 bit), expires after
-  PHONE_TOKEN_MINUTES (default 15), and only allows uploading photos into the desktop's job queue, attributed to the
-  user who showed the QR code. On first open the token moves into an HttpOnly SameSite=Strict cookie and is removed
-  from the address bar.
+- The QR code carries http://<lan-ip>:8766/m?t=<pairing token>. The token is random (128 bit), expires PHONE_TOKEN_MINUTES
+  (default 15) after the last photo that arrived, at the latest PHONE_MAX_MINUTES (default 240) after it was shown, and only
+  allows uploading photos into the desktop's job queue, attributed to the user who showed the QR code. On first open the
+  token moves into an HttpOnly SameSite=Strict cookie and is removed from the address bar.
 - Uploads need the double-submit CSRF header + a same-origin Origin header, are rate limited per token and per IP, and
   go through the same image checks and duplicate check as desktop uploads.
-- When the last token expires or is stopped (or the admin turns phone mode off), the LAN server is shut down again.
+- When the last token is stopped (or the admin turns phone mode off), the LAN server is shut down again. When it expires, the
+  server goes on for GRACE seconds: it takes no photo, and tells the phone to scan a new code.
 - HTTPS is not available on the LAN, so browsers treat the page as insecure: live camera preview (getUserMedia) and the
   service worker are unavailable there. The page then uses <input type=file capture=environment>, which opens the
   phone's camera app over plain http on iOS Safari and Android Chrome. See docs/PHONE-MODE.md.
@@ -24,7 +25,9 @@ from . import auth
 from .jsonio import CleanText
 
 PORT = int(os.getenv("PHONE_PORT", "8766"))
-TTL = int(os.getenv("PHONE_TOKEN_MINUTES", "15")) * 60
+TTL = int(os.getenv("PHONE_TOKEN_MINUTES", "15")) * 60  # with no photo; each one that arrives starts it again
+MAX_TTL = max(TTL, int(os.getenv("PHONE_MAX_MINUTES", "240")) * 60)  # 2026-12: and then the code ends all the same
+GRACE = 5 * 60  # the listener answers this long after a code expired, or the phone gets the browser's own error page
 MAX_UPLOADS = int(os.getenv("PHONE_MAX_UPLOADS", "300"))  # per pairing
 RATE_PER_MIN = int(os.getenv("PHONE_RATE_PER_MIN", "20"))  # uploads per token per minute
 BAD_PER_MIN = 10  # wrong/expired token attempts per IP per minute
@@ -36,7 +39,7 @@ CSRF_HEADER = "x-csrf-token"
 TOKENS: dict = {}  # token -> {user, initials, display, expires, batch, batch_label, uploads, times[]}
 _BAD: dict = {}  # ip -> [timestamps]
 _LOCK = threading.Lock()
-_SRV = {"server": None, "thread": None, "host": None}
+_SRV = {"server": None, "thread": None, "host": None, "ended": 0}  # ended: when the last code expired by itself
 
 
 def allowed():
@@ -135,8 +138,8 @@ def _purge():
     now = time.time()
     with _LOCK:
         for t in [t for t, v in TOKENS.items() if v["expires"] < now]:
-            TOKENS.pop(t, None)
-        alive = bool(TOKENS)
+            _SRV["ended"] = max(_SRV["ended"], TOKENS.pop(t)["expires"])
+        alive = bool(TOKENS) or now - _SRV["ended"] < GRACE
     if not alive or not allowed():
         stop_server()
 
@@ -211,7 +214,7 @@ def stop_server():
         srv = _SRV.get("server")
         if srv:
             srv.should_exit = True
-        _SRV.update(server=None, thread=None, host=None)
+        _SRV.update(server=None, thread=None, host=None, ended=0)
 
 
 def running():
@@ -257,11 +260,13 @@ def phone_start(request: Request, body: dict = Body(default={})):
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
             TOKENS.pop(t)  # one live pairing per user
         label = ui.unique_batch_label(label, batch, [v["batch_label"] for v in TOKENS.values()])
+        now = time.time()
         TOKENS[tok] = {
             "user": u["id"],
             "initials": u["initials"],
             "display": u["display"],
-            "expires": time.time() + TTL,
+            "expires": now + TTL,
+            "limit": now + MAX_TTL,
             "batch": batch,
             "batch_label": label,
             "uploads": 0,
@@ -278,7 +283,9 @@ def phone_start(request: Request, body: dict = Body(default={})):
     ui.claim_batch(batch, u)
     url = f"http://{host}:{PORT}/m?t={tok}"
     auth.alog(
-        u["username"], f"phone mode: pairing QR shown (LAN {host}:{PORT}, {TTL // 60} min)", auth._client(request)
+        u["username"],
+        f"phone mode: pairing QR shown (LAN {host}:{PORT}, {TTL // 60} min after the last photo, {MAX_TTL // 60} at most)",
+        auth._client(request),
     )
     v = TOKENS[tok]
     return {
@@ -317,6 +324,7 @@ def phone_stop(request: Request):
     with _LOCK:
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
             TOKENS.pop(t)
+    _SRV["ended"] = 0
     _purge()
     return {"ok": True, "listening": running()}
 
@@ -497,7 +505,11 @@ def _upload_refused(request):
 
 @phone_app.post("/m/api/upload")
 async def p_upload(
-    request: Request, image: UploadFile = File(...), back: UploadFile | None = File(None), batch_label: str = Form("")
+    request: Request,
+    response: Response,
+    image: UploadFile = File(...),
+    back: UploadFile | None = File(None),
+    batch_label: str = Form(""),
 ):
     from starlette.concurrency import run_in_threadpool
 
@@ -558,6 +570,10 @@ async def p_upload(
     with _LOCK:
         v["uploads"] += 1
         v["jobs"].extend(ids)
+        # 2026-12: the code ended 15 minutes after it was shown, in the middle of a stack of cards
+        if any(x is v for x in TOKENS.values()):  # not when it was stopped while this photo was on its way
+            v["expires"] = max(v["expires"], min(time.time() + TTL, v.get("limit", 0)))
+            _set(response, tok, v)
     return {
         "ok": True,
         "job": r["job"],
@@ -565,6 +581,7 @@ async def p_upload(
         "cards": len(ids),
         "ahead": r.get("ahead", 0),
         "uploads": v["uploads"],
+        "expires": v["expires"],
         **({"pdf": True, "pages": r.get("pages")} if r.get("pdf") else {}),
         **({"back_skipped": True} if r.get("back_skipped") else {}),
     }
