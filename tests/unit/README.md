@@ -41,7 +41,7 @@ Install the test tools once: `pip install -r requirements.lock.txt -r requiremen
   in-process, signed in as an admin with the CSRF header; any 5xx fails. The few excluded operations and why are listed
   at the top of `tests/api/test_fuzz_api.py`; every 500 it found has a plain test in `tests/unit/test_fuzz_regressions.py`.
 - **Reading score:** the three accuracy gates of CI (`bench/README.md`). The scoring itself, its limits and the Chamber's own
-  test cards: `tests/unit/test_reading_score.py` (10), `test_accuracy_bench.py` (4), `test_extract_eval_set.py` (7).
+  test cards: `tests/unit/test_reading_score.py` (13), `test_accuracy_bench.py` (4), `test_extract_eval_set.py` (7).
 - **Browser end-to-end (Playwright, Chromium):** `python -m playwright install chromium` once, then
   `python -m pytest -q tests/e2e` (~1 min; needs Tesseract). Starts the real app on a free port with a temp data folder:
   first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors.

@@ -80,7 +80,7 @@ def main(argv=None):
         os.remove(details)  # the last run's list may name a card that is deleted now
     known = {name for c in found.values() for name, _ in c}
     if gone := drop_deleted(known):
-        print(f"Removed {gone} copies of cards that are no longer in the app.")
+        print(f"Removed {gone} copies of cards that are not in the scanner data found on this computer.")
     if folder is None:
         ap.error(f'no batch named "{a.batch}" in the scanner\'s data (--batch chooses another one)')
     batch = {name: label for name, label in found[folder] if same(label)}
