@@ -45,7 +45,7 @@ This guide covers what the data team does day to day. For first-time installatio
 
 ## 3. The review queue
 - Tabs: **Pending / Approved / Rejected / All** (with counts).
-- Filters: **Batch**, **Needs attention**, **Duplicates**, **Needs admin**, **Not exported**, and a search box (name, company, email, or **#12** for card 12).
+- Filters: **Batch**, **Needs attention**, **Duplicates**, **Needs admin**, **Not in an MC Trade file yet** (a CSV download does not count), and a search box. It finds a card by anything on it: name, company, job title, any email, phone number or note. Type the words in any order, with or without accents, or **#12** for card 12. Under **All batches** (admins) it searches every batch.
 - The **Needs a look** column lists the reasons in words, for example *Name is required* or *May already be in MC Trade*.
 - Your filters stay when you refresh the page.
 - **Approve or reject several cards:** tick them, then **Approve selected** or **Reject selected**. Before anything changes, the scanner lists the cards that can't be approved yet. Those are skipped and stay pending. It also says how many cards have something to check. **Approve the other …** approves the rest and leaves those pending, so you can open them one by one. If you approve them all, the export counts them as **to check**. Open such a card to see the marked fields. To clear it, correct a field and **Save**, or click **Move back to pending** and approve the card again. **Save** without a change does not clear it.

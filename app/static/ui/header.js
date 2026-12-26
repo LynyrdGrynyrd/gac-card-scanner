@@ -32,6 +32,7 @@ async function loadMe() {
   $("#navAdmin").hidden = S.ME.role !== "admin";
   $("#archiveAll").hidden = S.ME.role !== "admin";
   $("#archiveBatch").hidden = S.ME.role !== "admin";
+  $("#fArchL").hidden = S.ME.role !== "admin"; // a reviewer's list of batches has no archived ones to choose
   if (S.ME.role !== "admin")
     $$("#exStatus option[value=all], #exStatus option[value=pending], #exStatus option[value=rejected]").forEach(o =>
       o.remove(),
@@ -265,7 +266,7 @@ async function refreshCounts() {
     const na = $("#naBadge");
     if (na) {
       na.hidden = !c.needs_admin;
-      na.textContent = `${c.needs_admin || 0} ${c.needs_admin === 1 ? "needs" : "need"} admin`;
+      na.firstElementChild.textContent = `${c.needs_admin || 0} ${c.needs_admin === 1 ? "needs" : "need"} admin`;
     } // v0.4.6 #3 (admins only)
     if ($("#v-queue").hidden) $$("#statusTabs button span").forEach(x => (x.textContent = ""));
     return c;

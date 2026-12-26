@@ -304,6 +304,17 @@
 - The README gives the accuracy figures in one place and says plainly how often the scanner is wrong: on sharp photos of printed cards it got 73% of the fields right without the AI, and only one photo in five completely right. Every card needs a look.
 - `start-ai-checker.command` no longer offers the older AI model Qwen2.5-VL-3B (`GAC_VLM=qwen25-3b`): its licence forbids commercial use. It starts the model the app downloads, Qwen3-VL-4B.
 
+### Finding a card in the review queue
+- **Search finds a card by anything on it**: name, company, job title, any of its emails, phone number, website, address, note or file name. Type the words in any order, with or without accents ("muller jurgen" finds Jürgen Müller). A phone number can be typed with or without spaces, dashes, country code or extension. **#12** still finds card 12.
+- **Under "All batches", search and "Needs admin" now look at every card.** Before, they looked only at the first 200 and said "No cards match", as if the person had never been scanned.
+- An empty list now says what was looked at, for example "No match in the first 200 of 640 cards. Load more to look further."
+- The "needs admin" badge at the top is now a link to exactly those cards.
+- The filter "Not exported" is now **"Not in an MC Trade file yet"** and agrees with the Export page. A CSV download no longer counts as exported there, and a card changed after its MC Trade file is shown again.
+- Clicking "Review queue" a second time while its cards are loading no longer leaves an empty list.
+- Reviewers no longer see "Show archived". It could not show them anything; an admin can bring a batch back.
+- When Undo keeps a change somebody made later, the message names the field ("Job title") instead of an internal name, and says nothing when there is nothing to tell.
+- What you type in a search is no longer written to the server log.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
