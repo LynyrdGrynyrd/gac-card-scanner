@@ -1,18 +1,27 @@
 """Audit 2026-10 (CI / release, Docker, Space): static checks on the build and packaging files, so the fixes can't
 quietly regress (unpinned actions, write permissions everywhere, a partial lock, unverified downloads, ...)."""
+
 import os, re
 import pytest
 from app import ai_helper as AH
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-def read(*p): return open(os.path.join(ROOT, *p), encoding="utf-8").read()
-def code(text, comment=("#",)):   # the lines that do something (comments dropped)
+
+
+def read(*p):
+    return open(os.path.join(ROOT, *p), encoding="utf-8").read()
+
+
+def code(text, comment=("#",)):  # the lines that do something (comments dropped)
     return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(comment))
+
+
 def lock_pins():
     pins = {}
     for line in read("requirements.lock.txt").splitlines():
         line = line.split("#", 1)[0].strip()
-        if not line: continue
+        if not line:
+            continue
         m = re.fullmatch(r"([A-Za-z0-9_.\-]+)==([^\s;]+)\s*(;.*)?", line)
         assert m, f"not an exact pin: {line!r}"
         pins[re.sub(r"[-_.]+", "-", m.group(1)).lower()] = m.group(2)
@@ -26,18 +35,24 @@ def test_lock_is_a_full_pin_set_without_the_headless_opencv():
     # every direct requirement is pinned ...
     for line in read("requirements.txt").splitlines():
         name = re.split(r"[<>=!~;\s#]", line.strip(), maxsplit=1)[0]
-        if name: assert re.sub(r"[-_.]+", "-", name).lower() in pins, name
+        if name:
+            assert re.sub(r"[-_.]+", "-", name).lower() in pins, name
     # ... and so is every dependency of every pinned package (for this platform), as installed here
     from importlib import metadata
     from packaging.requirements import Requirement
+
     missing = []
     for name in pins:
-        try: dist = metadata.distribution(name)
-        except metadata.PackageNotFoundError: continue
+        try:
+            dist = metadata.distribution(name)
+        except metadata.PackageNotFoundError:
+            continue
         for r in dist.requires or []:
             req = Requirement(r)
-            if req.marker and not req.marker.evaluate({"extra": ""}): continue
-            if re.sub(r"[-_.]+", "-", req.name).lower() not in pins: missing.append(f"{name} -> {req.name}")
+            if req.marker and not req.marker.evaluate({"extra": ""}):
+                continue
+            if re.sub(r"[-_.]+", "-", req.name).lower() not in pins:
+                missing.append(f"{name} -> {req.name}")
     assert not missing, missing
 
 
@@ -51,7 +66,8 @@ def test_actions_pinned_by_sha_and_checkout_without_credentials(name):
     text, wf = _workflow(name)
     uses = re.findall(r"uses:\s*([^\s#]+)", text)
     assert uses
-    for u in uses: assert re.fullmatch(r"[\w.\-]+/[\w.\-/]+@[0-9a-f]{40}", u), f"not pinned to a commit SHA: {u}"
+    for u in uses:
+        assert re.fullmatch(r"[\w.\-]+/[\w.\-/]+@[0-9a-f]{40}", u), f"not pinned to a commit SHA: {u}"
     for job in wf["jobs"].values():
         for st in job.get("steps", []):
             if str(st.get("uses", "")).startswith("actions/checkout@"):
@@ -65,7 +81,8 @@ def test_release_permissions_version_check_and_pins():
     assert writers == {"release"}
     assert wf["jobs"]["provenance"]["permissions"] == {"contents": "read", "id-token": "write", "attestations": "write"}
     assert "VERSION" in str(wf["jobs"]["check"]) and "--notes-file" in text
-    for k in ("PYINSTALLER_VERSION", "PYWEBVIEW_VERSION"): assert re.fullmatch(r"\d+(\.\d+)+", wf["env"][k])
+    for k in ("PYINSTALLER_VERSION", "PYWEBVIEW_VERSION"):
+        assert re.fullmatch(r"\d+(\.\d+)+", wf["env"][k])
     assert re.fullmatch(r"[0-9a-f]{64}", wf["env"]["WEBVIEW2_SHA256"]) and "Get-FileHash" in text
     assert "sign.ps1" in text and "sign_notarize.sh" in text
 
@@ -77,19 +94,29 @@ def test_release_waits_for_green_ci():
     chk = wf["jobs"]["check"]
     assert chk["permissions"] == {"contents": "read", "actions": "read"}
     gate = next(st for st in chk["steps"] if st.get("name") == "CI is green for the tagged commit")
-    assert gate["if"] == "github.ref_type == 'tag'" and "workflows/ci.yml/runs?head_sha=$GITHUB_SHA" in gate["run"] and '= success' in gate["run"]
-    for name in ("windows", "macos"): assert wf["jobs"][name]["needs"] == "check"
+    assert (
+        gate["if"] == "github.ref_type == 'tag'"
+        and "workflows/ci.yml/runs?head_sha=$GITHUB_SHA" in gate["run"]
+        and "= success" in gate["run"]
+    )
+    for name in ("windows", "macos"):
+        assert wf["jobs"][name]["needs"] == "check"
 
 
 def test_docker_images_use_the_lock_and_ship_what_the_app_reads():
     for df in ("Dockerfile", "Dockerfile.space"):
         t = code(read(df))
-        assert "pip install -r requirements.lock.txt" in t and "requirements.txt" not in t.replace("requirements.lock.txt", "")
+        assert "pip install -r requirements.lock.txt" in t and "requirements.txt" not in t.replace(
+            "requirements.lock.txt", ""
+        )
         assert re.search(r"^COPY .*VERSION", t, re.M) and re.search(r"^COPY .*mctrade-dryrun", t, re.M), df
         assert re.search(r"^FROM python:3\.12-slim@sha256:[0-9a-f]{64}$", t, re.M), df
     ign = [l.strip() for l in read(".dockerignore").splitlines() if l.strip() and not l.startswith("#")]
-    assert "tests" not in ign and "!tests/synth2" in ign and "!tests/synth2_gt.json" in ign   # Dockerfile.space COPYs them
-    for p in ("VERSION", "mctrade-dryrun", "app", "requirements.lock.txt"): assert p not in ign
+    assert (
+        "tests" not in ign and "!tests/synth2" in ign and "!tests/synth2_gt.json" in ign
+    )  # Dockerfile.space COPYs them
+    for p in ("VERSION", "mctrade-dryrun", "app", "requirements.lock.txt"):
+        assert p not in ign
 
 
 def test_space_downloads_are_pinned_and_verified_like_the_desktop_helper():
@@ -97,7 +124,8 @@ def test_space_downloads_are_pinned_and_verified_like_the_desktop_helper():
     assert f"ARG LLAMA_TAG={AH.LLAMA_BUILD}" in df and "sha256sum -c" in df
     assert re.search(r"^ARG LLAMA_SHA256=[0-9a-f]{64}$", df, re.M)
     assert AH.HF_REVISION in sh and "resolve/main" not in sh and "resolve/main" not in AH._HF
-    for name, sha, _size in (AH.MODEL, AH.MMPROJ): assert name in sh and sha in sh
+    for name, sha, _size in (AH.MODEL, AH.MMPROJ):
+        assert name in sh and sha in sh
     assert "--api-key-file" in sh and "--no-slots" in sh and "--cache-ram 0" in sh
 
 
@@ -107,9 +135,10 @@ def test_installer_and_signing_scripts():
     assert "/IM llama-server.exe" not in iss and "ai-helper" in iss
     sn = read("packaging", "macos", "sign_notarize.sh")
     for line in sn.splitlines():
-        if "codesign" in line and "--sign" in line: assert "|| true" not in line and "2>/dev/null" not in line, line
+        if "codesign" in line and "--sign" in line:
+            assert "|| true" not in line and "2>/dev/null" not in line, line
     for f in ("start-ai-checker.command",):
-        assert '[ -n "$SRV" ]' in read(f)   # no 'exec "./"' when no llama-server was found
+        assert '[ -n "$SRV" ]' in read(f)  # no 'exec "./"' when no llama-server was found
     assert 'if not exist "%SRV%"' in read("start-ai-checker.bat")
 
 
@@ -117,4 +146,7 @@ def test_dependabot_does_not_propose_python_image_upgrades():
     """2026-11: the images stay on the Python the lock is compiled for (the FROM check above), so a Dependabot PR that bumps
     the image tag can only fail this suite. Digest updates of the same tag still come."""
     docker = read(".github", "dependabot.yml").split("package-ecosystem: docker", 1)[1]
-    assert re.search(r'ignore:\n(?:\s*#.*\n)*\s*- dependency-name: python\n\s*update-types: \["version-update:semver-major", "version-update:semver-minor"\]', docker)
+    assert re.search(
+        r'ignore:\n(?:\s*#.*\n)*\s*- dependency-name: python\n\s*update-types: \["version-update:semver-major", "version-update:semver-minor"\]',
+        docker,
+    )

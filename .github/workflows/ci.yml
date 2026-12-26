@@ -116,6 +116,8 @@ jobs:
           --config "lint.flake8-bugbear.extend-immutable-calls=['fastapi.Body','fastapi.File','fastapi.Form']"
           --config "lint.per-file-ignores={'app/vlm.py'=['B008']}"
           app tests
+      - name: ruff format
+        run: ruff format --check .
 
   pip-audit:
     runs-on: ubuntu-latest

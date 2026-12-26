@@ -22,6 +22,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Public demo:** `test_audit_p1_backend.py` (2), `test_demo.py` (1), `test_desktop_v021.py` (1)
 - **Desktop app, launcher, packaging, CI:** `test_audit_p1_backend.py` (4), `test_packaging_files.py` (4), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
 - **Frontend static checks:** `test_desktop_v021.py` (3), `test_frontend_static.py` (2), `test_r8.py` (1)
+- **Untangled knots (one test per knot, see docs/knots.md):** `test_knots.py`
 
 ## Other test layers
 

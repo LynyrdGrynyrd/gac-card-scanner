@@ -1,4 +1,5 @@
 """Regressions for the hybrid reader, checked at OCR output and pipeline entry points."""
+
 import subprocess
 from types import SimpleNamespace
 
@@ -8,11 +9,18 @@ from PIL import Image
 from app import email_evidence, ocr, pipeline, qr
 
 
-@pytest.mark.parametrize(("first", "last", "expected"), [
-    ("", "", ("Maria", "Delgado")), ("Maria", "", ("Maria", "Delgado")),
-    ("Kara", "", ("Kara", "")), ("", "Smith", ("", "Smith"))])
+@pytest.mark.parametrize(
+    ("first", "last", "expected"),
+    [
+        ("", "", ("Maria", "Delgado")),
+        ("Maria", "", ("Maria", "Delgado")),
+        ("Kara", "", ("Kara", "")),
+        ("", "Smith", ("", "Smith")),
+    ],
+)
 def test_cropped_name_parts_stay_together(monkeypatch, first, last, expected):
     from app import parser
+
     full = parser.parse("Example Corp")
     crop = dict(full, first_name="Maria", last_name="Delgado")
     full.update(first_name=first, last_name=last)
@@ -29,7 +37,9 @@ def test_batch_keeps_empty_pages_and_falls_back_on_mismatch(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=b"one\n\x0c\x0cthree\n"))
     assert ocr._read_batch(pages) == ["one", "", "three"]
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=b"one\x0cthree"))
-    monkeypatch.setattr(ocr.pytesseract, "image_to_string", lambda im, config: str(next(i for i, p in enumerate(pages) if p is im)))
+    monkeypatch.setattr(
+        ocr.pytesseract, "image_to_string", lambda im, config: str(next(i for i, p in enumerate(pages) if p is im))
+    )
     assert ocr._read_batch(pages) == ["0", "1", "2"]
 
 
@@ -59,10 +69,23 @@ def test_second_email_requires_separate_printed_address_and_domain():
 
 
 def test_disputed_readings_never_replace_vcard(monkeypatch):
-    monkeypatch.setattr(ocr, "run_ocr", lambda data, engine: {
-        "engine": "test", "text": "Maria Delgado\nmaria@example.org",
-        "lines": [{"text": "maria@example.org", "rel_h": 1, "top": 0.5, "col": 0,
-                   "readings": ["maria@example.org", "maria@example.com"]}]})
+    monkeypatch.setattr(
+        ocr,
+        "run_ocr",
+        lambda data, engine: {
+            "engine": "test",
+            "text": "Maria Delgado\nmaria@example.org",
+            "lines": [
+                {
+                    "text": "maria@example.org",
+                    "rel_h": 1,
+                    "top": 0.5,
+                    "col": 0,
+                    "readings": ["maria@example.org", "maria@example.com"],
+                }
+            ],
+        },
+    )
     monkeypatch.setattr(qr, "decode", lambda data: ["BEGIN:VCARD\nFN:Maria Delgado\nEMAIL:qr@example.net\nEND:VCARD"])
     f = pipeline.scan(b"test", use_vlm=False)["fields"]
     assert f["emails"] == ["qr@example.net"] and "email_evidence" not in f
@@ -70,6 +93,7 @@ def test_disputed_readings_never_replace_vcard(monkeypatch):
 
 def test_complete_gate_counts_unknown_names(tmp_path, monkeypatch):
     from bench import eval_bench
+
     gt = tmp_path / "gt.json"
     gt.write_text("{}")
     assert eval_bench.main([str(gt), str(tmp_path), "--only", "missing.jpg", "--require-complete"]) != 0

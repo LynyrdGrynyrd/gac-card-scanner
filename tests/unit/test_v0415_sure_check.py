@@ -2,22 +2,44 @@
 On 441 benchmark cards the AI filled a department on cards that have none (all marked sure), invented a person on
 company-only cards, and ran directions or a phone number into the address. Values never change; only the confidence
 drops below the "Check" line. All examples are made up."""
+
 import copy
 import pytest
 from app import surecheck as S, pipeline, ocr, qr
 
 
 def _f(**kw):
-    f = {"first_name": "Dana", "last_name": "Whitlock", "title": "Program Manager", "company": "Northfield Polymers Inc.",
-         "department": "", "emails": ["dwhitlock@northfieldpolymers.example"], "website": "northfieldpolymers.example",
-         "address": "120 Market St., Akron, OH 44308", "phones": [{"type": "work", "number": "(330) 555-0142", "valid": True}],
-         "confidence": {"name": 0.95, "title": 0.8, "company": 0.95, "department": 0.8, "address": 0.85,
-                        "emails": 0.95, "website": 0.95, "phones": 0.95},
-         "needs_review": [], "vlm_fields": {}}
-    f.update(kw); return f
+    f = {
+        "first_name": "Dana",
+        "last_name": "Whitlock",
+        "title": "Program Manager",
+        "company": "Northfield Polymers Inc.",
+        "department": "",
+        "emails": ["dwhitlock@northfieldpolymers.example"],
+        "website": "northfieldpolymers.example",
+        "address": "120 Market St., Akron, OH 44308",
+        "phones": [{"type": "work", "number": "(330) 555-0142", "valid": True}],
+        "confidence": {
+            "name": 0.95,
+            "title": 0.8,
+            "company": 0.95,
+            "department": 0.8,
+            "address": 0.85,
+            "emails": 0.95,
+            "website": 0.95,
+            "phones": 0.95,
+        },
+        "needs_review": [],
+        "vlm_fields": {},
+    }
+    f.update(kw)
+    return f
 
-TEXT = "Dana Whitlock\nProgram Manager\nPolymer Engineering\nNorthfield Polymers Inc.\n120 Market St., Akron, OH 44308\n" \
-       "(330) 555-0142\ndwhitlock@northfieldpolymers.example\nnorthfieldpolymers.example"
+
+TEXT = (
+    "Dana Whitlock\nProgram Manager\nPolymer Engineering\nNorthfield Polymers Inc.\n120 Market St., Akron, OH 44308\n"
+    "(330) 555-0142\ndwhitlock@northfieldpolymers.example\nnorthfieldpolymers.example"
+)
 
 
 def run(f, text=TEXT):
@@ -49,12 +71,24 @@ def test_department_that_starts_with_a_role_is_check():
 def test_trade_card_tagline_is_not_a_department():
     # an old trade card: no email, no website; the AI calls the trade line a department
     text = "J. Kestrel\nKESTREL & SONS\nFine Olive Oil and Groceries\n14 Water St., Marietta, O."
-    f = _f(first_name="J.", last_name="Kestrel", company="Kestrel & Sons", emails=[], website="", phones=[],
-           department="Fine Olive Oil and Groceries", address="14 Water St., Marietta, O.", vlm_fields={"department": "vlm"})
+    f = _f(
+        first_name="J.",
+        last_name="Kestrel",
+        company="Kestrel & Sons",
+        emails=[],
+        website="",
+        phones=[],
+        department="Fine Olive Oil and Groceries",
+        address="14 Water St., Marietta, O.",
+        vlm_fields={"department": "vlm"},
+    )
     assert run(f, text)["confidence"]["department"] == 0.5
     # a real department word keeps it sure even on such a card
     f2 = dict(f, department="Data Processing Division")
-    assert run(f2, text.replace("Fine Olive Oil and Groceries", "Data Processing Division"))["confidence"]["department"] == 0.8
+    assert (
+        run(f2, text.replace("Fine Olive Oil and Groceries", "Data Processing Division"))["confidence"]["department"]
+        == 0.8
+    )
 
 
 # ---- name
@@ -69,8 +103,13 @@ def test_name_only_in_the_email_is_check():
 
 
 def test_name_that_is_not_a_person_is_check():
-    for fn, ln, line in (("RU", "Nks", "RU NKS"), ("IN", "City", "IN THE CITY"), ("Roger", "S.greene", "ROGER S.GREENE, PRESIDENT")):
-        f = _f(first_name=fn, last_name=ln); text = TEXT + "\n" + line
+    for fn, ln, line in (
+        ("RU", "Nks", "RU NKS"),
+        ("IN", "City", "IN THE CITY"),
+        ("Roger", "S.greene", "ROGER S.GREENE, PRESIDENT"),
+    ):
+        f = _f(first_name=fn, last_name=ln)
+        text = TEXT + "\n" + line
         out = run(f, text)
         assert out["confidence"]["name"] == 0.5 and "name" in out["needs_review"], (fn, ln)
 
@@ -87,18 +126,26 @@ def test_name_line_that_is_a_company_or_two_people_is_check():
 
 # ---- address
 def test_clean_addresses_stay_sure():
-    for a in ("120 Market St., Akron, OH 44308", "233 S. Thomas Road, P.O. Box 441, Tallmadge, OH 44278",
-              "1580 Tallmadge Blvd, Suite 713\nCleveland, OH 44179", "3-1-1, Ogawahigashi-cho, Kodaira-shi, Tokyo 187-8531, Japan"):
+    for a in (
+        "120 Market St., Akron, OH 44308",
+        "233 S. Thomas Road, P.O. Box 441, Tallmadge, OH 44278",
+        "1580 Tallmadge Blvd, Suite 713\nCleveland, OH 44179",
+        "3-1-1, Ogawahigashi-cho, Kodaira-shi, Tokyo 187-8531, Japan",
+    ):
         assert run(_f(address=a))["confidence"]["address"] == 0.85, a
 
 
 def test_address_with_extra_text_is_check():
-    for a in ("225 Aurora, MAin 4-6789, Seattle, Wash.", "4th and Pike, Seattle, SENECA 0270",
-              "307 Sixth Avenue So., Between Jackson & Main Sts., Seattle, Wash.",
-              "89 Yesler Way, (Cor. First Ave.), Seattle, Wash.", "9 Abbott St., Vancouver, B.C. [near the hotel]",
-              "120 Market St., Akron, OH 44308, 455 Main St., Kent, OH 44240",
-              "P.O. Box 3858, Akron, Ohio 44314-3858, 485 Kenmore Boulevard, Akron, Ohio 44301",
-              "Office: 31-35 Archer Str. Nicosia, Residence: 7 Acropolis Ave."):
+    for a in (
+        "225 Aurora, MAin 4-6789, Seattle, Wash.",
+        "4th and Pike, Seattle, SENECA 0270",
+        "307 Sixth Avenue So., Between Jackson & Main Sts., Seattle, Wash.",
+        "89 Yesler Way, (Cor. First Ave.), Seattle, Wash.",
+        "9 Abbott St., Vancouver, B.C. [near the hotel]",
+        "120 Market St., Akron, OH 44308, 455 Main St., Kent, OH 44240",
+        "P.O. Box 3858, Akron, Ohio 44314-3858, 485 Kenmore Boulevard, Akron, Ohio 44301",
+        "Office: 31-35 Archer Str. Nicosia, Residence: 7 Acropolis Ave.",
+    ):
         out = run(_f(address=a))
         assert out["confidence"]["address"] == 0.5 and out["address"] == a, a
 
@@ -114,7 +161,8 @@ def test_company_checks():
 
 def test_only_lowers_never_raises_or_changes_values():
     f = _f(department="Northeast Ohio Territory", address="225 Aurora, MAin 4-6789, Seattle")
-    f["confidence"]["department"] = 0.4; f["needs_review"] = ["department"]
+    f["confidence"]["department"] = 0.4
+    f["needs_review"] = ["department"]
     out = run(f, "Dana Whitlock\nRegional Sales Manager, Northeast Ohio Territory")
     assert out["confidence"]["department"] == 0.4
     for k in ("first_name", "last_name", "title", "company", "department", "emails", "phones", "website", "address"):
@@ -126,25 +174,40 @@ def test_only_lowers_never_raises_or_changes_values():
 @pytest.fixture
 def scan_with(monkeypatch):
     def go(text, vlm=None, env="1"):
-        monkeypatch.setattr(ocr, "run_ocr", lambda data, engine=None: {"text": text, "engine": "tesseract", "lines": None})
+        monkeypatch.setattr(
+            ocr, "run_ocr", lambda data, engine=None: {"text": text, "engine": "tesseract", "lines": None}
+        )
         monkeypatch.setattr(qr, "decode", lambda data: [])
-        monkeypatch.setenv("CONSISTENCY", "1"); monkeypatch.setenv("REALCARD_POSTFIX", "1"); monkeypatch.setenv("SURE_CHECK", env)
+        monkeypatch.setenv("CONSISTENCY", "1")
+        monkeypatch.setenv("REALCARD_POSTFIX", "1")
+        monkeypatch.setenv("SURE_CHECK", env)
         return pipeline.scan(b"x", use_vlm=False, vlm_result=vlm)["fields"]
+
     return go
 
 
 def test_pipeline_ai_department_from_the_title_line_is_check(scan_with):
-    text = "Dana Whitlock\nRegional Sales Manager, Northeast Ohio Territory\nNorthfield Polymers Inc.\n" \
-           "(330) 555-0142\ndwhitlock@northfieldpolymers.example\nnorthfieldpolymers.example"
-    vlm = {"first_name": "Dana", "last_name": "Whitlock", "title": "Regional Sales Manager",
-           "department": "Northeast Ohio Territory", "company": "Northfield Polymers Inc."}
+    text = (
+        "Dana Whitlock\nRegional Sales Manager, Northeast Ohio Territory\nNorthfield Polymers Inc.\n"
+        "(330) 555-0142\ndwhitlock@northfieldpolymers.example\nnorthfieldpolymers.example"
+    )
+    vlm = {
+        "first_name": "Dana",
+        "last_name": "Whitlock",
+        "title": "Regional Sales Manager",
+        "department": "Northeast Ohio Territory",
+        "company": "Northfield Polymers Inc.",
+    }
     f = scan_with(text, vlm)
     assert f["department"] == "Northeast Ohio Territory"
     assert f["confidence"]["department"] < 0.6 and "department" in f["needs_review"]
     f0 = scan_with(text, vlm, env="0")
-    assert f0["department"] == f["department"] and f0["confidence"]["department"] >= 0.7, "same value; sure with the guard off"
+    assert f0["department"] == f["department"] and f0["confidence"]["department"] >= 0.7, (
+        "same value; sure with the guard off"
+    )
 
 
 def test_pipeline_clean_card_unchanged(scan_with):
-    f1 = scan_with(TEXT); f0 = scan_with(TEXT, env="0")
+    f1 = scan_with(TEXT)
+    f0 = scan_with(TEXT, env="0")
     assert f1["confidence"] == f0["confidence"] and f1["needs_review"] == f0["needs_review"]
