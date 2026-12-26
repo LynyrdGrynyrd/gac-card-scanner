@@ -97,3 +97,13 @@ def test_cards_the_ai_did_not_read_say_so(new_page, server):
     expect(pill).to_be_hidden()
     card("failed", error="The AI check hit a problem.")
     expect(pill).to_be_visible()
+    # an approved card has nothing left to check
+    c = _db(server)
+    c.execute("UPDATE card_meta SET ai_status='unavailable', ai_detail='{}' WHERE card_id=?", (cid,))
+    c.execute("UPDATE cards SET status='approved' WHERE id=?", (cid,))
+    c.commit()
+    c.close()
+    page.goto(f"/ui#review/{cid}")
+    page.reload()
+    expect(page.locator("#rForm.loading")).to_have_count(0)
+    expect(page.locator("#rAI")).to_have_attribute("hidden", "")  # not only under the closed "More"

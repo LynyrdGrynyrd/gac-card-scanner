@@ -809,7 +809,8 @@ function renderAI(d) {
         "<b>AI-checked:</b> no changes needed." +
         ((d.low || []).length ? " Fields marked “Check” still need a look." : ""); // the AI read those differently, or not at all
   } else if (s === "suggested") h = "<b>AI suggestions</b> (nothing changes until you choose):";
-  else if (s === "unavailable") h = "<b>Not read by the AI:</b> it was off when this card was scanned.";
+  else if (s === "unavailable" && d.status === "pending")
+    h = "<b>Not read by the AI:</b> it was off when this card was scanned.";
   else if (s === "skipped")
     h = /skipped at scan/i.test(x.note || "")
       ? "<b>Not read by the AI:</b> skipped at scan."
