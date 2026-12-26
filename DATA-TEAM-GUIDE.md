@@ -135,7 +135,7 @@ If the person was approved or exported before in another batch, **Approve** asks
 | Need a backup | The scanner makes one every night while it runs. QUICKSTART.md says where the files are: copy that folder to another drive now and then. To put one back, choose **File → Backups and passwords** in the Windows or Mac app; the admin Help says how it is done in other installations. |
 
 ## "AI checking…" / "AI-checked"
-- When the AI check is on, a local AI model reads every card a second time, in the background. Nothing leaves this computer. You can keep working and never need to wait for it.
+- When the AI check is on, a local AI model reads every card a second time, in the background. It runs on this computer, unless an admin switched on **cloud reading** (off by default): then the photo of the card and the text read from it are sent to that service. You can keep working and never need to wait for it.
 - **If nobody has worked on the card yet, the AI's reading fills in the form.** The review screen lists what it changed, with the earlier value. Those fields show **Check** until you edit them. To change a value, just edit it.
 - **If you already worked on the card, nothing changes.** Differences appear as suggestions: use the AI's value or keep yours.
 - A card with a QR code is not sent to the AI. A card with a photo of its back only gets suggestions.

@@ -26,7 +26,18 @@ KEEP_S = 30 * 86400  # a backup still holds the photos and the people that were 
 # audit 2026-10 P0-9: never back up the AI helper (~3 GB model), the desktop window's browser profile (holds the session
 # cookie), caches, logs or lock/instance files: only the cards database, photos, stored exports and admin uploads matter.
 # corrections/ (the desktop app keeps it in the data folder) holds extra copies of card photos, only for measuring accuracy
-SKIP_DIRS = {"thumbs", "inbox", "jobs_done", "__pycache__", "ai-helper", "webview", ".ruff_cache", "corrections"}
+# cloud/ holds the API key of cloud reading: an admin enters it again after a restore
+SKIP_DIRS = {
+    "thumbs",
+    "inbox",
+    "jobs_done",
+    "__pycache__",
+    "ai-helper",
+    "webview",
+    ".ruff_cache",
+    "corrections",
+    "cloud",
+}
 STATUS_FILE = "backup-status.json"
 SKIP_FILES = {"app.log", "app.log.1", "instance.json", "restore-request.json", STATUS_FILE}
 OWN = ("gac-backup-", ".cards-")  # backups (being made) themselves, when they are kept inside the data folder

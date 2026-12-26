@@ -11,6 +11,8 @@ It also keeps the **text the scanner read** from the card (before any correction
 ## Where it lives
 Everything stays **on the one office computer that runs the scanner**, in its `data` folder. No card data goes to the internet: no cloud service, no outside AI company, and nothing is sent to MC Trade automatically. When it starts and once a day, the scanner asks GitHub whether there is a newer version (an admin can turn this off). The optional "AI double-check" runs on the same computer.
 
+**The one exception is cloud reading, which is off by default.** An admin can choose **Cloud service** under Admin → Settings → AI check → "Where cards are read"; it needs an API key and a ticked consent box. From then on, the photo of each card and the text read from it are sent to that service, which reads the card for the scanner. Use a key whose project has billing switched on: on Google's free tier, what you send is used to improve Google's products and may be read by reviewers, and Google's terms say not to send personal information there. Your organisation is responsible for having permission to send the cards. The key is kept in the data folder, is never shown again and is not in the backups.
+
 ## Who can see it
 Only Chamber staff with their own scanner login:
 - **Reviewers** scan, check and approve cards, and export approved cards. They see only the cards in their own batches. When a card of theirs looks like one in another batch, they are told that there is one, not whose it is.

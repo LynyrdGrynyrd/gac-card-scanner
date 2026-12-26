@@ -222,6 +222,18 @@
       <label class="chk"><input type="checkbox" id="sAI"> <b>AI check on</b></label>
       <p class="small">Reads every card and fills in the form; fields where it disagrees with the scan show Check. A person still approves each card. Turn off for busy events. <span id="sAIStatus"></span></p>
       <p><button type="button" class="btn small" id="sAISkip">Skip AI check for waiting cards</button> <span class="small">Busy event: the waiting cards go on without it.</span></p>
+      <div id="cloudBox" class="small">
+        <label for="sSrc"><b>Where cards are read</b></label>
+        <select id="sSrc"><option value="local">On this computer</option><option value="cloud">Cloud service</option></select>
+        <div id="cloudFields" hidden>
+          <p class="alert warn" id="cloudNotice"><b>Card photos and the text read from them are sent to this service.</b> Use a key whose project has billing switched on: on Google's free tier, what you send is used to improve Google's products and may be read by reviewers, and Google's terms say not to send personal information there. Your organisation is responsible for having permission to send the cards.</p>
+          <label for="sCBase">Service address</label> <input id="sCBase" size="48" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="sCBaseHint"> <span id="sCBaseHint">The address must not contain your key.</span>
+          <label for="sCModel">Model</label> <input id="sCModel" size="24" maxlength="100" autocomplete="off" spellcheck="false">
+          <label for="sCKey">API key</label> <input id="sCKey" type="password" size="32" maxlength="512" autocomplete="off" spellcheck="false">
+          <span id="sCKeyNote"></span> <button type="button" class="btn small" id="sCKeyClear" hidden>Remove saved key</button>
+          <label class="chk"><input type="checkbox" id="sCConsent"> <span>I have read this notice. Send card photos and the text read from them to this service.</span></label>
+        </div>
+      </div>
       <div id="aiHelper" class="small" hidden>
         <p id="aiHelperMsg"></p>
         <p id="aiHelperWarn" class="alert" hidden></p>

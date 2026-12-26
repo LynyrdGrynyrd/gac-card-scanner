@@ -59,6 +59,12 @@ function fillSettings(st) {
   $("#sUpdChk").checked = st.update_check_enabled === "1";
   $("#sImg").value = st.image_retention_days;
   $("#sExp").value = st.export_retention_days;
+  $("#sSrc").value = st.read_source;
+  $("#sCBase").value = st.cloud_base_url;
+  $("#sCModel").value = st.cloud_model;
+  $("#sCKey").value = "";
+  $("#sCConsent").checked = false;
+  $("#cloudFields").hidden = st.read_source !== "cloud";
   S.setDirty = false;
 }
 async function loadAdmin() {
@@ -126,6 +132,9 @@ async function loadAdmin() {
     const st = await call("/api/admin/settings"),
       pv = await call("/api/admin/retention/preview");
     if (!keep) fillSettings(st);
+    // AICLOUD: the key is never sent back, only whether one is set
+    $("#sCKeyNote").textContent = st.cloud_key_set ? "A key is saved (it is not shown)." : "No key saved.";
+    $("#sCKeyClear").hidden = !st.cloud_key_set;
     call("/api/admin/backup-status")
       .then(b => {
         const w = $("#sBackupWarn");
@@ -286,7 +295,11 @@ async function loadAdmin() {
       .then(a => {
         $("#sAIStatus").innerHTML =
           `<span class="chip ${a.available ? "ok" : "low"}">${esc(aiWord(a))}</span>` +
-          (a.available ? "" : " See Help to start it.");
+          (a.available
+            ? ""
+            : st.read_source === "cloud"
+              ? " Cloud reading needs an address, a model and an API key."
+              : " See Help to start it.");
         if (!((a.queue || {}).waiting || (a.queue || {}).running)) aiHeader(a);
       })
       .catch(notLoaded("#sAIStatus"));
@@ -333,6 +346,17 @@ $("#sAISkip").onclick = e =>
       toast(x.message, 5000);
     }
   }); // round 22
+$("#sSrc").onchange = () => ($("#cloudFields").hidden = $("#sSrc").value !== "cloud");
+$("#sCKeyClear").onclick = e =>
+  busy(e.currentTarget, "Removing…", async () => {
+    try {
+      await post("/api/admin/settings", {cloud_clear_key: true, _seen: ADMV.seen || {}});
+      toast("Saved key removed.");
+      loadAdmin();
+    } catch (x) {
+      toast(x.message, 5000);
+    }
+  });
 $("#sSave").onclick = e =>
   busy(e.currentTarget, "Saving…", async () => {
     try {
@@ -347,9 +371,15 @@ $("#sSave").onclick = e =>
         phone_format: $("#sPh").value,
         phone_mode_allowed: $("#sPhone").checked ? "1" : "0",
         update_check_enabled: $("#sUpdChk").checked ? "1" : "0",
+        read_source: $("#sSrc").value,
+        cloud_base_url: $("#sCBase").value,
+        cloud_model: $("#sCModel").value,
+        cloud_consent: $("#sCConsent").checked,
+        ...($("#sCKey").value ? {cloud_api_key: $("#sCKey").value} : {}),
         _seen: ADMV.seen || {},
       });
-      toast(r._changed && !r._changed.length ? "Nothing changed, so nothing was saved." : "Settings saved.");
+      if (r.cloud_check) toast("Settings saved. Cloud service: " + r.cloud_check.note, 7000);
+      else toast(r._changed && !r._changed.length ? "Nothing changed, so nothing was saved." : "Settings saved.");
       S.setDirty = false;
       loadAdmin();
     } catch (x) {
