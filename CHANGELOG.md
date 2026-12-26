@@ -290,6 +290,14 @@
 - Organizations in the contacts file are no longer taken for people, and contacts marked Inactive are shown as such.
 - The READ-ME lists every update that changes a last name, and no longer promises that MC Trade keeps the member-since date.
 
+### Cards that name no person
+- **A shop's card can now be approved without inventing a person.** Tick **No person on this card (business only)** under the name. The card then needs a company but no name, and you can approve it alone or in bulk. Typing a name takes the tick off.
+- **A business-only card stays in the scanner, the CSV and the contact file, under the company name.** It is not in the MC Trade files, because MC Trade imports people. The Save dialog, the Preview and the READ-ME list it as "Business only: no person to import".
+- **The scanner no longer makes a person of a shop's name.** "Rose Garden" above "Fine Chinese Dining" used to become a contact called Rose Garden. Now it is the company, marked **Check**, and the name stays empty. This also works when the shop's name is printed on two lines.
+- **A name that nothing else on the card backs up now shows "Check"**: no job title the scanner knows, no letters after the name and no email that fits it. The name itself is kept, unless it reads like a shop's name and no other line is clearly the company.
+- When a card has a company but no name, it now says what to do: "No person found. If the card names nobody, tick Business only."
+- Two businesses without a name are no longer taken for the same person.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

@@ -205,6 +205,14 @@ def norm_company(s):
     return "".join(core or w)
 
 
+def business_only(f):
+    """A card that names nobody: a reviewer ticked "Business only", the company is filled in and the name is empty. A name
+    always wins over the tick, whatever wrote it (an edit, the back of the card, a merge)."""
+    f = f or {}
+    has = lambda k: bool((f.get(k) or "").strip())
+    return f.get("no_person") is True and has("company") and not has("first_name") and not has("last_name")
+
+
 def load_existing(path=SAMPLE):
     with open(path, encoding="utf-8", newline="") as fh:
         return list(csv.DictReader(fh))

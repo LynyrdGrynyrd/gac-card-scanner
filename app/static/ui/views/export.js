@@ -536,7 +536,7 @@ async function tileExport(t) {
           (() => {
             const dz = v.decisions || {},
               rv = v.left.filter(x => dz[String(x[0])] === "review"),
-              HW = /^(Edited after export|Already exported)/,
+              HW = /^(Edited after export|Already exported|Business only)/,
               hd = v.left.filter(x => HW.test(x[1] || "")),
               lo = v.left.filter(x => dz[String(x[0])] !== "review" && !HW.test(x[1] || "")); // v0.4.8 #1: the real reason for a held card   // same classification as the export + dry run
             return (

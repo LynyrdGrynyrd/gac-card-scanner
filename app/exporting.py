@@ -4,6 +4,7 @@ import io, os, re, csv, json, time, uuid, hashlib, datetime, threading
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, JSONResponse
 from . import store, export, mctrade_sync, auth, crm_source, textclean
+from .mctrade_sync import business_only
 from . import ui as U
 
 # ---------------------------------------------------------------- exports (reviewer, duplicate guard, history)
@@ -625,11 +626,12 @@ def sent_record(c, metas, idx=None):
 
 
 def _priors(sel, metas, idx=None):
-    """{card id: prior_export()} of the cards that have one. An update of an existing profile is not a new row."""
+    """{card id: prior_export()} of the cards that have one. An update of an existing profile is not a new row, and neither
+    is a card that names nobody."""
     idx = idx if idx is not None else import_index()
     seen, out = {}, {}
     for c in sel:
-        if (metas.get(c["id"]) or {}).get("crm_action") == "update_existing":
+        if (metas.get(c["id"]) or {}).get("crm_action") == "update_existing" or business_only(c["fields"]):
             continue
         p = prior_export(c, metas, idx, seen)
         if p:
@@ -648,7 +650,7 @@ def held_cards(sel, metas, idx=None, priors=None):
         m, p = metas.get(c["id"]) or {}, priors.get(c["id"])
         if p and p["held"]:
             (chg if p["own"] and m.get("reexport") else rep).append((c, p["ex"]))
-        elif m.get("exported") and m.get("crm_action") != "update_existing":
+        elif m.get("exported") and m.get("crm_action") != "update_existing" and not business_only(c["fields"]):
             csv_only.add(c["id"])
     return chg, rep, csv_only
 
@@ -740,7 +742,9 @@ def build_export(
             c.get("reviewer") or "",
             _when(c.get("decided")),
             m.get("batch_label") or "",
-            {"update_existing": "update existing", "create_new": "create new"}.get(
+            "not imported (business only)"
+            if business_only(c["fields"])
+            else {"update_existing": "update existing", "create_new": "create new"}.get(
                 m.get("crm_action"), "create new (no MC Trade match)" if c["status"] == "approved" else ""
             ),
             flag(c),
@@ -832,6 +836,8 @@ def build_export(
         _chg_ids = {c["id"] for c in _chg}
         _rep_ids = {c["id"] for c in _rep}
         _held_ids = _chg_ids | _rep_ids
+        # left out by mx.classify, with nothing to decide
+        _biz_ids = {c["id"] for c in sel if business_only(c["fields"])}
         # v0.4.9 #4: an earlier export is named by its date; the file name only when it is the viewer's own export
         _chg_files = {c["id"]: when_where(_x, viewer) for c, _x, _k in _held}
         res = mx.build(
@@ -845,7 +851,7 @@ def build_export(
             crm_real=_real is not None,
             crm_hint=_hint,
             updates_on=auth.get_setting("mctrade_updates_enabled") == "1",
-            action=lambda c: (metas.get(c["id"]) or {}).get("crm_action") or "",
+            action=lambda c: "" if c["id"] in _biz_ids else (metas.get(c["id"]) or {}).get("crm_action") or "",
         )
         for c, _x, k in _held:  # in neither import file; listed in the README, the summary and the CSV
             w_ = CHANGED_WHY if k == "changed" else REPEAT_WHY
@@ -1024,6 +1030,8 @@ def build_export(
                 )
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
+        for i in _biz_ids:
+            _warn.pop(i, None)  # about importing somebody twice
         # new last names first, and all of them: MC Trade may match an update on the last name
         _wl = [
             f"Check #{i}: {_cap(' and '.join(v))}."
@@ -1081,11 +1089,11 @@ def build_export(
         _web = website_warnings(sel, metas, rows + upd, res.get("merged"))
         _review = {int(k) for k, v in res["decisions"].items() if v[0] == mx.REVIEW}
         _named = set(_warn) | {i for i, _ in conf_[:20]} | set(ovr_) | {i for i, _w, _y in _web} | _review
-        _more = _flagged - _named
+        _more = _flagged - _named - _biz_ids
         # v0.4.4 #3 (data-manager M1, reviewer): ONE 'To check' set: the Check-line cards + the cards a person must decide (NEEDS REVIEW).
         # Screen, Save dialog, READ-ME Totals, dry run and Preview all use it.
         _chk0 = set(_warn) | {i for i, _ in conf_} | set(ovr_) | _flagged | {i for i, _w, _y in _web}
-        _tc = _chk0 | _review
+        _tc = (_chk0 | _review) - _biz_ids
         # v0.4.5 #8 (data-manager: Why said only "see the READ-ME"): the real reasons, so the summary works on its own
         _why = {i: list(v) for i, v in _warn.items()}
         _cl = {}  # v0.4.7 #9 (data-manager): short why, "Email, website confirmed" (the full lines stay in the READ-ME)
@@ -1123,6 +1131,7 @@ def build_export(
             "changed": len(_chg),
             "repeat": len(_rep),
             "fix": len(_fix - _held_ids),
+            "business": len(_biz_ids),
             "waiting": len(_waiting),
             "files": (4 + bool(upd)) if (rows or upd) else 0,
         }
@@ -1217,6 +1226,11 @@ def build_export(
                 (
                     f"To fix first, not in this file: {ids3(sorted(_fix - _held_ids))}. The CSV says why."
                     if _fix - _held_ids
+                    else ""
+                ),
+                (
+                    f"Business only, not in this file: {ids3(sorted(_biz_ids))}. MC Trade imports people; the CSV has them."
+                    if _biz_ids
                     else ""
                 ),
                 # round 20 (mctrade-admin r19 F1): 'in this export N times' only when 2+ ROWS of the import files share the name
@@ -1426,6 +1440,7 @@ def notin_parts(r):
             f"{r['repeat']} already exported" if r.get("repeat") else "",
             f"{r['outside']} to decide" if r.get("outside") else "",
             f"{r['fix']} to fix first" if r.get("fix") else "",
+            f"{r['business']} business only" if r.get("business") else "",
             f"{r['waiting']} waiting for admin" if r.get("waiting") else "",
         )
         if x
@@ -1726,11 +1741,10 @@ def why_line(sc, count):
     held = (r.get("changed") or 0) + (r.get("repeat") or 0)
     if held and held == count:
         return f"{plural(held, 'card')} already exported. Nothing new to import."
-    return (
-        ("Nothing new to import: " + ", ".join(p) + ". Open those cards to fix or decide them.")
-        if p
-        else "Nothing new to import."
-    )
+    if not p:
+        return "Nothing new to import."
+    todo = notin_parts({**r, "business": 0})  # a business-only card is done as it is
+    return "Nothing new to import: " + ", ".join(p) + "." + (" Open those cards to fix or decide them." if todo else "")
 
 
 def _inc(request):
