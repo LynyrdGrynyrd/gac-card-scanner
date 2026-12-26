@@ -566,6 +566,7 @@ async def p_upload(
         "ahead": r.get("ahead", 0),
         "uploads": v["uploads"],
         **({"pdf": True, "pages": r.get("pages")} if r.get("pdf") else {}),
+        **({"back_skipped": True} if r.get("back_skipped") else {}),
     }
 
 
