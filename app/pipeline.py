@@ -86,7 +86,7 @@ def mark_read_changes(f, text):
 
 def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     r = ocr.run_ocr(data, engine)
-    photo = r.get("photo") or {}  # how the photo was taken: turned (degrees clockwise to upright)
+    photo = r.get("photo") or {}  # how the photo was taken: turned (degrees clockwise to upright), blurred, small
     if photo.get("turn"):  # the crop, the QR code and the AI get the upright photo, as it is stored (ui.ingest)
         data = formats.turned(data, photo["turn"])
     lines0 = r.get("lines")  # v0.4: full-frame lines (the crop pass has other coordinates)
@@ -199,6 +199,8 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         f["boxes"] = boxes.locate(f, lines0)  # v0.4 tap-to-zoom (display only)
     except Exception:
         f["boxes"] = {}
+    if photo.get("note") == "empty" and "qr" in f["sources"]:
+        del photo["note"]  # a card with only a logo and a QR code: everything was read
     if photo:
         f["photo"] = photo
     return {"engine": r["engine"], "text": r["text"], "fields": f}

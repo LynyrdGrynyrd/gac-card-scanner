@@ -309,6 +309,35 @@ def _recognize_lines(batch):
     return out
 
 
+def _sharpness(image):
+    """How steep the letter edges of a line are, for its contrast and at one text size: 1.2 to 3 in a photo in focus, about
+    0.7 when it is badly blurred. None: too little contrast to tell. The whole photo says nothing: a table has edges too."""
+    import numpy as np, cv2
+
+    a = np.array(image, dtype="float32")
+    a = cv2.resize(a, (max(8, a.shape[1] * 48 // a.shape[0]), 48), interpolation=cv2.INTER_AREA)
+    contrast = np.percentile(a, 95) - np.percentile(a, 5)
+    if contrast < 20:
+        return None
+    return float(np.percentile(np.abs(cv2.Sobel(a, cv2.CV_32F, 1, 0, ksize=3)), 95) / contrast)
+
+
+# from generated cards that were blurred and shrunk; a warning only, so better too few than on good photos
+SHARP_MIN = 0.9
+TEXT_MIN_PX = 11
+
+
+def _photo_note(lines, scale):
+    """What makes this photo hard to read: "blurred", "small", "empty" (hardly any text) or None. scale: how much it was
+    enlarged before it was read. Of a very blurred photo only a line or two is found, often a big logo that still looks sharp."""
+    if len(lines) < 3:
+        return "empty"
+    sharp = [l["sharp"] for l in lines if l.get("sharp") is not None]
+    if sharp and median(sharp) < SHARP_MIN:
+        return "blurred"
+    return "small" if median(l["hm"] for l in lines) / scale < TEXT_MIN_PX else None
+
+
 def _agree(lines):
     """Do the two readers read about the same? PP-OCR reads a turned line all the same, Tesseract doesn't."""
     return median(l["sim"] for l in lines) >= 0.5
@@ -360,6 +389,7 @@ def hybrid_segments(img):
         detections = res or []
     out, batch, pixels = [], [], 0
     for line, image in _line_crops(rgb, detections):
+        line["sharp"] = _sharpness(image)
         size = image.width * image.height
         if batch and (len(batch) >= 16 or pixels + size > 4_000_000):
             out.extend(_recognize_lines(batch))
@@ -490,20 +520,23 @@ def hybrid_ocr(data: bytes, crop=False):
     T = int(os.getenv("OCR_TARGET", "1200"))
     # round 20: text detection memory grows with pixels (11 MP used >1.6 GB; 4 MP keeps the server under ~1.2 GB, same accuracy on 12 MP phone-size photos)
     mp = float(os.getenv("OCR_MAX_MP", "4")) * 1e6
+    width = img.width
     if img.width * img.height > mp:
         s = (mp / (img.width * img.height)) ** 0.5
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
     if max(img.size) < T:
         s = T / max(img.size)
         img = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
+    scale = img.width / width
     lines = hybrid_segments(img)
     turn, img, lines = (0, img, lines) if crop else find_turn(img, lines)  # the photo is cropped after it was turned
+    note = _photo_note(lines, scale)
     r = _finish(
         img,
         arrange(lines, img, reocr=False),
         "ppocr-v6+tesseract" if _model() == "v6" else "ppocr+tesseract",
     )
-    return r | {"photo": {"turn": turn} if turn else {}}
+    return r | {"photo": {k: v for k, v in (("turn", turn), ("note", note)) if v}}
 
 
 def tesseract_ocr(data: bytes):

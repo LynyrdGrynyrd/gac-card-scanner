@@ -1865,6 +1865,13 @@ def _several(found, f, src):
     return found[0] if found and not (_done_fields(src) | set(valid_confirmations(f))) & set(found[1]) else None
 
 
+PHOTO_NOTES = {  # f["photo"]["note"] (app/ocr.py): advice, it never blocks anything
+    "blurred": "This photo looks blurred. Take it again if you still have the card.",
+    "small": "The text on this photo is very small. Take it again from closer if you still have the card.",
+    "empty": "Hardly any text could be read on this photo. Take it again if you still have the card.",
+}
+
+
 def attention(c, d, cards=None, names=None):
     f = c["fields"]
     r = []
@@ -1891,6 +1898,9 @@ def attention(c, d, cards=None, names=None):
                 "and approve it here.",
             }
         )
+    note = PHOTO_NOTES.get((f.get("photo") or {}).get("note"))
+    if note and c["status"] == "pending":  # once a person has decided, a new photo is no longer the question
+        r.append({"code": "photo", "field": None, "text": note})
     # round 22: ONE line for 'hard to read' and 'missing' (they used to be several lines)
     lows_ = [k for k in low_fields(f, _src) if k not in v and k not in hard_f]
     # round 13 (reviewer r11): decided cards keep their checks and hints (a rejected card no longer turns "Looks good")

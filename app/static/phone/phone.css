@@ -155,6 +155,14 @@ summary {
   padding: 8px 0;
   border-bottom: 1px solid #eee;
 }
+.list li:has(p) {
+  flex-wrap: wrap;
+}
+.list p {
+  flex: 1 0 100%;
+  margin: 4px 0 0;
+  color: #a00;
+}
 .badge {
   background: var(--blue);
   color: #fff;

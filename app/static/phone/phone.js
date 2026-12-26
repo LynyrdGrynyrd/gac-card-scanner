@@ -281,6 +281,12 @@ function render() {
         `<li><span>Card ${s.n}${s.back ? " (front + back)" : ""}</span><span>${WORDS[s.state] || s.state}${s.canRetry ? ` <button type="button" class="again" data-i="${i}">Try again</button>` : ""}</span></li>`,
     )
     .join("");
+  sent.forEach((s, i) => {
+    if (!s.note) return;
+    const p = document.createElement("p"); // the server's words: text, never HTML
+    p.textContent = s.note;
+    $("#list").children[i].append(p);
+  });
 }
 // a photo that couldn't be read: this page no longer has it, the computer keeps it for a day and reads it again
 $("#list").onclick = async e => {
@@ -321,7 +327,7 @@ async function poll() {
       }
     for (const x of j.jobs) {
       const s = sent.find(y => y.id === x.id);
-      if (s) Object.assign(s, {state: x.state, canRetry: !!x.can_retry});
+      if (s) Object.assign(s, {state: x.state, canRetry: !!x.can_retry, note: x.note});
     }
     // round 20: a PDF's cards appear one line each as its pages are read (the PDF line goes once it is read)
     for (const x of j.jobs)
@@ -329,7 +335,7 @@ async function poll() {
         const p = sent.find(y => y.id === x.parent);
         if (p) {
           p.kids = (p.kids || 0) + 1;
-          sent.splice(sent.indexOf(p), 0, {id: x.id, state: x.state, n: `${p.n}.${p.kids}`});
+          sent.splice(sent.indexOf(p), 0, {id: x.id, state: x.state, n: `${p.n}.${p.kids}`, note: x.note});
         }
       }
     for (let i = sent.length - 1; i >= 0; i--) if (sent[i].state === "split") sent.splice(i, 1);

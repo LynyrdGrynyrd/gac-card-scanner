@@ -1,13 +1,15 @@
-"""A card photographed sideways or upside down is read and saved upright. Generated cards (invented people) only."""
+"""Turned, blurred, small and nearly empty photos: a card photographed sideways or upside down is read and saved upright,
+and a photo that reads badly says so, on the review page and on the phone. Generated cards (invented people) only."""
 
-import hashlib, io, json, os, sys
+import hashlib, io, json, os, sys, time
 import numpy as np
 import pytest
-from PIL import Image, ImageChops, ImageDraw, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageStat
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "r18"))
 import gen_r18 as G
 from app import formats, ocr, pipeline
+from test_r6_features import phone, _pair, _up  # noqa: F401  (phone-mode fixtures)
 
 CARDS = os.path.join(os.path.dirname(__file__), "..", "cards")
 VALUES = ("first_name", "last_name", "title", "company", "emails", "phones", "website", "address")
@@ -152,6 +154,83 @@ def test_a_turned_sheet_of_cards(env):
     mixed = _page([_white(1), _white(3)]).crop((0, 0, 2550, 900)).rotate(180)
     r = pipeline.scan(_jpg(mixed), use_vlm=False)
     assert r["fields"]["photo"]["turn"] == 180 and several_cards(r["fields"], r["text"])
+
+
+# ---------------------------------------------------------------- hard to read
+def _blurred():
+    """Out of focus, but every line is still found and half of them are read"""
+    return G.card(2).filter(ImageFilter.GaussianBlur(5))
+
+
+def _note(card):
+    return [a["text"] for a in card["attention"] if a["code"] == "photo"]
+
+
+@pytest.mark.parametrize(
+    "im,note",
+    [
+        (G.card(2), None),
+        (_blurred(), "blurred"),
+        (G.card(2).resize((220, 126), Image.LANCZOS), "small"),
+        (G.card(2).filter(ImageFilter.GaussianBlur(10)), "empty"),
+    ],
+    ids=["sharp", "blurred", "small", "empty"],
+)
+def test_a_photo_that_reads_badly_says_so(im, note):
+    assert ocr.hybrid_ocr(_jpg(im))["photo"].get("note") == note
+
+
+@pytest.mark.parametrize("name", sorted(os.listdir(CARDS)))
+def test_the_ordinary_test_cards_get_no_note(name):
+    with open(os.path.join(CARDS, name), "rb") as fh:
+        assert ocr.hybrid_ocr(fh.read())["photo"] == {}
+
+
+def test_a_logo_with_a_qr_code_is_not_called_empty(monkeypatch):
+    monkeypatch.setattr(
+        ocr, "run_ocr", lambda *a: {"engine": "x", "text": "ACME", "lines": [], "photo": {"note": "empty"}}
+    )
+    qr = "BEGIN:VCARD\nVERSION:3.0\nN:Testwell;Avery\nFN:Avery Testwell\nEMAIL:avery@example.com\nEND:VCARD"
+    monkeypatch.setattr(pipeline.qr, "decode", lambda data: [qr])
+    assert "photo" not in pipeline.scan(b"", use_vlm=False)["fields"]
+    monkeypatch.setattr(pipeline.qr, "decode", lambda data: [])
+    assert pipeline.scan(b"", use_vlm=False)["fields"]["photo"] == {"note": "empty"}
+
+
+def test_the_message_is_advice_only(env, phone):  # noqa: F811
+    """On the phone while the card is still in the hand, in the queue and on the card; approving goes on as before."""
+    rc = env["rev"]
+    j, tok, pc = _pair(env, phone)
+    pc.get("/m?t=" + tok)
+    sent = {n: _up(pc, phone, tok, data=_jpg(im)).json()["job"] for n, im in (("bad", _blurred()), ("good", G.card(3)))}
+    for _ in range(600):
+        jobs = {x["id"]: x for x in pc.get("/m/api/jobs").json()["jobs"]}
+        if all(jobs[i]["state"] == "done" for i in sent.values()):
+            break
+        time.sleep(0.2)
+    line = "This photo looks blurred. Take it again if you still have the card."
+    assert jobs[sent["bad"]]["note"] == line and jobs[sent["good"]]["note"] is None
+    assert set(jobs[sent["bad"]]) == {"id", "state", "file", "note"}  # and nothing of the card itself
+
+    ids = {n: rc.get("/api/jobs?ids=" + i).json()["jobs"][0]["card"]["id"] for n, i in sent.items()}
+    bad = rc.get(f"/api/cards/{ids['bad']}").json()
+    assert _note(bad) == [line] and bad["needs_attention"]
+    assert not _note(rc.get(f"/api/cards/{ids['good']}").json())
+    assert "photo" not in bad["low"] and "photo" not in bad["hard"]
+    whole = {
+        "first_name": "Riley",
+        "last_name": "Blurwell",
+        "company": "Demo Bakery Co",
+        "emails": ["riley@blurwell.example"],
+        "phones": [{"type": "work", "number": "234-555-0163"}],
+        "website": "",
+        "address": "",
+        "photo": {},  # the server's own finding: a page can't set it
+    }
+    r = rc.post(f"/api/cards/{ids['bad']}", json={"fields": whole, "status": "approved"})
+    assert r.status_code == 200, r.text
+    assert env["ui"].store.get(ids["bad"])["fields"]["photo"] == {"note": "blurred"}
+    assert not _note(rc.get(f"/api/cards/{ids['bad']}").json())  # decided: a new photo is no longer the question
 
 
 def test_an_ai_reading_keeps_what_the_photo_was_like(env, monkeypatch):
