@@ -751,6 +751,40 @@ def test_the_backup_from_before_a_drop_goes_after_30_days(tmp_path):
     assert kept(str(tmp_path)) == [3] * 7
 
 
+def test_no_backup_is_kept_for_more_than_30_days_but_the_newest_with_cards_stays(tmp_path):
+    """The office uses the scanner around events: seven backups could be a year old, with everybody deleted since."""
+    d = str(tmp_path)
+    for days in (300, 200, 100, 31, 29, 3):
+        fake(d, 500 + days, days_ago=days)
+    backup.prune(d, 7)
+    assert kept(d) == [529, 503]
+    os.remove(backup.listing(d)[0])
+    os.remove(backup.listing(d)[0])
+    fake(d, 540, days_ago=200)
+    fake(d, 520, days_ago=100)
+    fake(d, 0, days_ago=90)
+    backup.prune(d, 7)
+    assert kept(d) == [520], "the newest one with cards"
+    fake(d, 0, days_ago=60)  # nothing but this is known to be readable
+    os.remove(backup.listing(d)[0])
+    backup.prune(d, 7)
+    assert kept(d) == [0]
+
+
+def test_after_a_long_break_a_few_new_cards_do_not_push_out_the_last_good_backup(tmp_path):
+    """The scanner is opened again after the summer with an empty data folder, and three cards are scanned."""
+    d = str(tmp_path)
+    for days in (62, 61, 60):
+        fake(d, 500, days_ago=days)
+    fake(d, 3)
+    backup.prune(d, 7)
+    assert kept(d) == [500, 3]
+    for days in range(1, 7):
+        fake(d, 3, days_ago=days)
+    backup.prune(d, 7)
+    assert kept(d) == [3] * 7
+
+
 def test_a_clock_that_jumped_back_does_not_delete_the_new_backup(box):
     for i in range(7):
         shutil.copy(box.make(), os.path.join(box.bk, f"gac-backup-2099010{i + 1}-023000.tgz"))

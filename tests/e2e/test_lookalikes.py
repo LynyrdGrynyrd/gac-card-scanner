@@ -240,10 +240,21 @@ def test_delete_message_names_the_card_that_lost_the_merged_details(new_page, se
     _open(page, a)
     page.locator("#bApprove").click()
     expect(page.locator("#toast")).to_contain_text("no pending cards are left")  # the page has moved on by itself
+    # the copy is a card of its own: deleting the other one leaves its photo and details here
+    dlg = page.locator("#dlg[open]")
+    _open(page, a)
+    page.locator("#rMore > summary").click()
+    page.locator("#bDelete").click()
+    expect(dlg).to_contain_text(f"Copies of this card stay, with the photo and the details: #{b}.")
+    _shot(page, "delete_copies")
+    dlg.get_by_role("button", name="Cancel").click()
+    page.locator("#rMore > summary").click()  # close the menu again
     _open(page, b)
     page.locator("#rMore > summary").click()
     page.locator("#bDelete").click()
-    page.locator("#dlg[open]").get_by_role("button", name="Delete permanently").click()
+    expect(dlg).to_contain_text("For removal requests")
+    expect(dlg).not_to_contain_text("Copies of this card stay")
+    dlg.get_by_role("button", name="Delete permanently").click()
     toast = page.locator("#toast")
     expect(toast).to_contain_text(f"Card #{b} deleted. The details it had given to #{a} are deleted there too.")
     expect(toast).to_contain_text(f"Back in pending: #{a}.")

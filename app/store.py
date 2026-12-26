@@ -83,9 +83,19 @@ def _step_1(c):
     auth._dedupe_initials(c)
 
 
+def _step_2(c):
+    """Rows that said whose card the back photo was: they kept the names of two people, also after a removal request."""
+    from . import ui
+
+    c.execute(
+        "UPDATE card_history SET detail=? WHERE action='back_skipped' AND detail LIKE '%different person%'",
+        (json.dumps({"why": ui.OTHER_BACK}),),
+    )
+
+
 # STEPS[n-1] brings a database from version n-1 to version n. Only ever add at the end: a released step has already run on
 # people's databases. A step works on the connection it gets, not on db().
-STEPS = [_step_1]
+STEPS = [_step_1, _step_2]
 COPY = ".before-upgrade"
 
 

@@ -365,6 +365,8 @@ def _init_ui(c):
     c.execute(
         "CREATE TABLE IF NOT EXISTS drafts(user_id INTEGER, card_id INTEGER, vals TEXT, version TEXT, ts REAL, PRIMARY KEY(user_id, card_id))"
     )  # v0.4.4 #10
+    # 2026-12: files of cards deleted on request that are still on the disk (privacy._remove_listed): folder/name
+    c.execute("CREATE TABLE IF NOT EXISTS files_to_delete(path TEXT PRIMARY KEY, ts REAL)")
     # v0.4.3 #8: owner by user id
     c.execute("CREATE TABLE IF NOT EXISTS batch_owners(batch TEXT PRIMARY KEY, user_id INTEGER, ts REAL)")
     for name, ix in (
@@ -2735,6 +2737,9 @@ def _run(jid, data, engine, ext, batch, label, fname, sha, who, skip_ai=False, u
         j |= final
 
 
+OTHER_BACK = "The back photo looks like a different person's card. Nothing was added."
+
+
 def _run_back(cid, path, who):
     """The back photo sent with the front. The card itself is saved, so a back that can't be read is noted in its history;
     it doesn't turn the whole upload into a failure."""
@@ -2744,7 +2749,8 @@ def _run_back(cid, path, who):
         return
     try:
         r = attach_back(cid, data, ".jpg", who, confirm_other_person=False)
-        why = r[0].get("error", "") if isinstance(r, tuple) else None
+        # the answer of attach_back has both names in it: they don't belong in a history that outlives the two cards
+        why = None if not isinstance(r, tuple) else OTHER_BACK if r[0].get("need") else r[0].get("error", "")
     except Exception as ex:
         if reader.STOPPING.is_set():
             raise
@@ -5256,10 +5262,22 @@ def _na(m):
         return None
 
 
+def merged_copies(cid):
+    """The cards that were merged into this one, and those merged into them."""
+    rows = db().execute(
+        "WITH RECURSIVE m(id) AS (SELECT ? UNION SELECT k.card_id FROM card_meta k JOIN m "
+        "ON k.dup_resolution='merged_into:'||m.id) SELECT id FROM m JOIN cards USING(id) WHERE id!=? ORDER BY id",
+        (cid, cid),
+    )
+    return [r[0] for r in rows]
+
+
 @router.get("/api/cards/{cid}")
 def card_route(cid: CardId, request: Request):
     out = card(cid, getattr(request.state, "user", None))
     u = getattr(request.state, "user", None) or {}
+    if is_admin(u):  # the question before Delete permanently names them: they keep the photo and all details
+        out["merged_copies"] = merged_copies(cid)
     # a merge in somebody else's batch, or in one of nobody's, is refused (merge_refusal), so no "Same" button for an admin
     if u.get("id") and batch_owner_id(out["batch"]) != u["id"]:
         for x in out["dupes"]["queue"]:
@@ -5789,7 +5807,7 @@ def _update(cid, request, body, internal=False):
         if sb and not tb:  # carry the back photo over with the back's details
             set_meta(merge_tgt["id"], back_image=sb)
             set_meta(cid, back_image=None)
-            log(merge_tgt["id"], rv, "back_added", detail={"filled": [], "from_card": cid})
+            log(merge_tgt["id"], rv, "back_added", detail={"filled": [], "from_card": cid, "file": sb})
         if merge_tgt["status"] == "approved":
             _recheck_approved(merge_tgt["id"], tf, rv, f"details merged from #{cid}")
         if filled and merge_tgt["id"] in sent_ids():  # target already went out: it must be exported again
@@ -6434,6 +6452,8 @@ async def add_back(cid: CardId, request: Request, image: UploadFile = File(...),
 def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None):
     """Reads a back-of-card photo and fills gaps on card cid. Returns a dict, or (error_body, status) on refusal."""
     c = store.get(cid)
+    if not c:
+        return BACK_GONE
     # round 15 (reviewer r14): pause the AI double-check queue while this OCR runs
     BACK_BUSY.set()
     try:
@@ -6460,10 +6480,16 @@ def attach_back(cid, data, ext, initials, confirm_other_person=False, user=None)
     # unreferenced from now on, so the retention clean-up removes it with its thumbnails as an orphan
     try:
         with WRITE_LOCK, store.tx():
-            return _attach_back_write(cid, c, r, name, initials, user)
+            if store.get(cid):
+                return _attach_back_write(cid, c, r, name, initials, user)
+        remove_photo(name)  # the card was deleted permanently while its back was being read
+        return BACK_GONE
     except BaseException:
-        remove_photo(name)  # e.g. the card was deleted permanently while its back was being read
+        remove_photo(name)
         raise
+
+
+BACK_GONE = ({"error": "This card was deleted in the meantime. The photo was not kept."}, 404)
 
 
 from . import parser as _P
@@ -6579,8 +6605,11 @@ def _attach_back_write(cid, c0, r, name, initials, user):
             "UPDATE cards SET raw_text=? WHERE id=?",
             ((c.get("raw_text") or "") + "\n\n--- back of card ---\n" + r["text"], cid),
         )
+    # the file names (random numbers): a photo that is replaced or undone belongs to no card any more, and a delete on
+    # request has to find it all the same. `replaced`: it may be from before 2026-12, when no name was written down
+    files = {k: v for k, v in (("file", name), ("replaced", meta(cid).get("back_image"))) if v}
     set_meta(cid, back_image=name, field_sources=json.dumps(src))
-    log(cid, initials, "back_added", detail={"filled": list(filled)} | ({"not_added": held} if held else {}))
+    log(cid, initials, "back_added", detail={"filled": list(filled)} | ({"not_added": held} if held else {}) | files)
     _seal()
     return {"filled": list(filled), "not_added": held, "card": card(cid, user)}
 
@@ -7210,6 +7239,12 @@ def undo(request: Request, body: dict = Body(default={})):
         xp = _undo_exported(a)
         if xp:
             return _undo_refused(a, xp)
+        # nor is it certain that the action is still there: Undo pressed twice, or its card deleted on request meanwhile
+        if not db().execute("SELECT 1 FROM actions WHERE id=? AND undone IS NULL", (a["id"],)).fetchone():
+            return JSONResponse(
+                {"error": "This was undone already, or its card has been deleted.", "need": "undone"}, 409
+            )
+        snap = [s_ for s_ in snap if store.get(s_["card"]["id"])]  # no new rows about a card that is gone
         if any("after" not in s_ for s_ in snap):
             return JSONResponse(
                 {"error": "This can't be undone safely. Edit the card instead.", "need": "legacy_action"}, 409

@@ -397,11 +397,10 @@ def test_a_copy_that_is_in_use_does_not_stop_the_photo_clean_up(env, monkeypatch
     left = _in_use(monkeypatch, "remove", 1)
     privacy.purge()
     assert left == [0] and os.path.exists(p) and not os.path.exists(os.path.join(ui.UP, "schema_old.jpg"))
-    # a request to delete a card must not say "deleted" while the copy still has it
+    # a request to delete a card goes through, and the answer says that something is left
     left[0] = 1
-    with pytest.raises(PermissionError):
-        privacy._hard_delete(cid, "adm")
-    assert store.get(cid)
+    assert privacy._hard_delete(cid, {"username": "adm", "initials": "AD"})["files_left"] == 1
+    assert store.get(cid) is None and os.path.exists(p)
     privacy.purge()  # the next clean-up gets it
     assert not os.path.exists(p)
 

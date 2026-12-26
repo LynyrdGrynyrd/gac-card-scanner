@@ -232,6 +232,17 @@
 - **"All done" is only shown when it is true.** When a batch is finished and your other batches still have pending cards, the queue says so, with a link to each, and the number next to Review queue stays. Before, the number went away.
 - The queue shows **AI check failed** or **AI check skipped** on a pending card, so "Looks good" is not mistaken for the AI's answer.
 
+### Delete on request, and how long things are kept
+- **Delete permanently now finds the person everywhere in the scanner.** Before, traces could stay: in the history of a card that got the details through two merges, under the name or email the card was exported with before a correction, and in back photos that had been retaken, undone or moved to another card by a merge. Details and photos of the other card's own stay. One exception: if somebody has edited the part of a note that came from the deleted card, that whole part goes, with the lines below it.
+- A file that is in use no longer stops Delete permanently. The card is deleted, the message says how many files could not be removed yet, and the scanner tries again at the next start and every hour. A damaged list of test examples doesn't stop it either.
+- **Delete permanently says which backups still hold the person, and until when.** The audit log keeps the sentence. Restoring one of those backups does not bring the person back.
+- **Backups older than 30 days are deleted.** Seven are still kept, but on a scanner that is not used every day the oldest could be a year old. The newest backup with cards always stays. If you want to keep an older backup, copy it to another folder.
+- The question before Delete permanently lists the copies that were merged into the card. They are cards of their own, with the photo and all details, and have to be deleted too.
+- The daily clean-up goes on when a photo or file is in use, and tries that one again an hour later. Undo copies (after 2 days), unsaved typing (after 30 days) and forgotten export files are now deleted also when automatic photo deletion is switched off.
+- When the back photo sent with a card looks like somebody else's card, the history says so without the names. Older lines are corrected once, at the first start.
+- Undo leaves a card alone that has been deleted meanwhile, and pressing Undo twice no longer says that it worked twice.
+- The privacy note is corrected: reviewers see only the cards in their own batches, the photo of a pending card is kept until the card is decided, and it lists what else the scanner stores and how long backups are kept.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
