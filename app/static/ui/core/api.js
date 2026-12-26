@@ -79,9 +79,10 @@ function handleAuth(status, j) {
   location.href = "/login?out=expired&next=" + encodeURIComponent("/ui" + location.hash);
   return "Please sign in.";
 }
-async function fetchOk(u) {
+async function fetchOk(u, method = "GET") {
   // audit 2026-10: downloads need the raw Response (a Blob), but errors are handled like call()'s
-  const r = await fetch(u, {credentials: "same-origin"});
+  const headers = method === "GET" ? {} : {"X-CSRF-Token": csrf()};
+  const r = await fetch(u, {credentials: "same-origin", method, headers});
   if (r.ok) return r;
   let j = {};
   try {

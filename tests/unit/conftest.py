@@ -91,12 +91,9 @@ class Client(TestClient):
             path = str(url).split("?")[0].replace("http://testserver", "")
             qd = dict(_up.parse_qsl(str(url).split("?", 1)[1], keep_blank_values=True)) if "?" in str(url) else {}
             qd.update(kw.pop("params", None) or {})
-            if (
-                _re2.fullmatch(r"/api/export/(csv|xlsx|vcf)", path)
-                and qd.get("preview") not in ("1", "true")
-                and not any(k.startswith("seen_") for k in qd)
-            ):
-                if qd.pop("_nov", None) is None:
+            if _re2.fullmatch(r"/api/export/(csv|xlsx|vcf)", path) and qd.get("preview") not in ("1", "true"):
+                method = "POST"  # like the page (2026-12): the tests ask for the file, whichever way it is sent
+                if qd.pop("_nov", None) is None and not any(k.startswith("seen_") for k in qd):
                     g = super().request(
                         "GET", "/api/export/check", params={k: qd[k] for k in ("status", "batch") if k in qd}
                     )

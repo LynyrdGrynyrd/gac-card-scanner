@@ -642,6 +642,7 @@ async function tileExport(t) {
       `/api/export/${kind}?status=${st}&batch=${encodeURIComponent($("#exBatch").value)}` +
         sv +
         (incChg === true ? "&include_changed=1" : incChg ? "&include_ids=" + incChg.join(",") : ""),
+      "POST",
     );
     if ((res.headers.get("Content-Type") || "").includes("application/json")) {
       // v0.4.8 #1: nothing new: no file is made, nothing is marked
