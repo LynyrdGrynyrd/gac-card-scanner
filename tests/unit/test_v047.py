@@ -1,6 +1,6 @@
 """v0.4.7 regression tests (bot reports qa/*-v046.md). Made-up cards only."""
 
-import json
+import json, re
 from test_app import mk, sent
 from test_v045 import _user, _uid, _src
 
@@ -88,7 +88,7 @@ def test_v047_history_text_names_no_other_batch_card(env):
     t = " | ".join(x["text"] for x in h)
     assert f"#{ids['cur2']}" in t and "3 other cards" in t, t
     for k in ("old", "oth", "nob"):
-        assert f"#{ids[k]}" not in t
+        assert not re.search(rf"#{ids[k]}\b", t)  # card 20 is not "#200"
     assert "#200" in t and "#201" in t  # an address value is not a card number
     assert f"#{ids['old']}" in " ".join(x["text"] for x in env["adm"].get(f"/api/cards/{ids['cur']}").json()["history"])
 

@@ -185,11 +185,13 @@ def same_names(sel, contacts_from=None):
         for c in cards:
             n = U._nm(c["fields"])
             if n and " " in n:
-                by.setdefault(n, []).append(c["id"])
+                f = c["fields"]  # the name shown is the first card's own: the key has no accents or apostrophes
+                shown = " ".join(f"{f.get('first_name') or ''} {f.get('last_name') or ''}".split())
+                by.setdefault(n, (shown, []))[1].append(c["id"])
         return by
 
     by = by_name(sel)
-    out = [{"name": n.title(), "cards": ids, "with": "export"} for n, ids in by.items() if len(ids) > 1]
+    out = [{"name": nm, "cards": ids, "with": "export"} for nm, ids in by.values() if len(ids) > 1]
     # round 20: the MC Trade match looks at every exported card, the 'twice' check at file rows
     if contacts_from is not None:
         by = by_name(contacts_from)
@@ -200,9 +202,9 @@ def same_names(sel, contacts_from=None):
             n = mctrade_sync.name_key(r.get("name") or f"{r.get('first_name', '')} {r.get('last_name', '')}")
             if n:
                 have.setdefault(n, []).append(str(r.get("profile_id") or r.get("id") or ""))
-        for n, ids in by.items():
+        for n, (nm, ids) in by.items():
             if n in have:
-                out.append({"name": n.title(), "cards": ids, "with": "contacts", "profiles": have[n][:5]})
+                out.append({"name": nm, "cards": ids, "with": "contacts", "profiles": have[n][:5]})
     return out
 
 
@@ -370,19 +372,20 @@ def card_keys(c):
     return person_keys(f.get("first_name"), f.get("last_name"), f.get("company"), f.get("emails") or [])
 
 
+def _old_name_keys(c):
+    """This card's name key as versions before 2026-12 stored it: only a-z and 0-9 were kept ('Łukasz' -> 'ukasz'), so
+    today's key can't be worked out from the stored one (knot 5). A set, like card_keys: empty without a name or company."""
+    f = c["fields"]
+    nm = re.sub(r"[^a-z0-9]+", "", mctrade_sync.fold(f"{f.get('first_name') or ''}{f.get('last_name') or ''}").lower())
+    co = mctrade_sync.norm_company(str(f.get("company") or ""))
+    return {"n:" + nm + "|" + co} if nm and co else set()
+
+
 def keys_of(cards):
-    """-> has(k): a stored key, in any form a version stored it, is one of these cards' keys (delete on request). Before
-    2026-12 the name part kept only a-z and 0-9 ('Łukasz' was stored as 'ukasz'), so that form is looked for too (knot 5)."""
+    """-> has(k): a stored key, in any form a version stored it, is one of these cards' keys (delete on request)."""
     ks = set()
     for c in cards:
-        f = c["fields"]
-        ks |= card_keys(c)
-        nm = re.sub(
-            r"[^a-z0-9]+", "", mctrade_sync.fold(f"{f.get('first_name') or ''}{f.get('last_name') or ''}").lower()
-        )
-        co = mctrade_sync.norm_company(str(f.get("company") or ""))
-        if nm and co:
-            ks.add("n:" + nm + "|" + co)
+        ks |= card_keys(c) | _old_name_keys(c)
     return lambda k: k in ks or _canon(k) in ks
 
 
@@ -449,6 +452,7 @@ def import_index():
                 keys = {_canon(k) for k in json.loads(r["people"])}
             except Exception:
                 keys = None
+        ex["full"] = False  # True: today's keys of its people are known, not only the stored ones
         if keys is None or r["stored"]:
             if r["id"] not in _PEOPLE_CACHE:
                 p = os.path.join(U.EXP, r["stored"]) if r["stored"] else ""
@@ -463,6 +467,7 @@ def import_index():
                 _PEOPLE_CACHE[r["id"]] = fk
             # knot 5: the stored file gives today's keys, so a name an older version's key cut short ('Łukasz' -> 'ukasz') is found
             keys = (keys or set()) | (_PEOPLE_CACHE[r["id"]] or set())
+            ex["full"] = bool(_PEOPLE_CACHE[r["id"]])
         # before v0.4.8 card_ids also listed cards left out of the file: keep only the people in it
         if not r["people"] and keys:
             if cs is None:
@@ -490,9 +495,11 @@ def sent_record(c, metas, idx=None):
     if c["id"] in cards:
         return cards[c["id"]], True
     kept = U._kept(metas.get(c["id"]) or {})
-    for k in sorted(card_keys(c)):
+    now = card_keys(c)
+    # knot 5: once a record's stored file has expired, a name with 'ł' or 'ß' is only left in the form older versions stored
+    for k in sorted(now) + sorted(_old_name_keys(c) - now):
         ex = people.get(k)
-        if not ex:
+        if not ex or (k not in now and ex["full"]):
             continue
         same = {i for i in ex["ids"] if i != c["id"]}
         if same and same <= (kept | {i for i in same if c["id"] in U._kept(metas.get(i) or {})}):

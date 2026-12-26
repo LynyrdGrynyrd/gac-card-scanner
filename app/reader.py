@@ -8,7 +8,7 @@ process, so memory is returned to the system after every page.
     python -m app.reader photo FILE OUTDIR     -> {"parts": null | [[path, label], ...]}
 Errors meant for the user come back as {"error": "..."} (exit 0)."""
 
-import json, os, subprocess, sys, tempfile
+import json, os, re, subprocess, sys, tempfile
 
 MEM_MB = int(os.environ.get("READER_MEM_MB", "1200"))  # address-space cap of one reader child
 TIMEOUT = float(os.environ.get("READER_TIMEOUT", "90"))  # seconds per page / photo
@@ -269,6 +269,56 @@ def _rss_ps(pid):
         v = 0
     _PS_LAST[pid] = (time.time(), v)
     return v
+
+
+# Linux kills a process when memory runs out; Windows and macOS swap and get slow
+SWAPS = os.name == "nt" or sys.platform == "darwin"
+
+
+def free_mb():
+    """Memory a new program can use without swapping, in MB (file cache the system gives back counts as free); 0 if unknown."""
+    try:
+        if os.name == "nt":
+            return _free_windows()
+        if sys.platform == "darwin":
+            return _free_darwin()
+        with open("/proc/meminfo") as fh:
+            for ln in fh:
+                if ln.startswith("MemAvailable:"):
+                    return int(ln.split()[1]) // 1024
+    except Exception:
+        pass
+    return 0
+
+
+def _free_windows():
+    import ctypes
+
+    class MemoryStatusEx(ctypes.Structure):  # MEMORYSTATUSEX (64 bytes)
+        _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
+            (n, ctypes.c_uint64)
+            for n in (
+                "ullTotalPhys",
+                "ullAvailPhys",
+                "ullTotalPageFile",
+                "ullAvailPageFile",
+                "ullTotalVirtual",
+                "ullAvailVirtual",
+                "ullAvailExtendedVirtual",
+            )
+        ]
+
+    m = MemoryStatusEx()
+    m.dwLength = ctypes.sizeof(m)
+    return m.ullAvailPhys // (1024 * 1024) if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else 0
+
+
+def _free_darwin():
+    """macOS keeps few pages really free; inactive and speculative ones are handed out on demand, so they count too."""
+    out = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=5).stdout
+    page = int(re.search(r"page size of (\d+) bytes", out)[1])
+    pages = [int(re.search(rf"^Pages {k}:\s+(\d+)", out, re.M)[1]) for k in ("free", "inactive", "speculative")]
+    return sum(pages) * page // (1024 * 1024)
 
 
 CANCELLED = set()

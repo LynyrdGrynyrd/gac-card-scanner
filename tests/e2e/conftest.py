@@ -77,11 +77,15 @@ def server():
 
 
 def _chromium_fallback():
-    """Locally a newer playwright may not find its own browser build; use one already in PLAYWRIGHT_BROWSERS_PATH."""
+    """Locally a newer playwright may not find its own browser build; use one already in PLAYWRIGHT_BROWSERS_PATH. The
+    folders were chrome-linux/ for both; newer builds use chrome-linux64/ and chrome-headless-shell-linux64/ (-linux-arm64)."""
     root = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.expanduser("~/.cache/ms-playwright")
     exe = sorted(
         glob.glob(os.path.join(root, "chromium_headless_shell-*", "chrome-linux", "headless_shell"))
-        + glob.glob(os.path.join(root, "chromium-*", "chrome-linux", "chrome"))
+        + glob.glob(
+            os.path.join(root, "chromium_headless_shell-*", "chrome-headless-shell-linux*", "chrome-headless-shell")
+        )
+        + glob.glob(os.path.join(root, "chromium-*", "chrome-linux*", "chrome"))
     )
     return exe[-1] if exe else None
 

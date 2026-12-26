@@ -1,7 +1,6 @@
-"""STUB MCTrade (MemberClicks MC Trade / Atlas API) sync. DRY-RUN ONLY: never performs network calls.
-Real API (per public docs): OAuth2 client_credentials at https://www.weblinkauth.com/connect/token,
-scope=PublicWebApi, acr_values=tenant:<SiteID>; Bearer token on tenant API host. Exact profile
-create/update endpoint paths are UNVERIFIED (Developers Guide is gated / not fully public) -> placeholders below."""
+"""Compares cards with the MC Trade contacts file and with each other: the 'same name / email / company' keys and the
+duplicate score. No network calls: nothing here (or anywhere in the app) talks to MC Trade. RESEARCH.md section 2 has what
+the public docs say about the MC Trade API (sign-in, create, update, search), in case a real sync is ever built."""
 
 import csv, os, re
 
@@ -41,13 +40,19 @@ def fold(s):
     return "".join(ch for ch in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(ch))
 
 
+# Latin letters NFKD does not split into a plain letter and an accent, as English lists (and the OCR) spell them. Without
+# this, 'Søren' and 'Soren' at one company were too far apart to stop the second Approve.
+_PLAIN = str.maketrans({"ł": "l", "ø": "o", "đ": "d", "ð": "d", "þ": "th", "æ": "ae", "œ": "oe", "ı": "i", "ħ": "h"})
+
+
 @lru_cache(maxsize=65536)
 def name_key(s):
-    """THE 'same name' key (knot 5, 2026-12: four copies had drifted apart): accents folded (José = Jose), case, punctuation
-    and spacing ignored (Straße = Strasse, O'Brien = OBrien), letters of every script kept (two Chinese names stay different)."""
+    """THE 'same name' key (knot 5, 2026-12: four copies had drifted apart): accents folded (José = Jose, Łukasz = Lukasz),
+    case, punctuation and spacing ignored (Straße = Strasse, O'Brien = OBrien), letters of every script kept (two Chinese
+    names stay different)."""
     import unicodedata
 
-    s = unicodedata.normalize("NFKD", str(s or "")).casefold()
+    s = unicodedata.normalize("NFKD", str(s or "")).casefold().translate(_PLAIN)
     return " ".join("".join(ch for ch in s if ch.isalnum() or ch.isspace()).split())
 
 

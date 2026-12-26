@@ -84,7 +84,8 @@ def _instance_file(d):
 def _ping_existing(d):
     """If another copy is running, ask it to show its window and return True."""
     try:
-        info = json.load(open(_instance_file(d)))
+        with open(_instance_file(d)) as fh:
+            info = json.load(fh)
         req = urllib.request.Request(
             f"http://127.0.0.1:{info['port']}/__desktop/focus",
             b"",
@@ -271,7 +272,8 @@ def main(argv=None):
         if server.started:
             break
         time.sleep(0.05)
-    json.dump({"port": port, "token": token, "pid": os.getpid()}, open(_instance_file(d), "w"))
+    with open(_instance_file(d), "w") as fh:
+        json.dump({"port": port, "token": token, "pid": os.getpid()}, fh)
     try:
         import webview
         from webview.menu import Menu, MenuAction, MenuSeparator

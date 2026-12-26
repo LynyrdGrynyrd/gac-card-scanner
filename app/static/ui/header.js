@@ -186,8 +186,9 @@ function undoTitle() {
     return;
   }
   const m = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60)),
-    h = Math.round(Number(btn.dataset.win) / 60);
-  btn.title = `Undo: ${btn.dataset.what} · ${m < 1 ? "less than a minute ago" : m + " min ago"}. Works for ${h} hours, in this batch only. (U)`;
+    w = Number(btn.dataset.win), // minutes (GAC_UNDO_MINUTES); in words like _undo_span in ui.py
+    span = w >= 120 && w % 60 === 0 ? w / 60 + " hours" : w + " minutes";
+  btn.title = `Undo: ${btn.dataset.what} · ${m < 1 ? "less than a minute ago" : m + " min ago"}. Works for ${span}, in this batch only. (U)`;
 }
 $("#undoBtn").addEventListener("mouseenter", undoTitle);
 async function doUndo() {

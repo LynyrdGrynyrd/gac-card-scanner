@@ -9,7 +9,7 @@
 
 **Get the real template and export**
 - [ ] **Admin → Import Profiles → Download Template Here** in MC Trade. *(H1)* In the scanner: **Admin → Settings → Upload GAC's MC Trade template**. It is saved as `data/mctrade_template.xlsx` (the ONE template location); every export then copies its header row exactly, and Settings lists any template column the scanner doesn't fill.
-- [ ] **The file you import is the scanner's own export**: Export → **MC Trade import (Excel)** gives `GAC-MCTrade-….xlsx` (one sheet, template columns only, one row per person). Import that file. If it comes with `GAC-MCTrade-…-UPDATES.xlsx`, that is a **separate** import (updates of existing profiles). The `-READ-ME.txt` and `-extra-columns.csv` are never imported.
+- [ ] **The file you import is the scanner's own export**: Export → **MC Trade import (Excel)** gives `IMPORT-ME_GAC-MCTrade-….xlsx` (one sheet, template columns only, one row per person). Import that file. If it comes with `IMPORT-ME-UPDATES_GAC-MCTrade-…-UPDATES.xlsx`, that is a **separate** import (updates of existing profiles). The `-READ-ME.txt` and `-extra-columns.csv` are never imported.
 - [ ] Before importing, on the Export page click **Check against MC Trade (dry run)**: it shows UPDATE / CREATE / NEEDS REVIEW for every card, offline, without a terminal. Resolve every NEEDS REVIEW card in the scanner first. (The command-line `dryrun.py` below is optional, for a real MC Trade profile export.)
 - [ ] **Profile Selector**: search all **active Individuals** → **Actions → Export All System Columns** (allow pop-ups for app.atlasams.com). *(H5)* Save the CSV on the scanner computer only.
 - [ ] Do the same for **Organizations**, or one export with both if Org Indication is included.

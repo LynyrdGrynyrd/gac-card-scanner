@@ -26,7 +26,8 @@ TPL_BAKS = 5
 def file_version(p):
     if not p or not os.path.isfile(p):
         return "none"
-    return hashlib.sha256(open(p, "rb").read()).hexdigest()[:12]
+    with open(p, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()[:12]
 
 
 def template_version():
@@ -503,7 +504,8 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
     filecheck = ""
     tmp = tempfile.mkdtemp(prefix="gac-dryrun-")
     try:
-        open(os.path.join(tmp, "export.xlsx"), "wb").write(body)
+        with open(os.path.join(tmp, "export.xlsx"), "wb") as fh:
+            fh.write(body)
         spec = importlib.util.spec_from_file_location(
             "gac_dryrun", os.path.join(os.path.dirname(__file__), "..", "mctrade-dryrun", "dryrun.py")
         )
@@ -515,7 +517,8 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
         ub = comp.get("updates.xlsx") if isinstance(comp, dict) else None
         nu_ = None
         if ub:
-            open(os.path.join(tmp, "updates.xlsx"), "wb").write(ub)
+            with open(os.path.join(tmp, "updates.xlsx"), "wb") as fh:
+                fh.write(ub)
             with contextlib.redirect_stdout(io.StringIO()):
                 nu_ = len(dr.read_export(os.path.join(tmp, "updates.xlsx")))
         parts_ = [
