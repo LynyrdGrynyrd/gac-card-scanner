@@ -162,9 +162,10 @@ Retired addresses: `/`, `/queue`, `/card/{id}` and `/export.*` redirect to `/ui`
 .venv/bin/python -m pytest -q tests/e2e        # browser tests (python -m playwright install chromium, once)
 .venv/bin/python tests/eval.py                 # accuracy on the generated cards in tests/cards
 .venv/bin/python bench/eval_bench.py tests/synth2_gt.json tests/synth2   # accuracy of the full pipeline on tests/synth2
+.venv/bin/python bench/eval_bench.py tests/unseen_gt.json tests/unseen   # the same on 36 other cards
 ```
 Which file tests what: [tests/unit/README.md](../tests/unit/README.md). CI (`.github/workflows/ci.yml`) runs the unit tests on
-Ubuntu, Windows and macOS, plus lint, a scan of the dependencies for known security holes, both accuracy checks, the API
+Ubuntu, Windows and macOS, plus lint, a scan of the dependencies for known security holes, the three accuracy checks, the API
 fuzzing, the browser tests and the Docker image. Once a week `.github/workflows/weekly.yml` looks for new security holes in the
 packages of main and of the latest release, and keeps one GitHub issue about them.
 
