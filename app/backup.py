@@ -8,7 +8,7 @@ A backup is ONE file: backups/gac-backup-YYYYmmdd-HHMMSS.tgz holding
 The MC Trade contacts export (data/mctrade_contacts.*) is NOT backed up: it is GAC's member list, kept only as long as an
 admin leaves it uploaded (see Admin > Settings). Thumbnails, the AI/job inbox, corrected test cards and lock files are not
 backed up either.
-Seven backups are kept (BACKUP_KEEP); older ones are deleted, but never the last ones with cards to make room for empty ones
+Seven backups are kept (BACKUP_KEEP), for up to 30 days; older ones are deleted, but never the last one with cards
 (see prune). Put GAC_BACKUP_DIR on another disk (a USB drive, a synced folder) so a dead disk doesn't take the backups with it.
 
     python -m app.backup              make a backup now
@@ -22,6 +22,7 @@ import os, sys, io, re, json, time, sqlite3, tarfile, hashlib, shutil, datetime,
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 KEEP = int(os.environ.get("BACKUP_KEEP", "7"))
+KEEP_S = 30 * 86400  # a backup still holds the photos and the people that were deleted after it was made
 # audit 2026-10 P0-9: never back up the AI helper (~3 GB model), the desktop window's browser profile (holds the session
 # cookie), caches, logs or lock/instance files: only the cards database, photos, stored exports and admin uploads matter.
 # corrections/ (the desktop app keeps it in the data folder) holds extra copies of card photos, only for measuring accuracy
@@ -271,17 +272,24 @@ def _before_drop(bs, now):
 
 
 def prune(dest=None, keep=KEEP, new=None):
-    """Keep the newest `keep` backups. Audit 2026-12: seven backups of an empty database (a wiped or wrong data folder)
-    used to push out every good one. So empty ones are counted apart, and the last backup from before a big drop in the
-    number of cards stays for 30 days (as long as photos are kept). Never the new one itself: the clock may be wrong."""
+    """Keep the newest `keep` backups, and none older than 30 days: a scanner that is used now and then kept seven copies of
+    people deleted long ago. But always the newest one with cards. Audit 2026-12: seven backups of an empty database (a wiped
+    or wrong data folder) used to push out every good one. So empty ones are counted apart, and the last backup from before a
+    big drop in the number of cards stays for 30 days, and in any case for the next `keep` backups: after a long break the last
+    good one is older than that. Never the new one itself: the clock may be wrong."""
     if keep <= 0:
         return
     cards = {p: (info(p) or {}).get("cards") or 0 for p in listing(dest)}
     good, empty = [p for p in cards if cards[p]], [p for p in cards if not cards[p]]
-    spare = _before_drop(good[:-keep], max((cards[p] for p in good[-keep:]), default=0))
-    if spare and time.time() - made_at(spare) > 30 * 86400:
+    old = lambda p: time.time() - made_at(p) > KEEP_S
+    stay = [p for p in good[-keep:] if not old(p)] or good[-1:]
+    drop = [p for p in good if p not in stay]
+    # one that can't be read counts as empty: by age it goes only when there is a good one
+    drop += [p for p in empty if p in empty[:-keep] or (good and old(p))]
+    spare = _before_drop([p for p in good if p in drop], max((cards[p] for p in stay), default=0))
+    if spare and old(spare) and len(good) - good.index(spare) > keep:
         spare = None
-    for p in good[:-keep] + empty[:-keep]:
+    for p in drop:
         if p not in (new, spare):
             try:
                 os.remove(p)

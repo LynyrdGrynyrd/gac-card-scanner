@@ -52,7 +52,7 @@ The scanner listens on this computer only and uses plain http there. When `certs
 
 ## Settings and backups
 - **Nightly backups** (one `.tgz` per night at 02:30, or soon after the scanner starts if the computer was off; 7 kept,
-  and backups without cards never push out good ones; admins see a bar on every page when backups fail): Docker writes
+  none for more than 30 days, but always the newest one with cards; admins see a bar on every page when backups fail): Docker writes
   them to the `gac-backups` volume (`/srv/gac/backups`, set by `GAC_BACKUP_DIR`; better, bind-mount a folder on another
   disk, see `docker-compose.yml`). The desktop app keeps them in a folder next to its data folder, named `<data folder>
   Backups` (for example `%LOCALAPPDATA%\GAC Card Scanner Backups` or `~/Library/Application Support/GAC Card Scanner
