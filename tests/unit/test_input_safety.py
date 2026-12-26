@@ -264,7 +264,7 @@ def test_a_long_run_of_digits_in_a_company_is_no_delay():
         assert pl._digit_reading(w) == want, w
 
 
-def test_phone_patterns_still_read_the_same_numbers():
+def test_phone_patterns_still_read_the_same_numbers(env):
     from app import exporting as ex, mctrade_export as mx
 
     for t, want in {

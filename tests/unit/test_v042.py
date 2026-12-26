@@ -102,9 +102,15 @@ def test_v042_merge_replay_refused_no_double_note(env):
 
 
 def test_v042_no_scan_record_is_not_same_scanner(env):
+    from app import auth
+
     ui, st, rev = env["ui"], env["store"], env["rev"]
     a = mk(ui, st, first_name="Quinn", last_name="Hale", emails=["qh@v42ns.example.com"], by="")
     b = mk(ui, st, first_name="Quinn", last_name="Hale", emails=["qh@v42ns.example.com"], by="")
+    # a batch of rev's own. It used to be the shared one, which was rev's only if another test had put a card in it
+    ui.claim_batch("v42ns", dict(auth.db().execute("SELECT * FROM users WHERE username='rev'").fetchone()))
+    for c in (a, b):
+        ui.set_meta(c, batch="v42ns")
     r = rev.post(f"/api/cards/{a}", json={"status": "rejected", "merge_into": b, "card_id": a})
     assert r.status_code == 422 and r.json()["need"] == "merge_other_user"
     d = rev.get(f"/api/cards/{a}").json()

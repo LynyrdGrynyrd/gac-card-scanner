@@ -129,6 +129,36 @@ def test_a_batch_that_two_people_may_have_scanned_gets_no_owner(db):
     assert _sql(db, "SELECT initials FROM users ORDER BY id") == [("AA",), ("RR",), ("RR2",)]
 
 
+def test_people_can_go_on_working_with_an_old_database(db):
+    """Sign in, approve, export, delete on request: the statements of the app of today on tables that were made by the oldest."""
+    from app import auth, main, ui
+    from conftest import Client
+    from openpyxl import load_workbook
+    from test_protect_export import export, record
+
+    _old_db(db)
+    _sql(db, "UPDATE users SET pw=?", auth.hash_pw("made-up-pass-1"))
+    rita, ada = Client(main.app), Client(main.app)
+    for c, name in ((rita, "rita"), (ada, "ada")):
+        r = c.post("/api/auth/login", json={"username": name, "password": "made-up-pass-1"})
+        assert r.status_code == 200, r.text
+    body = {"fields": {"first_name": "Orla"}, "status": "approved", "crm_action": "create_new"}  # "Ann3" is a misread
+    r = rita.post("/api/cards/3", json=body)
+    assert r.status_code == 200, r.text
+    stored = record({"store": ui.store}, export(rita, "b1"))["stored"]
+    wb = load_workbook(os.path.join(ui.EXP, stored))
+    names = {c.value for row in wb.active.iter_rows(min_row=2) for c in row}
+    wb.close()
+    assert "Orla" in names and ui.meta(3)["exported"]
+    r = ada.post("/api/admin/cards/3/delete", json={"confirm": 3})
+    assert r.status_code == 200 and r.json()["export_copies_deleted"] == 1, r.text
+    tables = [t for (t,) in _sql(db, "SELECT name FROM sqlite_master WHERE type='table'")]
+    said = {t: str(_sql(db, f"SELECT * FROM {t}")).lower() for t in tables}
+    assert not [t for t, x in said.items() if "orla" in x or "ann3" in x]
+    assert not os.path.exists(os.path.join(ui.EXP, stored)) and not os.path.exists(db + ".before-upgrade")
+    assert ui.store.get(1)["status"] == "approved" and rita.get("/api/cards/2").status_code == 200
+
+
 def test_only_the_missing_steps_run_and_in_order(db, monkeypatch):
     from app import store
 
