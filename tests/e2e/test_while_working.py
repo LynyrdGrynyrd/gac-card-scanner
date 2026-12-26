@@ -1,0 +1,179 @@
+"""The pages on a slow or failing network, while somebody goes on working: reload and app update during an upload, leaving a card
+while Approve runs, lost answers, late answers, and a phone whose pairing ends. Made-up cards only."""
+
+import contextlib, json, os, re, time
+from conftest import ADMIN, _free_port, serve
+from playwright.sync_api import expect
+from test_flows import CARDS, STATE, card_json, signed_in_admin, wait_card
+from test_v045 import CLEAN, _db, _open, _set
+from test_v046 import _reviewer
+
+
+def _person(first, last, n):
+    dom = f"{last.lower()}-works.com"
+    return dict(
+        CLEAN,
+        first_name=first,
+        last_name=last,
+        emails=[f"{first.lower()}@{dom}"],
+        website=dom,
+        company=f"{last} Works",
+        phones=[{"type": "work", "number": f"(330) 555-08{n}"}],
+    )
+
+
+def _cards(page, server, batch, *people, show=True):
+    """A batch of cards made straight in the database (nothing here is about reading photos). The first one is open."""
+    page.goto("/ui#export")  # any page: the address is needed to ask who is signed in
+    me = page.request.get("/api/me").json()
+    c, ids, t = _db(server), [], time.time()
+    with c:
+        for who in people:
+            row = (t, "pending", "test", "", json.dumps(who), f"no-photo-{batch}.jpg".replace(" ", "-"))
+            q = "INSERT INTO cards(created,status,engine,raw_text,fields,image) VALUES(?,?,?,?,?,?)"
+            ids.append(c.execute(q, row).lastrowid)
+            q = "INSERT INTO card_meta(card_id,batch,batch_label,filename) VALUES(?,?,?,'')"
+            c.execute(q, (ids[-1], batch, batch))
+            q = "INSERT INTO card_history(card_id,ts,reviewer,action) VALUES(?,?,?,'scanned')"
+            c.execute(q, (ids[-1], t, me["initials"]))
+        c.execute("INSERT INTO batch_owners(batch,user_id,ts) VALUES(?,?,?)", (batch, me["id"], t))
+    c.close()
+    page.evaluate("ids => { sessionStorage.order = JSON.stringify(ids) }", ids)
+    if show:
+        _open(page, ids[0])
+    return ids
+
+
+class Held:
+    """Requests that wait until let_go(): a slow network, without a guess at how long the test needs."""
+
+    def __init__(self, page, url, method=None):
+        self.page, self.url, self.waiting, self.open = page, url, [], False
+
+        def on(route):
+            if self.open or (method and route.request.method != method):
+                return route.continue_()
+            self.waiting.append(route)
+
+        self.on = on
+        page.route(url, on)
+
+    def arrived(self, n=1):
+        for _ in range(100):
+            if len(self.waiting) >= n:
+                return
+            self.page.wait_for_timeout(50)
+        raise AssertionError(f"{len(self.waiting)} of {n} requests came")
+
+    def let_go(self):
+        self.open = True
+        for r in self.waiting:
+            r.continue_()
+        self.waiting = []
+
+
+@contextlib.contextmanager
+def _offline_ok(browser, server):
+    """A signed-in page whose console may hold failed requests (new_page allows none); script errors still count."""
+    ctx = browser.new_context(base_url=server["base"], accept_downloads=True)
+    ctx.set_default_timeout(20000)
+    ctx.add_cookies(STATE["admin"]["cookies"])
+    page, errors = ctx.new_page(), []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        yield page
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
+def _status(page, cid, want):
+    for _ in range(40):
+        if card_json(page, cid)["status"] == want:
+            return
+        page.wait_for_timeout(200)
+    assert card_json(page, cid)["status"] == want
+
+
+# ---------------------------------------------------------------- uploads
+def _start_upload(page, names, batch):
+    page.goto("/ui#upload")
+    page.evaluate("() => { sessionStorage.whoSigned = '1' }")
+    page.locator("#upMore > summary").click()
+    page.get_by_label("Batch name").fill(batch)
+    page.locator("#fPhotos").set_input_files([os.path.join(CARDS, n) for n in names])
+
+
+FIVE = ["card1_left.jpg", "card2_center.jpg", "card3_dark.jpg", "card1_left.jpg", "card2_center.jpg"]
+
+
+def test_a_reload_during_an_upload_asks_first_and_says_what_is_unsure(new_page):
+    page = signed_in_admin(new_page)
+    jobs = Held(page, "**/api/jobs", "POST")
+    _start_upload(page, FIVE, "E2E reload")
+    jobs.arrived(3)
+    rows = page.locator("#batchList li")
+    expect(rows.filter(has_text="Uploading…")).to_have_count(3)
+    asked = []
+
+    def answer(d):
+        asked.append(d.type)
+        d.accept()  # reload anyway
+
+    page.on("dialog", answer)
+    page.goto("/ui#queue?s=pending&batch=all")  # leaving the Scan page doesn't stop the upload
+    page.reload()
+    assert asked == ["beforeunload"]
+    # the photos are gone with the page: the queue doesn't wait for them as if they were still being read
+    expect(page.locator("#fBatch")).to_be_enabled(timeout=15000)
+    assert "being read" not in page.locator("#v-queue").inner_text()
+    page.goto("/ui#upload")
+    expect(rows.filter(has_text="This photo may have arrived. Check the queue before adding it again.")).to_have_count(
+        3
+    )
+    expect(rows.filter(has_text="Not sent before the page reloaded. Add this photo again.")).to_have_count(2)
+    expect(page.locator("#clearBatch")).to_be_visible()
+    page.reload()
+    assert asked == ["beforeunload"]  # nothing is waiting any more: no question
+
+
+def test_signing_out_during_an_upload_does_not_ask_twice(new_page):
+    page = signed_in_admin(new_page)
+    # its own sign-in: signing out must not end the one the other tests use
+    page.goto("/login")
+    page.request.post("/api/auth/login", data={k: ADMIN[k] for k in ("username", "password")}, headers=_origin(page))
+    jobs = Held(page, "**/api/jobs", "POST")
+    _start_upload(page, FIVE[:2], "E2E sign out")
+    jobs.arrived(2)
+    asked = []
+    page.on("dialog", lambda d: (asked.append(d.type), d.accept()))
+    page.locator("#logout").click()
+    expect(page).to_have_url(re.compile("/login"))
+    assert asked == []
+
+
+def _origin(page):
+    return {"Origin": re.match(r"https?://[^/]+", page.url).group(0)}
+
+
+def test_an_app_update_during_an_upload_keeps_the_waiting_photos(new_page):
+    page = signed_in_admin(new_page)
+    jobs = Held(page, "**/api/jobs", "POST")
+    _start_upload(page, FIVE, "E2E update")
+    jobs.arrived(3)
+
+    def newer(route):
+        r = route.fetch()
+        route.fulfill(response=r, headers={**r.headers, "x-gac-asset": "0123456789ab"})
+
+    page.route("**/api/batches*", newer)
+    page.evaluate("() => { window.samePage = true }")
+    page.goto("/ui#queue?s=pending&batch=all")
+    expect(page.locator("#verWarn")).to_contain_text("The scanner was updated.")
+    page.wait_for_timeout(500)
+    assert page.evaluate("() => window.samePage === true")
+    page.unroute("**/api/batches*")
+    jobs.let_go()
+    page.goto("/ui#upload")
+    # three photos and two copies of them: every one was sent and answered
+    expect(page.locator("#batchSummary")).to_contain_text("5 of 5 finished", timeout=180000)
