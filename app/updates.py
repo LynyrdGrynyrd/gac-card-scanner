@@ -1,6 +1,6 @@
-"""Update check: on startup (unless an admin turned it off) ask GitHub Releases for the latest version of
-LynyrdGrynyrd/gac-card-scanner and show a banner with a link to the release notes when it is newer. Never downloads or
-installs anything. Only the public, unauthenticated releases API is called; no card data or usage data is sent."""
+"""Update check: on startup and then once a day (unless an admin turned it off) ask GitHub Releases for the latest version of
+LynyrdGrynyrd/gac-card-scanner; Admin > Settings says when it is newer, with a link to it. Never downloads or installs
+anything. Only the public, unauthenticated releases API is called; no card data or usage data is sent."""
 
 import json, os, re, threading, time, urllib.request
 from fastapi import APIRouter
@@ -108,11 +108,21 @@ def check_in_background():
     if os.getenv("GAC_UPDATE_CHECK", "1") == "0":
         return
 
-    def run():
-        time.sleep(3)
-        check()
+    if not any(t.name == "update-check" for t in threading.enumerate()):  # once per process, also if serving restarts
+        threading.Thread(target=_loop, daemon=True, name="update-check").start()
 
-    threading.Thread(target=run, daemon=True, name="update-check").start()
+
+def _loop():
+    """2026-12: it looked once, at the start, so a scanner that stays on never heard of a new version. The clock decides:
+    sleep() doesn't count the time a laptop is closed. After a failure (no internet yet) it tries again in an hour."""
+    time.sleep(3)
+    while True:
+        try:
+            if STATE["error"] or time.time() - (STATE["checked"] or 0) >= 86400:
+                check()
+        except Exception as e:  # e.g. a locked database: next time
+            STATE["error"] = type(e).__name__
+        time.sleep(3600)
 
 
 router = APIRouter()
@@ -130,7 +140,8 @@ def update_status():
         "update_available": bool(avail),
         "url": STATE.get("url") if avail else None,
         "name": STATE.get("name") if avail else None,
+        "checked": bool(on and STATE.get("checked") and not STATE.get("error")),
         # round 20 (e): the top-of-page banner is OFF in the local pilot (GAC_UPDATE_BANNER=1 turns it on, admins only);
-        # Admin > Settings still shows the version status
+        # Admin > Settings shows the version status
         "show_banner": os.getenv("GAC_UPDATE_BANNER", "0") == "1",
     }

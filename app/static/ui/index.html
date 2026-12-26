@@ -215,6 +215,7 @@
   </div>
   <div id="t-settings" hidden>
     <div id="sBackupWarn" class="alert bad" role="alert" hidden></div>
+    <p class="small" id="sVersion"></p>
     <div class="panel scard">
       <h2>AI check</h2>
       <label class="chk"><input type="checkbox" id="sAI"> <b>AI check on</b></label>
@@ -266,7 +267,7 @@
       <div class="f"><label for="sPh">Phone format</label><select id="sPh"><option value="gac">330-555-0181 (GAC style)</option><option value="e164">+13305550181 (international)</option></select></div>
       <label class="chk"><input type="checkbox" id="sCorr"> <span>Keep corrected cards as test examples</span></label>
       <p class="small">Off by default. Saves a copy of the photo; deleted with the card.</p>
-      <label class="chk"><input type="checkbox" id="sUpdChk"> Check for new versions at startup</label>
+      <label class="chk"><input type="checkbox" id="sUpdChk"> Check for new versions once a day</label>
       <p class="small">Only checks. Never installs.</p>
     </details>
     <div class="btns savebar"><button class="btn primary" id="sSave">Save settings</button></div>
