@@ -375,6 +375,10 @@ def _stop_leftover():
         while _leftover() == pid and time.monotonic() < end:
             time.sleep(0.1)
         if _leftover() != pid:
+            # Linux takes the program's name away first and closes its port last: half a second later with gigabytes in memory.
+            # start() took that port for another program's, and the AI stayed off.
+            while _port_answers() and time.monotonic() < end:
+                time.sleep(0.1)
             return _forget()
 
 
