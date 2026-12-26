@@ -10,7 +10,7 @@ Everything about the key and the on/off rule is in this file, so it can be revie
   follows a redirect (urllib would copy the Authorization header to the other host) and sends a 127.0.0.1 address past any proxy.
 app/vlm.py asks active() before every request and builds the request; this module never builds a card request."""
 
-import json, os, re, urllib.error, urllib.request
+import json, os, re, socket, urllib.error, urllib.request
 from urllib.parse import urlsplit
 from . import demo, paths
 
@@ -32,9 +32,9 @@ def _settings():
 class CloudError(Exception):
     """A short calm message only: never the provider's text, never the key. kind: refused | redirect | http | unreachable | format | off."""
 
-    def __init__(self, msg, kind="http", code=None):
+    def __init__(self, msg, kind="http", code=None, sent=True):
         super().__init__(msg)
-        self.kind, self.code = kind, code
+        self.kind, self.code, self.sent = kind, code, sent  # sent: False when the service can't have got the card
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -65,6 +65,7 @@ def post(base, path, body, key, timeout):
         raise CloudError(
             "cloud service connection failed" if isinstance(e, OSError) else "cloud service answer unusable",
             "unreachable",
+            sent=not isinstance(getattr(e, "reason", None), (socket.gaierror, ConnectionRefusedError)),
         ) from None
     try:
         out = json.loads(raw)

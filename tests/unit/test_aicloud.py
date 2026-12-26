@@ -682,3 +682,56 @@ def test_everyone_is_told_which_service_reads_the_cards_and_nothing_else(env, pr
     assert told() == "Google Gemini (generativelanguage.googleapis.com)"
     cloud.clear_key()
     assert told() is None  # nothing can be sent
+
+
+def card_in(env, batch):
+    c, _ = env["ui"].ingest(open(CARD1, "rb").read(), None, ".jpg", meta_kw={"batch": batch, "filename": "f.jpg"})
+    return c
+
+
+def ai_rows(env, cid):
+    return [h for h in env["ui"].history(cid) if h["action"] == "ai_checked"]
+
+
+def test_the_history_says_which_service_read_the_card_also_after_a_removal(env, provider, monkeypatch):
+    from app import vlm
+
+    ui, adm = env["ui"], env["adm"]
+    cid = card_in(env, "clh")
+    monkeypatch.setattr(vlm, "URL", provider + "/llama")
+    ui._ai_run(cid, ["read"])  # on this computer: the row is as it always was
+    (local,) = ai_rows(env, cid)
+    assert "service" not in local["detail"] and "read by" not in local["text"]
+    turn_on(provider)
+    ui._ai_run(cid, ["requested"])
+    row = ai_rows(env, cid)[-1]
+    assert row["detail"]["service"] == "127.0.0.1" and row["text"].endswith("; read by 127.0.0.1")
+    assert adm.post(f"/api/admin/cards/{cid}/delete", json={"confirm": cid}).status_code == 200
+    a, b = ai_rows(env, cid)
+    assert "service" not in a["detail"] and b["detail"]["service"] == "127.0.0.1"
+    assert b["text"] == "double-check, sent to 127.0.0.1 [personal details removed on request]"
+    assert "Summit" not in json.dumps([a, b]) and "Maria" not in json.dumps([a, b])
+
+
+def test_a_card_that_was_sent_without_getting_a_reading_says_so_once(env, provider, monkeypatch):
+    """The photo has left the computer whatever came back, so a removal request has to go to that service too."""
+    from app import vlm
+
+    ui = env["ui"]
+    turn_on(provider)
+    cid = card_in(env, "clf")
+    Stub.status = 500
+    ui._ai_run(cid, ["read"])
+    ui._ai_run(cid, ["read"])
+    (row,) = ai_rows(env, cid)
+    assert row["detail"]["service"] == "127.0.0.1"
+    assert row["text"] == "double-check: sent to 127.0.0.1, no reading came back"
+    Stub.status = 200  # it doesn't keep a later reading from filling in the form
+    ui._ai_run(cid, ["read"])
+    assert ai_rows(env, cid)[-1]["detail"]["applied"] is True
+    other = card_in(env, "clf2")
+    turn_on("http://127.0.0.1:1")  # nobody there: nothing was sent
+    ui._ai_run(other, ["read"])
+    monkeypatch.setattr(vlm, "extract", lambda *a, **k: 1 / 0)
+    ui._ai_run(other, ["read"])
+    assert ai_rows(env, other) == []

@@ -189,6 +189,7 @@ def _cloud_post(body):
     if not cfg:  # off, demo mode, no key, or an address that is not https
         raise CloudError("cloud reading is not set up", "off")
     base, model, key = cfg
+    LAST["service"] = cloud.service()  # for the card's history, also when no answer comes back
     image, text = body["messages"][0]["content"]
     b = {k: v for k, v in body.items() if k != "cache_prompt"}  # llama.cpp-only field
     b.update(
@@ -237,7 +238,6 @@ def extract(
     else:
         req = urllib.request.Request(URL + "/v1/chat/completions", json.dumps(body).encode(), _headers())
         resp = json.loads(_open(req, timeout).read())
-    LAST.clear()
     LAST.update(resp.get("timings") or {})
     LAST["img"] = img.size
     out = resp["choices"][0]["message"]["content"]

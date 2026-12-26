@@ -4267,7 +4267,7 @@ _AI_META = (
 )  # what pipeline.scan computes ABOUT the values
 
 
-def _ai_apply(cid, c, r, why, secs, read=None):
+def _ai_apply(cid, c, r, why, secs, read=None, by=None):
     """AIFILL: the card's fields become what pipeline.scan(photo, vlm_result=answer) gave (merge confidences and needs_review
     included, so fields where rules and model disagree show 'Check'). Each changed field's source is 'ai': low_fields counts
     only edited*/confirmed*, and lists every 'ai' field as Check, so a person still has to look. Caller holds WRITE_LOCK + tx and has checked _ai_blocker."""
@@ -4329,9 +4329,18 @@ def _ai_apply(cid, c, r, why, secs, read=None):
         cid,
         "AI",
         "ai_checked",
-        detail={"changed": changed | lost, "applied": True, "seconds": secs} | _ai_differs(g, src, read),
+        detail={"changed": changed | lost, "applied": True, "seconds": secs} | _ai_differs(g, src, read) | (by or {}),
     )
     return True
+
+
+def _ai_sent(cid, by):
+    """A cloud service got the card but no reading came back: the history says so, once for each service."""
+    try:
+        if by and not any((h["detail"] or {}).get("service") == by["service"] for h in history(cid)):
+            log(cid, "AI", "ai_checked", detail={"changed": {}, "failed": True} | by)
+    except Exception as e:  # the card must still leave the state "checking"
+        print(f"AI check: history of card {cid} not written: {e!r}", flush=True)
 
 
 def _ai_run(cid, why):
@@ -4340,6 +4349,7 @@ def _ai_run(cid, why):
     reviewer accepts or keeps each value in the review screen (so typed, unsaved edits can never be overwritten)."""
     from . import vlm, merge
 
+    by = {}  # {"service": name} when a cloud service got the card
     try:
         started = time.time()
         set_meta(cid, ai_status="checking", ai_detail=json.dumps({"why": why, "started": started}))
@@ -4351,7 +4361,12 @@ def _ai_run(cid, why):
         v0 = card_version(c)  # the card as the read starts: a change meanwhile turns the result into suggestions
         with open(p, "rb") as fh:
             data = fh.read()
-        v = vlm.extract(data, c["raw_text"] or "")
+        vlm.LAST.pop("service", None)
+        try:
+            v = vlm.extract(data, c["raw_text"] or "")
+        finally:
+            if vlm.LAST.get("service"):
+                by = {"service": vlm.LAST["service"]}
         read = _ai_read(v)
         r = None
         why_not = ""  # why_not: a short code (never a card value) for a reading that was NOT applied: kept in ai_detail, the history row and the console
@@ -4374,7 +4389,10 @@ def _ai_run(cid, why):
             # cancelled meanwhile (the card was approved/rejected during the check)
             if meta(cid).get("ai_status") != "checking":
                 log(
-                    cid, "AI", "ai_checked", detail={"changed": {}, "suggested": [], "seconds": secs, "cancelled": True}
+                    cid,
+                    "AI",
+                    "ai_checked",
+                    detail={"changed": {}, "suggested": [], "seconds": secs, "cancelled": True} | by,
                 )
                 return
             c = store.get(cid)
@@ -4382,7 +4400,7 @@ def _ai_run(cid, why):
                 blocker = _ai_blocker(cid, c, v0)
                 if blocker:
                     why_not = "touched_during:" + blocker
-                elif _ai_apply(cid, c, r, why, secs, read):
+                elif _ai_apply(cid, c, r, why, secs, read, by):
                     AI_RETRIES.pop(cid, None)
                     return
                 else:
@@ -4438,9 +4456,12 @@ def _ai_run(cid, why):
                 "ai_checked",
                 detail={"changed": {}, "suggested": list(changed), "seconds": secs}
                 | ({"not_applied": why_not} if why_not else {})
-                | _ai_differs(f, src, read),
+                | _ai_differs(f, src, read)
+                | by,
             )
     except Exception as e:
+        if getattr(e, "sent", True):
+            _ai_sent(cid, by)
         if reader.STOPPING.is_set():
             return  # the app is closing (and the AI with it): still 'checking', so the next start reads this card
         slow = isinstance(e, TimeoutError) or "timed out" in str(e).lower()

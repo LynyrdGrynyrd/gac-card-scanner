@@ -2420,11 +2420,16 @@ $("#backFile").onchange = async e => {
 $("#bDelete").onclick = async () => {
   // the copies merged into this card are cards of their own, with the photo and all details
   const copies = (S.cur.merged_copies || []).map(i => "#" + i).join(", ");
+  // the services that got this card, also when cloud reading has been switched off since
+  const sentTo = [...new Set(S.cur.history.map(h => (h.detail || {}).service).filter(Boolean))].join(", ");
   const r = await ask({
     title: `Delete card #${S.cur.id} permanently?`,
     html:
       (copies
         ? `<p><b>Copies of this card stay, with the photo and the details: ${esc(copies)}.</b> Delete each of them too.</p>`
+        : "") +
+      (sentTo
+        ? `<p><b>This card was sent to ${esc(sentTo)}.</b> Ask that service to delete the photo and the text too.</p>`
         : "") +
       `<p>For removal requests. Deletes the photo, details and stored export copies. This can't be undone. The audit log keeps who did what and when, with personal details removed. Files already in MC Trade must be removed there.</p><details class="more small"><summary>More</summary>Details it gave to another card in a merge are deleted there too. Export files already downloaded to a computer must be deleted there as well. The scanner's backups still hold the card for up to 30 days; restoring one doesn't bring it back.</details>`,
     buttons: [
