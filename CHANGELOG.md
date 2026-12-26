@@ -265,6 +265,66 @@
 - **Two email addresses of different companies on one card show Check**, because the second one is often from a sticker or small print. If a card has a work and a private address, have a quick look and go on.
 - **Not read by the AI** marks cards that were scanned while the AI was off, in the Review queue and on the card. Before, they looked like cards it had read.
 
+### The demo, and Docker
+- **Trying the demo can no longer delete your cards.** Demo mode clears its data folder when it starts. It now refuses to start in a folder that belongs to a scanner in use, and says how to give it an empty folder. Before, starting it once in the normal folder deleted every card, photo and export there.
+- **The demo login ends with the demo.** If the demo was ever started in your scanner's folder, its login, whose password is public, kept working there. The next normal start switches it off. If somebody used that login for the only admin account, it stays on and asks for a new password.
+- Docker: when the scanner cannot read the https key or certificate, it stops and shows the command that fixes it. Before, it stopped with a Python error, or served plain http without a word when the whole `certs` folder was closed. The https steps are in HANDOFF.md.
+- The guide and the files for publishing a demo on the internet are removed: there is no hosted version. Demo mode stays, for trying the scanner on your own computer (docs/DEVELOPING.md, "Demo mode").
+
+### Installers and start files
+- The Mac app now says which macOS it needs (macOS 14 on Apple silicon, macOS 15 on Intel), and a release is stopped if any part of it needs a newer one. Before, an app could be released that did not start on a macOS version we promise.
+- The Windows and Mac apps are built with a current Python 3.12 (3.12.16). Before, they had 3.12.10 from April 2025, which gets no more security fixes.
+- Every week the project looks for security holes that became known in the parts of the latest release, and keeps one public issue about them.
+- `start.command` and `start.bat` stop with a message when the installation fails, for example because the connection was lost. Before, they went on and installed versions nobody had tested. With a Python other than 3.12 or 3.13, and on Macs with an Intel processor, they still try the newest matching versions, because the tested ones do not fit there.
+- Everything that goes into the installers is a fixed version. The build tools, Python and Tesseract's language data are also compared with a checksum. A release without proof of where it was built is no longer published, and the list of checksums (`SHA256SUMS.txt`) has that proof too.
+- README says how to remove the app and all its data from a Mac. Dragging it to the Trash keeps the cards, photos and backups.
+
+### MC Trade updates
+- **A shared office mailbox no longer changes the wrong person in MC Trade.** An update used to need only the same email address. Now the name has to fit as well. Otherwise the card waits, and the review page shows both names.
+- **An update goes only to the contact you saw.** If the contacts file is replaced and the card now matches somebody else, the scanner holds the card and asks again.
+- **"Add as new" now works for a look-alike.** For a colleague on the same mailbox or somebody with the same name, press **Somebody else: add as new**. The card goes into the import file with a **Check** line. You can also do this on an approved card until it is exported, and take it back with **Change**.
+- **The page says what the MC Trade file does with the card.** It used to say "Approve adds it as new" for cards that were then left out of the file. The review page, the queue and the bulk approve question now say so.
+- **A possible match is marked Check in the export too.** If the review page says that a person may already be in MC Trade, the READ-ME and the CSV say it as well, with the MC Trade number. An update that rests on the name and phone only, with no email to compare, is marked Check too.
+- **A contacts file that can't be read stops the MC Trade export.** Before, everybody counted as new until the file was uploaded again. Now the export says what is wrong and works again as soon as the file is free. Spreadsheet (CSV) and vCard exports still work meanwhile.
+- The settings show the year and the age of the MC Trade contacts file, and say so when the file can't be read.
+- Organizations in the contacts file are no longer taken for people, and contacts marked Inactive are shown as such.
+- The READ-ME lists every update that changes a last name, and no longer promises that MC Trade keeps the member-since date.
+
+### Cards that name no person
+- **A shop's card can now be approved without inventing a person.** Tick **No person on this card (business only)** under the name. The card then needs a company but no name, and you can approve it alone or in bulk. Typing a name takes the tick off.
+- **A business-only card stays in the scanner, the CSV and the contact file, under the company name.** It is not in the MC Trade files, because MC Trade imports people. The Save dialog, the Preview and the READ-ME list it as "Business only: no person to import".
+- **The scanner no longer makes a person of a shop's name.** "Rose Garden" above "Fine Chinese Dining" used to become a contact called Rose Garden. Now it is the company, marked **Check**, and the name stays empty. This also works when the shop's name is printed on two lines.
+- **A name that nothing else on the card backs up now shows "Check"**: no job title the scanner knows, no letters after the name and no email that fits it. The name itself is kept, unless it reads like a shop's name and no other line is clearly the company.
+- When a card has a company but no name, it now says what to do: "No person found. If the card names nobody, tick Business only."
+- Two businesses without a name are no longer taken for the same person.
+
+### Privacy texts and documentation
+- **The privacy page and the privacy note now say what goes online.** When it starts and once a day, the scanner asks GitHub whether there is a newer version (an admin can turn this off under Admin → Settings → Advanced), and the AI helper is downloaded from GitHub and Hugging Face if an admin asks for it. Neither sends any card data. The privacy page in the app did not mention this before.
+- The privacy note now also says that photos sent with **Scan with phone** are not encrypted on their way over the office Wi-Fi, and how long the uploaded MC Trade contacts file is kept.
+- The README gives the accuracy figures in one place and says plainly how often the scanner is wrong: on sharp photos of printed cards it got 73% of the fields right without the AI, and only one photo in five completely right. Every card needs a look.
+- `start-ai-checker.command` no longer offers the older AI model Qwen2.5-VL-3B (`GAC_VLM=qwen25-3b`): its licence forbids commercial use. It starts the model the app downloads, Qwen3-VL-4B.
+
+### Finding a card in the review queue
+- **Search finds a card by anything on it**: name, company, job title, any of its emails, phone number, website, address, note or file name. Type the words in any order, with or without accents ("muller jurgen" finds Jürgen Müller). A phone number can be typed with or without spaces, dashes, country code or extension. **#12** still finds card 12.
+- **Under "All batches", search and "Needs admin" now look at every card.** Before, they looked only at the first 200 and said "No cards match", as if the person had never been scanned.
+- An empty list now says what was looked at, for example "No match in the first 200 of 640 cards. Load more to look further."
+- The "needs admin" badge at the top is now a link to exactly those cards.
+- The filter "Not exported" is now **"Not in an MC Trade file yet"** and agrees with the Export page. A CSV download no longer counts as exported there, and a card changed after its MC Trade file is shown again.
+- Clicking "Review queue" a second time while its cards are loading no longer leaves an empty list.
+- Reviewers no longer see "Show archived". It could not show them anything; an admin can bring a batch back.
+- When Undo keeps a change somebody made later, the message names the field ("Job title") instead of an internal name, and says nothing when there is nothing to tell.
+- What you type in a search is no longer written to the server log.
+
+### Temporary passwords and exports
+- **A temporary password must now be replaced before anything else.** If an admin gave you a password (new account or reset), the scanner asks for your own at the next sign-in, and nothing works until you have chosen one. The box used to have a "Later" button; it now has "Sign out". The temporary password itself is not accepted as the new one. Anyone who pressed "Later" before is asked once after the update.
+- A new password, or an admin deactivating an account, now also ends that person's "Scan with phone" connection. The phone says to scan a new code. A sign-in with the old password that was under way at that moment no longer gets through.
+- Five wrong tries in the "Current password" box now lock it for 5 minutes, as on the sign-in page, and are listed in the audit log.
+- **Opening a link can no longer start an export.** Only the Export page can make the files and mark the cards as sent; a link shows a preview at most. If the Export page was open while the scanner was updated, it says "reload the page, then export again", and nothing is marked. If you have a script of your own that exports by link, it stops working.
+
+### More tests
+- (Section for developers; nothing changes for users.) More of the scanner's safety rules now have a test that fails when the rule is missing: signing in and out, deleting a person on request, merging, Undo and what goes into an export. Of 186 deliberately planted mistakes the tests now notice 169, against 126 before.
+- Deleting a person on request takes only the card's own number as the confirmation. Before, a script that sent `true` could delete card number 1. The page always sent the number.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

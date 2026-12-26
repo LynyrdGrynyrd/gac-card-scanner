@@ -388,7 +388,7 @@ def test_the_script_address_is_off_in_the_demo(monkeypatch):
     from app import demo
 
     monkeypatch.setenv("GAC_DEMO", "1")
-    req = types.SimpleNamespace(url=types.SimpleNamespace(path="/api/scan"), method="POST", headers={})
+    req = types.SimpleNamespace(scope={"path": "/api/scan"}, method="POST", headers={})
     assert demo.refuse(req).status_code == 403
 
 

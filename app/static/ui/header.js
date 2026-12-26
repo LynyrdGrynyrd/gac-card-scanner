@@ -1,7 +1,7 @@
 // Header: signed-in user, password, sign-out, Undo, the pending badge, the AI badge and the update banner.
 import {S} from "./core/state.js";
 import {$, $$, SS, esc, fmtEta, plural} from "./core/dom.js";
-import {call, post} from "./core/api.js";
+import {call, onTemporaryPw, post} from "./core/api.js";
 import {clearDrafts, keepDraft} from "./core/store.js";
 import {onCardUndo, toast} from "./ui/toast.js";
 import {ask} from "./ui/dialog.js";
@@ -32,14 +32,23 @@ async function loadMe() {
   $("#navAdmin").hidden = S.ME.role !== "admin";
   $("#archiveAll").hidden = S.ME.role !== "admin";
   $("#archiveBatch").hidden = S.ME.role !== "admin";
+  $("#fArchL").hidden = S.ME.role !== "admin"; // a reviewer's list of batches has no archived ones to choose
   if (S.ME.role !== "admin")
     $$("#exStatus option[value=all], #exStatus option[value=pending], #exStatus option[value=rejected]").forEach(o =>
       o.remove(),
     );
-  if (S.ME.must_change)
-    setTimeout(() => changePw("Please choose your own password (the one you were given is temporary)."), 400);
 }
-function changePw(reason) {
+onTemporaryPw(async () => {
+  if ($("#dlg").open || $("#swapWarn")) return; // every request is refused, but one box is enough
+  const a = await changePw("Please choose your own password (the one you were given is temporary).", {
+    label: "Sign out",
+    value: "out",
+  });
+  if (a.value === "out") $("#logout").click();
+  // the page starts over, now that the server answers; not while photos wait here for the sign-in (views/upload.js)
+  else if (a.value && !(window.gacBusy && window.gacBusy())) location.reload();
+});
+function changePw(reason, other = {label: "Later", value: null}) {
   return ask({
     title: "Change password",
     html: `<p>${esc(reason || "")}</p><label for="pwOld">Current password</label><input id="pwOld" type="password" autocomplete="current-password" autofocus>`,
@@ -55,12 +64,8 @@ function changePw(reason) {
         return e.message;
       }
       toast("Password changed.");
-      S.ME.must_change = 0;
     },
-    buttons: [
-      {label: "Change password", cls: "primary", value: 1, needInput: true, primary: true},
-      {label: "Later", value: null},
-    ],
+    buttons: [{label: "Change password", cls: "primary", value: 1, needInput: true, primary: true}, other],
   });
 }
 $("#pwChange").onclick = () => changePw();
@@ -265,7 +270,7 @@ async function refreshCounts() {
     const na = $("#naBadge");
     if (na) {
       na.hidden = !c.needs_admin;
-      na.textContent = `${c.needs_admin || 0} ${c.needs_admin === 1 ? "needs" : "need"} admin`;
+      na.firstElementChild.textContent = `${c.needs_admin || 0} ${c.needs_admin === 1 ? "needs" : "need"} admin`;
     } // v0.4.6 #3 (admins only)
     if ($("#v-queue").hidden) $$("#statusTabs button span").forEach(x => (x.textContent = ""));
     return c;

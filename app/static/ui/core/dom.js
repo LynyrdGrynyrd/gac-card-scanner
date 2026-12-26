@@ -14,6 +14,7 @@ const LABEL = {
   website: "Website",
   address: "Address",
   first_name: "First name",
+  no_person: "Business only",
   last_name: "Last name",
   social: "Social profiles",
   note: "Note",

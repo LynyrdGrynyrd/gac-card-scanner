@@ -324,7 +324,8 @@ def read_crm(path):
     people, orgs = [], []
     for r in raw:
         g = {k: (r.get(h, "") if h else "") for k, h in pick.items()}
-        is_org = truthy(g["org_ind"]) if pick["org_ind"] else (not g["first_name"] and not g["last_name"])
+        # MC Trade's word for an organization in that column is not known: no person's name means it is one, whatever it says
+        is_org = truthy(g["org_ind"]) or not f"{g['first_name'] or ''}{g['last_name'] or ''}".strip()
         (orgs if is_org else people).append(g)
     is_sample = any(g["sample"] == "SAMPLE-FAKE" for g in people + orgs)
     return people, orgs, pick, is_sample

@@ -67,6 +67,7 @@ BODY_KEYS = {
         "merge_into",
         "crm_action",
         "crm_auto",
+        "crm_seen",
         "crm",
         "confirm_cross_batch",
         "keep_apart",

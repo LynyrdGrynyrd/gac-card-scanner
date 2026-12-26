@@ -22,7 +22,7 @@ Format with `ruff format .` (Python, `ruff.toml`; CI checks it) and `npx prettie
 (`.prettierrc.json`; CI has no Node, so nothing checks it). Lint exactly as CI does (`.github/workflows/ci.yml`, job `lint`):
 `ruff check --isolated --select E9,F63,F7,F82,B006,B008 --config "lint.flake8-bugbear.extend-immutable-calls=['fastapi.Body','fastapi.File','fastapi.Form']" --config "lint.per-file-ignores={'app/vlm.py'=['B008']}" app tests`
 
-CI runs the unit tests on **Ubuntu, Windows and macOS**, plus ruff, pip-audit, the accuracy gates, API fuzzing and e2e.
+CI runs the unit tests on **Ubuntu, Windows and macOS**, plus ruff, pip-audit, the accuracy gates, API fuzzing, e2e and the Docker image.
 In Claude Code cloud sessions `.claude/hooks/session-start.sh` installs Tesseract and a `.venv` automatically.
 
 ## Hard rules
@@ -63,9 +63,9 @@ In Claude Code cloud sessions `.claude/hooks/session-start.sh` installs Tesserac
   (copies in `bench/real/`, totals on the screen; `bench/README.md`). Or build a set from a scanner's database with
   `bench/extract_eval_set.py --data-dir <data folder>` (read-only; writes to the app's corrections folder, covered by
   retention) and score it with `bench/eval_bench.py <out>/gt.json <out> --show`.
-- `OSS-SURVEY.md` lists what was tried and rejected (PP-OCRv5, docTR, usaddress, probablepeople, rembg, Splink, GLiNER)
-  with numbers. Its 2026-10-15 re-check found RapidOCR 3.x + PP-OCRv6 small clearly better on synthetic cards (not yet
-  adopted: needs a real-card check and the opencv-headless conflict solved).
+- `OSS-SURVEY.md` lists what was tried and rejected (PP-OCRv5, PP-OCRv6, docTR, usaddress, probablepeople, rembg, Splink, GLiNER)
+  with numbers. PP-OCRv6 small was clearly better on synthetic cards, but on 36 real cards it changed next to nothing (11
+  fields fixed, 9 broken), so the app stays on PP-OCRv4. Most misses on real cards come from the rules, not from the OCR.
 - `tests/synth2` is a development set: the same generator with other seeds scores ~20 fields lower. Check a parser
   change on freshly generated cards too, not only on synth2. The generator needs `faker`, which is not a pinned test tool:
   `uv run --no-project --with faker --with qrcode --with pillow --with numpy python tests/gen_synth2.py --seed 2027 --output-dir <folder outside the repo>`,
@@ -82,5 +82,4 @@ In Claude Code cloud sessions `.claude/hooks/session-start.sh` installs Tesserac
   behaviour changes.
 
 ## Open product decisions (ask the owner, don't decide in code)
-Server-side enforcement of `must_change` passwords; export via POST instead of GET; retention counted from the scan
-date; code-signing certificates. See the "Still open" list in `docs/AUDIT-2026-10-15.md`.
+The "Still open" list in `docs/AUDIT-2026-10-15.md`, with what became of each item. Decisions already made: `DECISIONS.md`.

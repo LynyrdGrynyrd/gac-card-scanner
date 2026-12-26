@@ -45,7 +45,7 @@ This guide covers what the data team does day to day. For first-time installatio
 
 ## 3. The review queue
 - Tabs: **Pending / Approved / Rejected / All** (with counts).
-- Filters: **Batch**, **Needs attention**, **Duplicates**, **Needs admin**, **Not exported**, and a search box (name, company, email, or **#12** for card 12).
+- Filters: **Batch**, **Needs attention**, **Duplicates**, **Needs admin**, **Not in an MC Trade file yet** (a CSV download does not count), and a search box. It finds a card by anything on it: name, company, job title, any email, phone number or note. Type the words in any order, with or without accents, or **#12** for card 12. Under **All batches** (admins) it searches every batch.
 - The **Needs a look** column lists the reasons in words, for example *Name is required* or *May already be in MC Trade*.
 - Your filters stay when you refresh the page.
 - **Approve or reject several cards:** tick them, then **Approve selected** or **Reject selected**. Before anything changes, the scanner lists the cards that can't be approved yet. Those are skipped and stay pending. It also says how many cards have something to check. **Approve the other …** approves the rest and leaves those pending, so you can open them one by one. If you approve them all, the export counts them as **to check**. Open such a card to see the marked fields. To clear it, correct a field and **Save**, or click **Move back to pending** and approve the card again. **Save** without a change does not clear it.
@@ -72,8 +72,11 @@ This guide covers what the data team does day to day. For first-time installatio
    - In the **same batch**, the same photo, email or phone counts as scanned twice. Then you can only merge the two or reject one.
    - Cards are merged only within one batch. For a look-alike in another batch, say **Different** if it is another person. If it is the same person, reject the copy you don't need.
 2. **May already be in MC Trade.** The scanner found the person in the list of MC Trade contacts.
-   - **Same person**, and an admin has switched on **Allow updating existing contacts**: choose **Same person: update their MC Trade contact**, then approve. With the same email, the card goes into the updates file. (Approved it already? Click **Move back to pending**, then **Change** and **Update existing contact**.)
-   - **Anything else:** approve the card as usual. But if the email or the full name is the same as in GAC's real contacts file, the card is **left out of the import file**, also when it is a different person. Nobody gets into MC Trade twice that way. The export counts the card as **to decide**, and someone has to change or add the contact by hand in MC Trade.
+   The box names everybody it may be, and says what the MC Trade file does with the card.
+   - **"The MC Trade file leaves this card out until you say who it is"**: the email or the full name is the same as in GAC's real contacts file. Until somebody answers, the card is **left out of the import file** and the export counts it as **to decide**. Is it another person, for example a colleague who shares the office mailbox? Press **Somebody else: add as new**. The card then goes into the import file with a **Check** line. Is it the same person? Then change the contact by hand in MC Trade. You can do this on an approved card too, until it is exported. **Change** takes a choice back.
+   - **"Already in MC Trade"**: the name and the email are both the same. The card stays out of the file, so nobody gets into MC Trade twice. Change the contact by hand in MC Trade.
+   - **"Approve adds it as new, marked Check"**: only a similar name and company, or the same phone. The export lists it under **Check**.
+   - If an admin has switched on **Allow updating existing contacts**, you can also choose **Same person: update their MC Trade contact**. Only the contact you saw is updated. If the contacts file is replaced and the card now matches somebody else, the scanner asks again.
 
 If the person was approved or exported before in another batch, **Approve** asks once. Two cards of the same person in one batch block the export until you answer.
 
@@ -111,7 +114,7 @@ If the person was approved or exported before in another batch, **Approve** asks
 - **Admin → Settings → Photos & privacy:** card photos and the copies of exported files are deleted automatically after **30 days** (an admin can change each number). Photos of cards still pending are never deleted. The contact details stay. **Delete old photos now** does it at once.
 - **Archive batch** (admins: Review queue → choose the batch) hides test or finished batches. Archived cards are not deleted: tick **Show archived** to look at them. They can't be changed or exported while they are archived. **Undo** puts the batch back for up to 2 hours. **Admin → Settings → Archive all test data…** hides every card at once. Don't count on **Undo** for that one: it doesn't work reliably when the cards are in more than one batch.
 - **Admin → Audit log:** every sign-in, decision, edit, merge, export, download, undo, setting change and deletion, with who and when. Search it (for example `#17` for card 17), or **Download as CSV**. After a removal request the card's lines stay, without the personal details.
-- **Keep corrected cards as test examples** (Settings → Advanced) is **off** by default. Turned on, it keeps a copy of corrected card photos in the `corrections` folder of the scanner's data; they are deleted on the same schedule as photos. To measure accuracy on your own cards, see *Accuracy on your own cards* in README.md.
+- **Keep corrected cards as test examples** (Settings → Advanced) is **off** by default. Turned on, it keeps a copy of corrected card photos in the `corrections` folder of the scanner's data; they are deleted on the same schedule as photos. To measure accuracy on your own cards, see *Your own cards, with one command* in `bench/README.md`.
 
 ![Audit log](app/static/ui/help-img/26_admin_audit.webp)
 

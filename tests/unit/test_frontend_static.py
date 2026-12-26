@@ -99,7 +99,8 @@ def test_upload_thumbnails_are_small_and_revoked():
 
 def test_queue_render_is_debounced_and_keeps_focus():
     js = _page_js()
-    assert re.search(r'\$\("#fText"\)\.oninput = e => \{\n[^}]*setTimeout\(\(\) => \{[^}]*\}, 150\);', js)
+    # "All batches" asks the server, so it waits a little longer than one batch, which is on the page
+    assert re.search(r'\$\("#fText"\)\.oninput = e => \{\n[^}]*setTimeout\(refilter, Q\.batch \? 150 : 400\);', js)
     assert (
         "vis.includes(" not in js
         and "focus({preventScroll: true})" in js.split("function renderQueue(")[1].split("\n}\n")[0]

@@ -173,7 +173,7 @@ def test_secondary_email_match_held_back(env):
     existing = [
         {
             "profile_id": "990031",
-            "first_name": "R",
+            "first_name": "Rob",
             "last_name": "Hughes",
             "organization": "Hughes & Partners Law",
             "email": "info@hugheslaw.com",
@@ -194,7 +194,7 @@ def test_secondary_email_match_held_back(env):
     assert lk["sure"] == "990031" and lk["email_differs"]
     from app import mctrade_export as mx
 
-    cat, why, _ = mx.classify(c, "update_existing", {}, True, True, lambda c_: lk)
+    cat, why, _ = mx.classify(c, "update_existing", {}, True, True, lambda c_: lk | {"seen": ["990031"]})
     assert cat == mx.REVIEW and "first email" in why
 
 

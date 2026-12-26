@@ -1,4 +1,4 @@
-"""Optional local vision-LLM extractor (default Qwen3-VL-4B-Instruct GGUF, Apache-2.0; fallback Qwen2.5-VL-3B, research license; via llama.cpp llama-server, OpenAI-compatible API).
+"""Optional local vision-LLM extractor (Qwen3-VL-4B-Instruct GGUF, Apache-2.0, via llama.cpp llama-server, OpenAI-compatible API).
 Runs fully local. Enable with VLM_URL (default http://127.0.0.1:8090). Never sends data off-box, UNLESS an admin switched
 "Where cards are read" to "Cloud service": then the photo of the card and the text read from it go to that service. The key
 and the on/off rule live in app/cloud.py; this file only builds the request."""

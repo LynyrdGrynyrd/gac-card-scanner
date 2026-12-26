@@ -5,16 +5,9 @@ from test_app import mk
 
 
 def _user(env, name, role="reviewer"):
-    from conftest import Client
-    from app import main
+    from conftest import new_user
 
-    env["adm"].post(
-        "/api/admin/users",
-        json={"username": name, "display": name.title() + " Tester", "password": "temp-pass-1234", "role": role},
-    )
-    c = Client(main.app)
-    assert c.post("/api/auth/login", json={"username": name, "password": "temp-pass-1234"}).status_code == 200
-    return c
+    return new_user(env["adm"], name, name.title() + " Tester", role=role)
 
 
 def _src(p):

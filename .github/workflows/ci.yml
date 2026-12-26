@@ -89,6 +89,7 @@ jobs:
 
   e2e:
     # Playwright (Chromium) against the real app on a free port: first run, scan, review, approve, export; roles; keyboard.
+    # Those three once more in WebKit, Safari's engine: iPhones, iPads and the window of the Mac app use it.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -104,13 +105,17 @@ jobs:
             requirements-dev.txt
       - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - run: pip install -r requirements.lock.txt -r requirements-dev.txt
-      - name: Chromium for Playwright
-        run: python -m playwright install --with-deps chromium
+      - name: Chromium and WebKit for Playwright
+        run: python -m playwright install --with-deps chromium webkit
       - name: Browser tests
         run: python -m pytest -q -p no:cacheprovider tests/e2e
+      - name: Main flows in WebKit
+        env:
+          GAC_E2E_BROWSER: webkit
+        run: python -m pytest -q -p no:cacheprovider tests/e2e/test_flows.py
 
   docker:
-    # The container starts, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).
+    # The container starts, reads a card, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -118,7 +123,7 @@ jobs:
         with:
           persist-credentials: false
       - run: docker compose build
-      - name: Restore a backup in the container
+      - name: Read a card and restore a backup in the container
         run: tests/docker_restore.sh
 
   lint:
@@ -160,13 +165,8 @@ jobs:
           pip install --dry-run --ignore-installed --no-deps --only-binary=:all: --progress-bar off
           --platform macosx_14_0_arm64 --python-version "$PYTHON_VERSION" -r requirements.lock.txt
       - run: pip install pip-audit==2.10.1
-      - name: pip-audit (known vulnerabilities in the pinned dependencies)
-        # the lock (and requirements-dev.txt on top of it) pin every transitive package, so --no-deps audits exactly what gets installed
-        # CVE-2026-137940 (Pillow ImageMath): no fixed Pillow exists yet and nothing here uses ImageMath (searched app and
-        # installed packages, 2026-12-25). Remove the exception once a fixed Pillow is out; look again by 2027-01-31.
-        run: >-
-          pip-audit -r requirements.lock.txt -r requirements-dev.txt --no-deps --disable-pip --progress-spinner off
-          --ignore-vuln CVE-2026-137940
+      - name: Known security holes in the pinned packages
+        run: scripts/audit_packages.sh requirements.lock.txt requirements-dev.txt packaging/requirements-desktop.txt
 
   accuracy:
     # Recognition accuracy gate on the synthetic sets (fails when reading gets worse).

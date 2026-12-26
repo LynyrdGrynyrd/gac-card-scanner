@@ -105,7 +105,10 @@ def test_roles(env):
     rev = env["rev"]
     assert rev.get("/api/admin/users").status_code == 403
     assert rev.post("/api/batches/archive", json={"batch": "b1"}).status_code == 403
-    assert rev.get("/api/export/csv?status=pending").status_code == 403
+    # their own batch: without one it is the rule about batches that refuses, not the one about pending cards
+    mk(env["ui"], env["store"], first_name="Roly", last_name="Penn", emails=["roly@penn.example.com"])
+    assert rev.get("/api/export/check?status=approved&batch=b1").status_code == 200
+    assert rev.get("/api/export/csv?status=pending&batch=b1").status_code == 403
     from app import main
 
     assert Client(main.app).get("/api/cards").status_code == 401

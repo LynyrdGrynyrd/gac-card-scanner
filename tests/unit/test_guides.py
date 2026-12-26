@@ -13,7 +13,6 @@ GUIDES = STAFF + (
     "docs/PHONE-MODE.md",
     "docs/SIGNING.md",
     "THIRD-PARTY-NOTICES.md",
-    "PUBLISH.md",
     "HANDOFF.md",
     "mctrade-dryrun/README.md",
     "mctrade-dryrun/DAY-ONE-CHECKLIST.md",
@@ -46,6 +45,12 @@ def test_no_pointers_to_files_outside_the_repository(p):
     assert "/workspace/" not in text
     for gone in ("docs-snapshots/", "qa/mctrade-r1.md", "qa/reset_demo.sh", "qa/e2e_", "qa/unit_tests.py"):
         assert gone not in text, gone
+
+
+def test_the_demo_commands_use_a_folder_of_their_own():
+    """The demo wipes its data folder at start. The command to copy named none, so it wiped the normal one."""
+    commands = [l for l in read("docs/DEVELOPING.md").splitlines() if "GAC_DEMO=1" in l and "uvicorn" in l]
+    assert len(commands) == 2 and all("GAC_DATA_DIR=" in l for l in commands), commands
 
 
 def test_undo_time():
@@ -91,6 +96,39 @@ def test_the_privacy_texts_say_what_backups_photos_and_reviewers_do(env):
     assert "older backups" in flat("app/static/ui/help-admin.html")
 
 
+def test_the_privacy_texts_name_everything_that_goes_online():
+    """The page in the app said that nothing leaves the computer, and named neither the update check, which is on unless an
+    admin turns it off, nor the download of the AI helper."""
+    from app import ai_helper
+
+    assert auth.DEFAULTS["update_check_enabled"] == "1"
+    assert "https://github.com/" in ai_helper._GH and "https://huggingface.co/" in ai_helper._HF
+    assert "Check for new versions once a day" in read("app/static/ui/index.html")
+    for p in ("PRIVACY-NOTE.md", "app/static/ui/privacy.html"):
+        text = flat(p)
+        assert "When it starts and once a day, the scanner asks GitHub whether there is a newer version" in text, p
+        assert "Admin → Settings → Advanced → Check for new versions once a day" in text, p
+        assert re.search(r"Download AI helper.{0,60}GitHub and Hugging Face", text), p
+        assert "sends any card data" in text, p
+
+
+def test_the_privacy_note_does_not_call_phone_scanning_https():
+    """The phone page is plain http on the office Wi-Fi (app/phone.py); the note called it 'the phone-access (HTTPS) mode'."""
+    text = flat("PRIVACY-NOTE.md")
+    assert "HTTPS" not in text and "Scan with phone" in text and "not encrypted" in text
+
+
+def test_the_ai_model_may_be_used_by_the_chamber():
+    """start-ai-checker.command still offered Qwen2.5-VL-3B, whose licence forbids commercial use, and three texts named it.
+    The two start files use the model the app downloads (Apache-2.0)."""
+    from app import ai_helper
+
+    for p in ("start-ai-checker.command", "start-ai-checker.bat", "HANDOFF.md"):
+        assert ai_helper.MODEL[0] in read(p) and ai_helper.MMPROJ[0] in read(p), p
+    for p in ("start-ai-checker.command", "start-ai-checker.bat", "HANDOFF.md", "THIRD-PARTY-NOTICES.md"):
+        assert not re.search(r"qwen ?2\.?5|GAC_VLM", read(p), re.I), p
+
+
 def test_sign_out_phone_and_ai_times():
     guide = flat("DATA-TEAM-GUIDE.md")
     assert auth.idle_minutes() == 30 and "30 minutes" in guide and "12 hours" not in guide
@@ -125,7 +163,7 @@ def _decision(action, updates_on, look):
 
 def test_updates_are_switched_on_only_to_make_the_test_file():
     """With the switch off no update row exists, so 'off until an update was tested' can't be done as it stands."""
-    member = {"email": ["70001"], "strong": ["70001"], "sure": "70001"}
+    member = {"email": ["70001"], "strong": ["70001"], "sure": "70001", "seen": ["70001"]}
     assert auth.DEFAULTS["mctrade_updates_enabled"] == "0"
     assert _decision("update_existing", False, member) == mx.REVIEW
     assert _decision("update_existing", True, member) == mx.UPDATE
@@ -140,9 +178,11 @@ def test_the_import_test_never_deletes_a_member():
 
 
 def test_a_match_with_mc_trade_is_left_out_of_the_import_file():
-    """Also when it was approved as new, and also when it is another person with the same name or a shared email."""
+    """Also when it was approved as new, and also when it is another person with the same name or a shared email, until a
+    person who saw the contact says so."""
     for look in ({"email": ["70001"], "strong": ["70001"]}, {"name": ["70001"]}):
         assert _decision("create_new", False, look) == _decision("create_new", True, look) == mx.REVIEW
+        assert _decision("create_new", False, look | {"seen": ["70001"]}) == mx.NEW
     assert "left out of the import file" in flat("DATA-TEAM-GUIDE.md") and "to decide" in flat("DATA-TEAM-GUIDE.md")
 
 
@@ -156,7 +196,7 @@ def test_no_promise_that_undo_brings_every_batch_back():
     "name, source, guide",
     [
         ("Move back to pending", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
-        ("Update existing contact", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
+        ("Somebody else: add as new", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
         ("Same person: update their MC Trade contact", "app/static/ui/views/review.js", "DATA-TEAM-GUIDE.md"),
         ("Same person: update their MC Trade contact", "app/static/ui/views/review.js", "docs/GO-LIVE-CHECKLIST.md"),
         ("Allow updating existing contacts", "app/static/ui/index.html", "docs/GO-LIVE-CHECKLIST.md"),

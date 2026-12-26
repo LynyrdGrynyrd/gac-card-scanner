@@ -8,7 +8,7 @@ What the app is and how to install it: [README.md](../README.md). Data model, se
 - [Run with Docker](#run-with-docker)
 - [HTTPS](#https)
 - [Settings and backups](#settings-and-backups)
-- [Public demo](#public-demo)
+- [Demo mode](#demo-mode)
 - [Architecture](#architecture)
 - [Endpoints](#endpoints)
 - [Tests](#tests)
@@ -35,9 +35,6 @@ docker compose up -d            # http://localhost:8765 (published on 127.0.0.1 
 # or
 docker build -t gac-card-scanner . && docker run -p 127.0.0.1:8765:8765 -e GAC_ALLOW_REMOTE_SETUP=1 -v gac-data:/srv/gac/data gac-card-scanner
 ```
-`Dockerfile.space` is the image of the [public demo](#public-demo); it builds from the repository root too:
-`docker build -f Dockerfile.space .`
-
 ## HTTPS
 The scanner listens on this computer only and uses plain http there. When `certs/cert.pem` and `certs/key.pem` exist,
 `start.command`, `start.bat` and the Docker image serve https instead.
@@ -45,7 +42,8 @@ The scanner listens on this computer only and uses plain http there. When `certs
 - `python -m app.make_cert` writes a self-signed pair into `certs/` for this computer's name and addresses. Browsers show a
   warning once. [mkcert](https://github.com/FiloSottile/mkcert) makes a pair without the warning (command in
   `app/make_cert.py`).
-- Docker: create the pair on the host, then uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`.
+- Docker: create the pair on the host, uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`, and on Linux
+  let the container read the key: `sudo chown 10001 certs/key.pem`. Step by step: [HANDOFF.md](../HANDOFF.md#https).
 
 "Scan with phone" does not need this: it opens its own small page on the office network while a pairing is live
 ([PHONE-MODE.md](PHONE-MODE.md)).
@@ -81,24 +79,25 @@ double-check". The model server used up to 6.4 GB of memory in a test on Linux, 
 16 GB (at least 12 GB; below that the Admin page warns) and 5 GB of free disk space. After a crash the server stays behind; the
 next start of the app ends it (`ai_helper._leftover`: only a program in our own `ai-helper` folder).
 
-## Public demo
-`GAC_DEMO=1` turns the app into a shared public demo, made for a Hugging Face Space:
-- red banner on every page: **"Public demo — don't upload real cards"**; one shared demo login is printed on the sign-in page (`GAC_DEMO_USER` / `GAC_DEMO_PASSWORD`)
-- synthetic sample cards are seeded (from `tests/synth2`); setup, password changes and all admin calls are refused
-- every export is a **preview** (MC Trade Excel = dry-run file); nothing is stored or marked exported
-- uploads are capped (`GAC_DEMO_MAX_MB`, default 5 MB per photo; `GAC_DEMO_MAX_CARDS`, default 60) and **everything is wiped every `GAC_DEMO_WIPE_HOURS` (default 6) hours**, then re-seeded
-- no audit of visitors: no IP addresses in sessions or the sign-in log; the corrections dataset is off
-
-Try it locally:
+## Demo mode
+`GAC_DEMO=1` opens the scanner with made-up cards, to try it on your own computer. There is no hosted demo: don't put this on
+a public server. Give it an empty data folder of its own:
 ```bash
-GAC_DEMO=1 .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765   # login: demo / try-the-demo-2026
+GAC_DEMO=1 GAC_DATA_DIR="$(mktemp -d)" .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765   # login: demo / try-the-demo-2026
 ```
-Demo mode uses the normal `data/` folder and **wipes it** (cards, photos, exports) at start: use a separate checkout (or
-set `GAC_DATA_DIR` to an empty folder), never your real install. **Don't upload real cards to a public demo.**
-
-The Space image (`Dockerfile.space`, `space/start.sh`, `space/README.md`) runs on the free CPU tier, downloads
-Qwen3-VL-4B-Instruct GGUF (Apache-2.0) from Hugging Face at start and runs `llama-server` with 2 threads; if the download or
-the server fails, the demo runs rules-only. `GAC_RULES_ONLY=1` skips the model. How to publish: [PUBLISH.md](../PUBLISH.md).
+On Windows (PowerShell; close this window afterwards, or the next start from it opens the demo again):
+```powershell
+$env:GAC_DEMO=1; $env:GAC_DATA_DIR="$env:TEMP\gac-demo"; .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+```
+- The demo **wipes its data folder** (cards, photos, exports) at start and every `GAC_DEMO_WIPE_HOURS` (default 6) hours. It
+  does not start in a folder that has accounts of its own.
+- Red banner on every page: **"Public demo — don't upload real cards"**. The demo login is printed on the sign-in page
+  (`GAC_DEMO_USER` / `GAC_DEMO_PASSWORD`). It works in the demo only: a normal start in the same folder switches the login off,
+  unless you gave it a password of your own.
+- Synthetic sample cards are filled in (from `tests/synth2`); setup, password changes and all admin calls are refused.
+- Every export is a **preview** (MC Trade Excel = dry-run file); nothing is stored or marked exported.
+- Uploads are capped (`GAC_DEMO_MAX_MB`, default 5 MB per photo; `GAC_DEMO_MAX_CARDS`, default 60).
+- No IP addresses in sessions or the sign-in log; the corrections dataset is off.
 
 ## Architecture
 ```mermaid
@@ -127,7 +126,7 @@ There is no live connection to MC Trade: the scanner writes an import file, and 
 | `app/pages.py`, `privacy.py`, `exporting.py`, `audit_log.py`, `admin_files.py` | Parts split out of `ui.py`: pages and photos, delete and retention, exports, audit log, MC Trade files |
 | `app/auth.py`, `app/admin.py` | Accounts, sessions, roles, settings; the same from the command line |
 | `app/pipeline.py` | The one entry point for reading a card photo |
-| `app/ocr.py`, `parser.py`, `qr.py`, `merge.py`, `postfix.py`, `consistency.py`, `plausibility.py`, `surecheck.py`, `boxes.py` | The reading steps: engines, rules, QR contact codes, merging the AI's reading, clean-ups and the "Check" marks, where each field is on the photo |
+| `app/ocr.py`, `parser.py`, `qr.py`, `merge.py`, `postfix.py`, `consistency.py`, `plausibility.py`, `email_evidence.py`, `surecheck.py`, `readcheck.py`, `boxes.py` | The reading steps: engines, rules, QR contact codes, merging the AI's reading, clean-ups and the "Check" marks, where each field is on the photo |
 | `app/reader.py`, `app/formats.py` | Turn uploads (HEIC, PDF, several cards on one sheet) into card photos and read them, in separate processes with memory and time limits |
 | `app/vlm.py`, `app/ai_helper.py` | The optional local AI: asking it, and downloading and running it |
 | `app/phone.py` | "Scan with phone" |
@@ -136,6 +135,8 @@ There is no live connection to MC Trade: the scanner writes an import file, and 
 | `app/mctrade_sync.py`, `app/crm_source.py` | Compare cards with the MC Trade contacts file (`data/existing_contacts.csv` is a fake sample) |
 | `app/backup.py`, `app/updates.py` | Nightly backup; the check for a newer version |
 | `app/restore.py`, `app/recovery.py` | Putting a backup back; that and a new admin password for the desktop app's window |
+| `app/textclean.py`, `jsonio.py`, `bodylimit.py` | What every request goes through: broken characters are removed, and a body that is too large is refused |
+| `app/paths.py`, `app/demo.py` | Where the data folder is and who may open it; demo mode |
 | `app/static/ui/` | The browser part: plain ES modules, no framework, no build step |
 | `packaging/` | Desktop launcher and installers |
 | `tests/`, `bench/` | Tests, generated cards with their right answers, benchmarks |
@@ -161,10 +162,12 @@ Retired addresses: `/`, `/queue`, `/card/{id}` and `/export.*` redirect to `/ui`
 .venv/bin/python -m pytest -q tests/e2e        # browser tests (python -m playwright install chromium, once)
 .venv/bin/python tests/eval.py                 # accuracy on the generated cards in tests/cards
 .venv/bin/python bench/eval_bench.py tests/synth2_gt.json tests/synth2   # accuracy of the full pipeline on tests/synth2
+.venv/bin/python bench/eval_bench.py tests/unseen_gt.json tests/unseen   # the same on 36 other cards
 ```
 Which file tests what: [tests/unit/README.md](../tests/unit/README.md). CI (`.github/workflows/ci.yml`) runs the unit tests on
-Ubuntu, Windows and macOS, plus lint, a scan of the dependencies for known security holes, both accuracy checks, the API
-fuzzing and the browser tests.
+Ubuntu, Windows and macOS, plus lint, a scan of the dependencies for known security holes, the three accuracy checks, the API
+fuzzing, the browser tests and the Docker image. Once a week `.github/workflows/weekly.yml` looks for new security holes in the
+packages of main and of the latest release, and keeps one GitHub issue about them.
 
 All test and demo cards are generated (`tests/gen_cards.py`, `tests/gen_hard.py`, `tests/gen_synth2.py`) with fictional people and
 555 numbers. To make the first set again: `python tests/gen_cards.py && python tests/gen_hard.py && python tests/eval.py`.
@@ -188,7 +191,8 @@ Install Faker in the development environment and run `python tests/gen_synth2.py
 that directory's `gt.json` and the directory itself to `bench/eval_bench.py`.
 
 ## Compare OCR engines
-The app uses PP-OCRv4. From a source checkout, `python bench/install_ocr_trial.py` installs PP-OCRv6 small under
+The app uses PP-OCRv4. **PP-OCRv6 small was tried on 36 real cards in November 2026 and rejected** (11 fields fixed, 9 broken, slightly
+more wrong fields without a warning; [OSS-SURVEY.md](../OSS-SURVEY.md)). The trial stays for anyone who wants to measure again. From a source checkout, `python bench/install_ocr_trial.py` installs PP-OCRv6 small under
 `.venv/ocr-v6`, with its own OpenCV, and verifies the three bundled models locally. For the trial, set `OCR_MODEL=v6` and run the
 app or the benchmark with the trial's Python. On macOS or Linux:
 ```bash
@@ -211,8 +215,16 @@ pushed. Entry point: `packaging/launcher.py` (pywebview window; `--headless` for
 
 To release: update `VERSION`, add a `## vX.Y.Z` section to `CHANGELOG.md` (it becomes the release notes) and correct the sentence
 about the current version under the results in `README.md` (a unit test wants the version named there). Commit, wait for CI to pass,
-then tag `vX.Y.Z`. The workflow stops if the tag and `VERSION` differ or if CI has not passed on that commit.
+then tag `vX.Y.Z`. The workflow stops if the tag and `VERSION` differ, if a security hole is known in a pinned package, if CI has
+not passed on that commit, or if a file in the Mac app needs a newer macOS than the app promises.
 
-Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer gets a
-build-provenance attestation (`gh attestation verify <file> --repo LynyrdGrynyrd/gac-card-scanner`) and is listed in
-`SHA256SUMS.txt`.
+What goes into the apps is fixed: Python (`packaging/fetch_python.py`), the packages (`requirements.lock.txt`), the build
+tools with checksums (`packaging/requirements-desktop.txt`; its first lines say how to change them), Tesseract and its
+language data (`packaging/fetch_tessdata.py`). Dependabot updates only the packages: look for a newer Python 3.12 before a
+release. The build uses no download cache, because other
+runs in this repository could write to it.
+
+Installers are code-signed only when the signing secrets are configured (see [SIGNING.md](SIGNING.md)). Every installer is
+listed in `SHA256SUMS.txt`, and all of them, with that list, get a build-provenance attestation
+(`gh attestation verify <file> --repo LynyrdGrynyrd/gac-card-scanner`). When that step fails, nothing is released; if only
+GitHub's service was down, **Re-run failed jobs** goes on from there.

@@ -38,7 +38,10 @@ def template_version():
 
 def contacts_version():
     p = crm_source.uploaded_path()
-    return file_version(p) if p else "none"
+    try:
+        return file_version(p) if p else "none"
+    except OSError:  # open in another program: the export says so (crm_source.UNREADABLE) instead of a server error
+        return "unreadable"
 
 
 def _last_admin_change(prefix):

@@ -3,7 +3,7 @@
 
 import os, re
 from playwright.sync_api import expect
-from test_flows import card_json, signed_in_admin
+from test_flows import card_json, own_password, signed_in_admin
 from test_v045 import CLEAN, _open, _scan_one, _set
 
 
@@ -28,8 +28,7 @@ def _reviewer(adm, new_page, user="rhea46", pw="temp-pass-46046"):
     page.get_by_label("Username").fill(user)
     page.get_by_label(re.compile(r"^Password")).fill(pw)
     page.get_by_role("button", name="Sign in").click()
-    expect(page.get_by_role("heading", name="Change password")).to_be_visible()
-    page.get_by_role("button", name="Later").click()
+    own_password(page, pw, "own-" + pw)
     return page
 
 

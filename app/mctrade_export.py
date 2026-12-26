@@ -10,7 +10,7 @@ import os, re, json, html, unicodedata
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 from . import paths, textclean
 from .consistency import STATES as STATE_NAMES
-from .mctrade_sync import name_key
+from .mctrade_sync import business_only, name_key
 
 TEMPLATE_XLSX = os.environ.get("MCTRADE_TEMPLATE", paths.data("mctrade_template.xlsx"))
 COLMAP = os.path.join(ROOT, "mctrade-dryrun", "column_map.json")
@@ -501,22 +501,30 @@ def _merge_into(g, c, r, why):
 
 
 REVIEW, NEW, UPDATE, LEFT = "review", "new", "update", "left"
+BUSINESS_WHY = "Business only: no person to import"
 
 
 def classify(c, action, hard, crm_real, updates_on, look):
     """Round 8: the ONE per-card MC Trade decision used by the export, the in-app dry run and the export sign-off.
     -> (category, reason, profile_id). category: 'new' | 'update' | 'review' (in neither file: a person must decide) |
     'left' (in neither file: fix first). look(c) -> {"email": [pids with exactly this email], "strong": [pids matching by email,
-    or exact name + phone/company], "name": [pids with the exact same name only], "sure": certain pid or None,
-    "email_differs": bool}. Rules:
-    - a card that matches an existing MC Trade profile is NEVER put in the new-profiles file silently: it is 'review',
-      whatever the reviewer chose, unless it is a certain 'update existing' with the updates switch on;
+    or exact name + phone/company], "name": [pids with the exact same name only], "same": [pids with this email and a name that
+    fits], "sure": certain pid or None, "email_differs": bool, "seen": [pids a person had on the screen when choosing] or None
+    (nobody chose: the page's own answer)}. Rules:
+    - a card that matches an existing MC Trade profile is NEVER put in the new-profiles file silently: it is 'review', unless
+      it is a certain 'update existing' of the profile the person saw, with the updates switch on, or a person who saw those
+      profiles said 'add as new' (the file then carries a Check line). Not for a card with the name and the email of a
+      profile: a second one would be a duplicate;
     - an email shared by two MC Trade profiles is always 'review' (ambiguous);
-    - without a real contacts export no Profile ID is ever assigned ('update existing' -> review, 'possible existing')."""
+    - without a real contacts export no Profile ID is ever assigned ('update existing' -> review, 'possible existing').
+    - a card that names nobody ("Business only") is in neither file: MC Trade's import is one row per person."""
+    if business_only(c.get("fields")):
+        return LEFT, BUSINESS_WHY, None
     if hard:
         return LEFT, "FIX FIRST: " + "; ".join(hard.values()), None
     lk = look(c) if crm_real else {}
     em, strong, name = lk.get("email") or [], lk.get("strong") or [], lk.get("name") or []
+    seen, same = lk.get("seen"), lk.get("same")
     if action == "update_existing":
         if not crm_real:
             return (
@@ -543,6 +551,12 @@ def classify(c, action, hard, crm_real, updates_on, look):
                 None,
             )
         pid = lk.get("sure")
+        if not pid and em and not same:
+            return (
+                REVIEW,
+                f"NEEDS REVIEW: MC Trade profile {em[0]} has this email under another name, so it is not updated; confirm in MC Trade who it is",
+                None,
+            )
         if not pid:
             return (
                 REVIEW,
@@ -550,6 +564,13 @@ def classify(c, action, hard, crm_real, updates_on, look):
                     "NEEDS REVIEW: 'update existing' but no certain MC Trade Profile ID (needs the same email, or the same "
                     "name + phone); confirm the profile in MC Trade"
                 ),
+                None,
+            )
+        if str(pid) not in (seen or []):
+            was = f"was chosen for profile {', '.join(seen)}" if seen else "doesn't say for which profile"
+            return (
+                REVIEW,
+                f"NEEDS REVIEW: 'update existing' {was}, and the card matches MC Trade profile {pid} now; open the card and choose again",
                 None,
             )
         if lk.get("email_differs"):
@@ -561,6 +582,8 @@ def classify(c, action, hard, crm_real, updates_on, look):
         return UPDATE, f"update of MC Trade profile {pid}", str(pid)
     if crm_real and (em or strong or name):
         ids = list(dict.fromkeys([*em, *strong, *name]))
+        if action == "create_new" and seen is not None and not same and set(ids) <= set(seen):
+            return NEW, "", None
         if em:
             why = "same email"
         elif strong:
@@ -573,12 +596,21 @@ def classify(c, action, hard, crm_real, updates_on, look):
                 f"NEEDS REVIEW: {len(em)} MC Trade profiles share this email ({', '.join(map(str, em))}): ambiguous; in neither file",
                 None,
             )
-        chose = "Reviewer chose 'create new', but" if action == "create_new" else "Not marked 'update existing', but"
+        who = f"MC Trade profile {', '.join(map(str, ids[:3]))}"
+        if same:
+            return (
+                REVIEW,
+                (
+                    f"NEEDS REVIEW: already in MC Trade as profile {', '.join(map(str, same[:3]))} (same name and email). A new "
+                    "profile would be a duplicate; in neither file: choose 'update existing' (if allowed) or update it in MC Trade"
+                ),
+                None,
+            )
         return (
             REVIEW,
             (
-                f"NEEDS REVIEW: {chose} MC Trade profile {', '.join(map(str, ids[:3]))} matches ({why}). A new profile would be a "
-                "duplicate; in neither file: choose 'update existing' (if allowed) or confirm in MC Trade"
+                f"NEEDS REVIEW: {who} matches ({why}); in neither file. Somebody else? Open the card and press 'Add as new'. "
+                "The same person? Choose 'update existing' (if allowed) or update it in MC Trade"
             ),
             None,
         )

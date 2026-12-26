@@ -103,7 +103,9 @@ SCEN = [  # (fields, crm_action, expected with updates OFF, expected with update
 def _approve(env, cid, act):
     ui, st = env["ui"], env["store"]
     if act:
-        ui.set_meta(cid, crm_action=act)
+        # by a person, with the matching contacts on the screen
+        shown = ui._exporting.crm_hits(st.get(cid)["fields"], crm_source.real() or [])
+        ui.set_meta(cid, crm_action=act, crm_seen=json.dumps([x["profile_id"] for x in shown]))
     st.update(cid, status="approved", reviewer="RR", note="")
 
 

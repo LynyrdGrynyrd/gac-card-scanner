@@ -1,4 +1,4 @@
-"""Public demo mode (GAC_DEMO=1): for a shared, internet-facing demo such as a Hugging Face Space.
+"""Demo mode (GAC_DEMO=1): for trying the scanner with made-up cards, in an empty data folder of its own.
 
 What changes when it is on:
 - one shared demo login (shown on the sign-in page); first-run setup, password changes and all /api/admin/* calls are refused
@@ -8,7 +8,7 @@ What changes when it is on:
 - uploads are capped (GAC_DEMO_MAX_MB per photo, GAC_DEMO_MAX_CARDS cards in total) and everything is wiped every
   GAC_DEMO_WIPE_HOURS hours (default 6), then re-seeded
 - no audit of visitors: IP addresses are not stored in sessions or the sign-in log, and the corrections dataset is off
-Never turn this on for real member data."""
+It does not start in a folder with accounts of its own (start), and its login ends with it (switch_off_login)."""
 
 import contextlib, os, json, glob, shutil, time, uuid, threading, html
 
@@ -99,7 +99,7 @@ def refuse(request):
     """Return a JSONResponse when demo mode refuses this request, else None."""
     from fastapi.responses import JSONResponse
 
-    p = request.url.path
+    p = request.scope["path"]
     m = request.method
     if m in ("POST", "PUT", "PATCH", "DELETE") and (p in BLOCKED or p.startswith(BLOCKED_PREFIX)):
         return JSONResponse({"error": "Disabled in the public demo."}, 403)
@@ -209,10 +209,50 @@ def _loop():
             print("demo wipe error:", e, flush=True)
 
 
+class FolderInUse(RuntimeError):
+    """The text is for the person who started the demo."""
+
+
+def _refuse_folder_in_use():
+    """2026-12: the demo wipes its folder at start. Tried once in the normal folder, it deleted every card, photo and export
+    there. Only the demo's own login may be in it: a reviewer, so an admin who happens to have that name is somebody's own."""
+    from . import auth, store
+
+    if auth.db().execute("SELECT 1 FROM users WHERE NOT (username=? AND role='reviewer')", (user(),)).fetchone():
+        raise FolderInUse(
+            f"The demo did not start, and no card was touched: {store.DB} belongs to a scanner in use, and the demo deletes "
+            "every card, photo and export in its folder. Start it with GAC_DATA_DIR set to an empty folder."
+        )
+
+
+def switch_off_login():
+    """A normal start (2026-12): the demo's login is public, and it stayed in a folder where the demo once ran. Only with
+    that password: an account of the same name with its own password is a person's."""
+    from . import auth, store, ui
+
+    u = auth.db().execute("SELECT * FROM users WHERE username=? AND active=1", (user(),)).fetchone()
+    if not u or not auth.check_pw(password(), u["pw"]):
+        return
+    with ui.WRITE_LOCK, store.tx() as c:
+        others = c.execute("SELECT role, active FROM users WHERE id!=?", (u["id"],)).fetchall()
+        if u["role"] == "admin" and not any(o["role"] == "admin" and o["active"] for o in others):
+            # typed into the first setup from the guide; switched off, nobody could manage the scanner any more
+            c.execute("UPDATE users SET must_change=1 WHERE id=?", (u["id"],))
+            return
+        c.execute("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+        if others:
+            c.execute("UPDATE users SET active=0 WHERE id=?", (u["id"],))
+        else:  # with an account in the folder, the page for the first admin would not open
+            c.execute("DELETE FROM users WHERE id=?", (u["id"],))
+        auth.alog(u["username"], "switched off: it had the public demo password")
+    print(f"The demo login ({u['username']}) is switched off: its password is public.", flush=True)
+
+
 def start():
     """Called once at app start when GAC_DEMO=1."""
     from . import auth, ui
 
+    _refuse_folder_in_use()
     for d in ("UP", "EXP", "THUMBS", "INBOX", "DONE"):
         os.makedirs(getattr(ui, d), exist_ok=True)
     auth.set_setting("corrections_enabled", "0")

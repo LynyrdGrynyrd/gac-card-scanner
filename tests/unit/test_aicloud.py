@@ -738,7 +738,8 @@ def test_a_card_that_was_sent_without_getting_a_reading_says_so_once(env, provid
     assert row["text"] == "double-check: sent to 127.0.0.1, no reading came back"
     Stub.status = 200  # it doesn't keep a later reading from filling in the form
     ui._ai_run(cid, ["read"])
-    assert ai_rows(env, cid)[-1]["detail"]["applied"] is True
+    filled = ai_rows(env, cid)[-1]
+    assert filled["detail"]["applied"] is True and filled["detail"]["service"] == "127.0.0.1"
     other = card_in(env, "clf2")
     # (the retry a minute later would put this card into the line of whatever test runs by then)
     monkeypatch.setattr(ui.threading, "Timer", lambda *a: SimpleNamespace(start=lambda: None))

@@ -33,9 +33,12 @@ Read these numbers with their limits:
   can repeat the test. Source: [PR #36](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/36).
 - **Other cards can score much lower.** 41 public cards from the US and Canada, old ones among them, scored 67% with an earlier
   version and its AI ([PR #31](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/31)).
-- **Generated test cards score much higher** (97.5% without the AI) and are used only to catch regressions. On 114 sharp photos of 57
-  printed cards from a public set (Stanford Mobile Visual Search, 2010), the scanner alone got 73% of the fields right.
-- **That is why a person approves every card.**
+- **Generated test cards score much higher** and are used only to catch regressions: 97% of the fields on the 48 cards the reading
+  rules were developed on, 90% on 36 others (26 December 2026, without the AI). On 114 sharp photos of 57 printed cards from a public
+  set (Stanford Mobile Visual Search, 2010), the scanner alone got 73% of the fields right, and only 20% of the photos completely
+  right. That was measured with the reading rules of November 2026.
+- **In all of these, a field that is not on the card and stays empty counts as right.**
+- **That is why every card needs a look:** a person compares it with the photo and approves it.
 
 The AI column is newer than version 0.4.15, the latest download in December 2026: there the AI suggests changes, and does not
 fill in the form yet.
@@ -50,7 +53,7 @@ fill in the form yet.
    best guess, and the file has not been tried in the Chamber's own MC Trade yet. The scanner never writes to MC Trade itself.
 
 Under the hood: Python (FastAPI), SQLite and plain JavaScript, with Tesseract and RapidOCR for the text. Architecture, tests, Docker and
-the public demo mode: [docs/DEVELOPING.md](docs/DEVELOPING.md).
+demo mode: [docs/DEVELOPING.md](docs/DEVELOPING.md).
 
 ## How this was built
 The project owner set the goals, the rules and the trade-offs. Most of the code was written by AI coding agents (Claude Code) working
@@ -87,7 +90,15 @@ The installers are not code-signed yet, so Windows and macOS warn you the first 
   6.4 GB of memory in a test: use it on a computer with 16 GB (at least 12 GB) and 5 GB of free disk space.
 - **Your data** is in `%LOCALAPPDATA%\GAC Card Scanner` (Windows) or `~/Library/Application Support/GAC Card Scanner` (Mac);
   **File → Open data folder** shows it. Uninstalling the app keeps it: delete that folder and the `GAC Card Scanner Backups` folder next to it to
-  remove the cards too.
+  remove the cards too. This can't be undone.
+- **Removing it from a Mac**, with all cards:
+  1. Quit the scanner (after a crash, restart the Mac first). Drag **GAC Card Scanner** from Applications to the Trash.
+  2. In the Finder choose **Go → Go to Folder…**, enter `~/Library/Application Support`, and move `GAC Card Scanner` (cards, photos, AI helper)
+     and `GAC Card Scanner Backups` to the Trash.
+  3. Do the same with what macOS kept for the app's window, such as the sign-in. Not every Mac has all of these: `~/Library/WebKit/org.gac.cardscanner`,
+     `~/Library/Caches/org.gac.cardscanner`, everything in `~/Library/HTTPStorages` that starts with `org.gac.cardscanner`,
+     `~/Library/Preferences/org.gac.cardscanner.plist` and `~/Library/Saved Application State/org.gac.cardscanner.savedState`.
+  4. Empty the Trash. Exports you saved, and copies of the backups on another drive or in Time Machine, stay until you delete them there.
 - **File → Backups and passwords** puts a backup back, and gives an admin a new password when no admin can sign in.
 - **File → Open in browser** opens the same scanner in your normal browser, for printing or if the window misbehaves.
 - Guides for the people who use it: [QUICKSTART.md](QUICKSTART.md) and [DATA-TEAM-GUIDE.md](DATA-TEAM-GUIDE.md).

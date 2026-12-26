@@ -37,7 +37,7 @@ function applyQueueState(q) {
   Q.nx = q.get("nx") === "1";
   Q.dup = q.get("dup") === "1";
   Q.text = q.get("q") || "";
-  Q.arch = q.get("arch") === "1";
+  Q.arch = q.get("arch") === "1" && !!S.ME && S.ME.role === "admin"; // only an admin has the box
   $$("#statusTabs button").forEach(x => x.setAttribute("aria-pressed", x.dataset.s === Q.s));
   $("#fAtt").checked = Q.att;
   if ($("#fNa")) $("#fNa").checked = Q.na;
@@ -79,8 +79,7 @@ $("#fAtt").onchange = e => {
 };
 $("#fNa").onchange = e => {
   Q.na = e.target.checked;
-  pushQueueState();
-  renderQueue();
+  refilter();
 }; // v0.4.6 #3: admins: cards a reviewer flagged
 $("#fNew").onchange = e => {
   Q.nx = e.target.checked;
@@ -125,14 +124,18 @@ $("#fArch").onchange = e => {
   pushQueueState();
   loadQueue();
 };
+// Search and "Needs admin": one batch is here whole. Of "All batches" the page has the first cards only, so the server looks
+// through every card (queueQs)
+function refilter() {
+  pushQueueState();
+  if (Q.batch === "") loadQueue();
+  else renderQueue();
+}
 let fTextT = null; // audit 2026-10: no full re-render on every keystroke
 $("#fText").oninput = e => {
   Q.text = e.target.value;
   clearTimeout(fTextT);
-  fTextT = setTimeout(() => {
-    pushQueueState();
-    renderQueue();
-  }, 150);
+  fTextT = setTimeout(refilter, Q.batch ? 150 : 400);
 };
 // round 21 (part-timer/reviewer r20): ~130 batches in the drop-down. Recent ones (and the one in use) are listed; old and test batches behind "Show all"
 let SHOWALLB = false;
@@ -199,15 +202,18 @@ async function loadQueue(force) {
   // queue while a load for the same target is already running is ignored (it used to restart forever and leave "Loading…").
   const myB = S.B && S.B.id && (!S.B.uid || (S.ME && S.B.uid === S.ME.id)) ? S.B : null;
   const reading = myB && myB.rows.some(r => ["wait", "up", "queued", "reading"].includes(r.state)) ? myB.id : null;
-  if (reading && (Q.batch === null || Q.batchFromMemory || Q.batch === "")) Q.batch = reading;
-  const target = Q.batch;
-  if (Q.loading && Q.loadingFor === target && target !== undefined) {
+  const asked = Q.na || Q.text; // the "needs admin" badge and a search are about every batch, also while one is being read
+  if (reading && (Q.batch === null || Q.batchFromMemory || (Q.batch === "" && !asked))) Q.batch = reading;
+  const target = Q.batch,
+    ask0 = queueQs(target).toString(); // another tab or search is another list: it does not wait for the one on its way
+  if (Q.loading && Q.loadingFor === target && Q.loadingQs === ask0 && target !== undefined) {
     if (force) Q.again = true;
     return;
   } // round 20: a forced reload runs after the one in flight
   const seq = ++qSeq;
   Q.loading = true;
   Q.loadingFor = target;
+  Q.loadingQs = ask0;
   $("#qLoading").hidden = false;
   $("#qEmpty").hidden = true;
   if (Q.cardsFor !== target) {
@@ -248,7 +254,7 @@ async function loadQueue(force) {
     MINE = new Set(batches.filter(b => b.mine).map(b => b.batch));
     const newest = batches.filter(b => b.own).sort(bNew)[0] || batches.filter(b => b.mine).sort(bNew)[0];
     Q.reading = reading;
-    if (Q.reading && (Q.batch === null || Q.batchFromMemory || Q.batch === "") && Q.batch !== Q.reading)
+    if (Q.reading && (Q.batch === null || Q.batchFromMemory || (Q.batch === "" && !asked)) && Q.batch !== Q.reading)
       Q.batch = Q.reading;
     if (Q.batchFromMemory && newest && newest.batch !== Q.batch) Q.batch = null; // round 22 (part-timer r21): the queue opens on your newest batch
     Q.batchFromMemory = false;
@@ -272,6 +278,9 @@ async function loadQueue(force) {
     const want = Q.batch,
       qs = queueQs(want),
       key = qs.toString();
+    // what this load really asks for: the batch was just chosen, or the search text has changed since it started
+    Q.loadingFor = want;
+    Q.loadingQs = key;
     if (Q.cardsFor !== want) {
       $$("#statusTabs button span").forEach(x => (x.textContent = ""));
       $("#qBody").innerHTML = "";
@@ -343,7 +352,11 @@ async function cardsUpTo(qs, n) {
 const queueQs = want => {
   const qs = new URLSearchParams();
   if (want) qs.set("batch", want);
-  else if (Q.s) qs.set("status", Q.s);
+  else {
+    if (Q.s) qs.set("status", Q.s);
+    if (Q.na) qs.set("needs_admin", "1");
+    if (Q.text.trim()) qs.set("q", Q.text.trim());
+  }
   if (Q.arch) qs.set("archived", "true");
   return qs;
 };
@@ -368,10 +381,24 @@ $("#qMoreBtn").onclick = async e => {
   }
 };
 const inBatch = (c, b) => !b || (b === "__none__" ? !c.batch : c.batch === b);
+// The search typed, as the server writes the text of a card (_search in ui.py, name_key in mctrade_sync.py), for the search
+// inside one batch
+const PLAIN = {ł: "l", ø: "o", đ: "d", ð: "d", þ: "th", æ: "ae", œ: "oe", ı: "i", ħ: "h", ß: "ss", ς: "σ"};
+const plain = s =>
+  s
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[łøđðþæœıħßς]/g, x => PLAIN[x])
+    .replace(/[^\p{L}\p{N}]/gu, "");
+function searcher() {
+  if (Q.batch === "") return () => true; // the server has searched
+  const n = /^(#?)\s*(\d+)$/.exec(Q.text.trim()),
+    words = Q.text.split(/\s+/).map(plain).filter(Boolean);
+  if (n && n[1]) return c => String(c.id) === n[2];
+  return c => (n && String(c.id) === n[2]) || words.every(w => c.search.includes(w));
+}
 function filtered() {
-  const raw = Q.text.toLowerCase().trim(),
-    idOnly = /^#\d+$/.test(raw),
-    q = raw.replace(/^#/, "");
+  const hit = searcher();
   if (Q.cardsFor !== Q.batch) return []; // round 15: rows are only shown for the batch they were loaded for
   return Q.cards.filter(
     c =>
@@ -379,11 +406,9 @@ function filtered() {
       inBatch(c, Q.batch) &&
       (!Q.att || c.needs_attention) &&
       (!Q.na || c.needs_admin) &&
-      (!Q.nx || !c.exported) &&
+      (!Q.nx || (!c.in_mctrade_file && !c.business_only)) &&
       (!Q.dup || c.dup) &&
-      (!q ||
-        String(c.id) === q ||
-        (!idOnly && [c.name, c.company, c.email, c.filename].join(" ").toLowerCase().includes(q))),
+      hit(c),
   );
 }
 function confBar(v, blocked) {
@@ -501,22 +526,26 @@ function renderQueue() {
         .join(", ") +
       (more.length > 5 ? ` and ${more.length - 5} more under “More batches…”` : "") +
       ".";
-  const anyFilter = Q.na || Q.att || Q.nx || Q.dup || Q.text || Q.batch;
+  const anyFilter = Q.na || Q.att || Q.nx || Q.dup || Q.text,
+    // audit 2026-10: a paged All batches list only knows the total of the status shown (X-Total)
+    paged = Q.batch === "" && Q.cardsFor === "" && Q.total != null,
+    kind = `${Q.arch ? "archived " : ""}${Q.s ? Q.s + " " : ""}cards${Q.batch ? " in this batch" : ""}`;
   $("#qEmpty").hidden = rows.length > 0;
-  if (!Q.cards.length) $("#qEmpty").textContent = "No cards yet. Go to “Scan cards” to add some.";
-  else if (anyFilter) $("#qEmpty").textContent = "No cards match. Clear the filters or search.";
+  if (paged && Q.total > Q.cards.length)
+    $("#qEmpty").textContent =
+      `No match in the first ${Q.cards.length} of ${Q.total} cards. Load more to look further.`;
+  else if (!Q.cards.length && !Q.arch && (Q.batch ? !anyFilter : !S.BATCHES.length))
+    $("#qEmpty").textContent = "No cards yet. Go to “Scan cards” to add some.";
+  else if (anyFilter)
+    $("#qEmpty").textContent = `No ${kind} match. ${Q.s ? "Try “All”, or clear" : "Clear"} the filters or search.`;
   else
     $("#qEmpty").textContent =
-      `No ${{pending: "pending", approved: "approved", rejected: "rejected"}[Q.s] || ""} cards in this batch. ` +
-      (Q.s === "pending" ? "See “All”, or go to Export." : "See “Pending” or “All”.");
+      `No ${kind}. ` + (Q.s === "pending" ? "See “All”, or go to Export." : "See “Pending” or “All”.");
   if (
     !rows.length &&
     Q.batch &&
     Q.s === "pending" &&
-    !Q.att &&
-    !Q.nx &&
-    !Q.dup &&
-    !Q.text &&
+    !anyFilter &&
     Q.cards.length &&
     Q.cardsFor === Q.batch &&
     !(Q.reading && Q.batch === Q.reading)
@@ -543,8 +572,6 @@ function renderQueue() {
   const inB = Q.cardsFor === Q.batch ? Q.cards.filter(c => inBatch(c, Q.batch)) : [],
     cnt = {pending: 0, approved: 0, rejected: 0, "": inB.length};
   inB.forEach(c => cnt[c.status]++);
-  // audit 2026-10: a paged All batches list only knows the total of the status shown (X-Total)
-  const paged = Q.batch === "" && Q.cardsFor === "" && Q.total != null;
   $$("#statusTabs button").forEach(b => {
     let n;
     if (!paged) n = `(${cnt[b.dataset.s]})`;
@@ -732,13 +759,20 @@ async function bulk_(status, btn, ids) {
         cap17(lk0, w => `<li>${cardLink(w.id)}: ${esc(why16(w.why))}</li>`),
       )}</li>`,
     );
-  if (new0.length)
-    line.push(
-      `<li>${plural(new0.length, "card")} may already be in MC Trade. Approve adds ${new0.length === 1 ? "it" : "them"} as new. ${show(
-        new0.length,
-        cap17(new0, x => `<li>${cardLink(x.id)}: ${esc(x.name)}${x.sample ? " (practice contacts)" : ""}</li>`),
-      )}</li>`,
-    );
+  for (const held of [true, false]) {
+    const xs = new0.filter(x => !!x.held === held),
+      it = xs.length === 1 ? "it" : "them",
+      then = held
+        ? `The MC Trade file leaves ${it} out until you say on the card who it is`
+        : `Approve adds ${it} as new`;
+    if (xs.length)
+      line.push(
+        `<li>${plural(xs.length, "card")} may already be in MC Trade. ${then}. ${show(
+          xs.length,
+          cap17(xs, x => `<li>${cardLink(x.id)}: ${esc(x.name)}${x.sample ? " (practice contacts)" : ""}</li>`),
+        )}</li>`,
+      );
+  }
   if (decided.length) line.push(`<li>${plural(decided.length, "card")} already decided.</li>`);
   const preHtml = line.length ? `<ul>${line.join("")}</ul>` : "";
   const alike = new Set(lk0.map(w => w.id)),

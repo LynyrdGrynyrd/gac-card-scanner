@@ -382,6 +382,7 @@ def test_a_failed_sign_out_says_so_and_keeps_the_page_safe(new_page, server):
     page.goto("/ui#upload")
     expect(page.locator("#dlg[open]").get_by_role("heading")).to_have_text(f"Leave card #{a}?")
     page.locator("#dlg[open]").get_by_role("button", name="Leave").click()
+    expect(page.locator("#v-upload")).to_be_visible()  # the page change would close the next question too
     # the same from the question on the Scan page
     page.evaluate("() => { delete sessionStorage.whoSigned; delete sessionStorage.whoOk }")
     page.locator("#fPhotos").set_input_files(os.path.join(CARDS, FIVE[0]))

@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, Body, HTTPException, UploadFile, File, Form, Request
 from fastapi.responses import Response, JSONResponse
 from . import store, mctrade_sync, auth, crm_source, demo, reader, textclean
+from .mctrade_sync import business_only
 
 
 def _scope_guard(request: Request):
@@ -16,7 +17,7 @@ def _scope_guard(request: Request):
     u = getattr(request.state, "user", None)
     if not scoped(u):
         return
-    p_ = request.url.path
+    p_ = request.scope["path"]
     m_ = re.match(r"^/api/cards/(\d{1,10})(?:/|$)", p_)
     if m_ and store.get(int(m_.group(1))) and not can_see(u, int(m_.group(1))):
         raise HTTPException(404, "Card not found")
@@ -321,6 +322,7 @@ META_COLS = [
     "ai_rejected",
     "needs_admin",
     "job_id",
+    "crm_seen",
 ]
 
 
@@ -349,6 +351,7 @@ def _init_ui(c):
         ("ai_rejected", "TEXT"),
         ("needs_admin", "TEXT"),
         ("job_id", "TEXT"),  # the upload this card came from, see _job_card
+        ("crm_seen", "TEXT"),  # store._step_3
     ):
         _add_column(c, "card_meta", col, typ)
     c.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_meta_job ON card_meta(job_id)")  # one upload = at most one card
@@ -474,6 +477,17 @@ def log(cid, reviewer, action, frm=None, to=None, detail=None):
         )
 
 
+def _seen_ids(body, f):
+    """The MC Trade contacts that were on the page when a person chose (body crm_seen), as far as they match the card. An
+    update is for one of them. None named (another client, a page from before): the export asks again."""
+    rows, ids = crm_source.real(), body.get("crm_seen")
+    if not rows or not isinstance(ids, list):
+        return []
+    known = {str(x["profile_id"]) for x in _exporting.crm_hits(f, rows)}
+    ids = [i for i in dict.fromkeys(str(x) for x in ids if isinstance(x, (str, int))) if i in known]
+    return ids[:1] if body["crm_action"] == "update_existing" else ids
+
+
 AS_NEW_AUTO = {"choice": "create_new", "auto": True}  # history: the MC Trade answer that nobody gave
 EXPORTED_EDIT_NOTE = "Saved. " + EDITED_AFTER
 
@@ -584,10 +598,22 @@ def _nm(f):
     return mctrade_sync.name_key(f"{(f or {}).get('first_name', '')} {(f or {}).get('last_name', '')}")
 
 
+def _no_name(f, msg):
+    """{field: what to do} for a card without a first name, {} when it needs none. msg: the words for a card with no company
+    to go by, either."""
+    if (f.get("first_name") or "").strip() or business_only(f):
+        return {}
+    if (f.get("last_name") or "").strip():
+        return {"name": "First name is required."}
+    if f.get("no_person") is True:
+        return {"company": "Business only needs the company: type its name from the card."}
+    if (f.get("company") or "").strip():
+        return {"name": "No person found. If the card names nobody, tick Business only."}
+    return {"name": msg}
+
+
 def validate(f):
-    err = {}
-    if not (f.get("first_name") or "").strip():
-        err["name"] = "First name is required." if f.get("last_name") else "Name is required."
+    err = _no_name(f, "Name is required.")
     bad = [e for e in f.get("emails", []) if email_syntax(e)]
     if bad:
         err["emails"] = "Not a valid email: " + ", ".join(bad)
@@ -692,6 +718,8 @@ def fields_shape_problem(fields):
     for k in TEXT_FIELDS + ("x_department", "x_credentials", "x_other_address"):
         if fields.get(k) is not None and not isinstance(fields[k], str):
             return f"{_field_label(k.removeprefix('x_'))} must be text."
+    if fields.get("no_person") is not None and not isinstance(fields["no_person"], bool):
+        return f"{LABEL['no_person']} must be true or false."
     for k in ("emails", "social"):
         v = fields.get(k)
         if v is not None and not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
@@ -763,9 +791,7 @@ def hard_errors(f):
 
 
 def _hard_errors(f):
-    err = {}
-    if not (f.get("first_name") or "").strip():
-        err["name"] = "First name is required." if f.get("last_name") else "Name is required (at least a first name)."
+    err = _no_name(f, "Name is required (at least a first name).")
     bad = [f"{e} ({email_syntax(e)})" for e in f.get("emails", []) if email_syntax(e)]
     if bad:
         err["emails"] = "Not a valid email address: " + ", ".join(bad) + ". Fix or delete it."
@@ -1461,23 +1487,6 @@ def _crm_index(rows):
         return _CRM_IX["ix"]
 
 
-_CRM_NM = {"rows": None, "names": None}
-
-
-def _crm_names(rows):
-    """Contacts by _nm (first + last name) for the same-name hint, rebuilt like _crm_index: the list is held and compared
-    by identity (an id() key could match a later list that reuses a freed list's id, and serve a removed file's names)."""
-    with _CRM_IXL:
-        if _CRM_NM["rows"] is not rows:
-            names = {}
-            for rr in rows:
-                n = _nm(rr)
-                if n:
-                    names.setdefault(n, []).append(rr)
-            _CRM_NM.update(rows=rows, names=names)
-        return _CRM_NM["names"]
-
-
 def _updates_on(others):
     """The admin setting 'update existing MC Trade contact': read once per request, not once per listed card."""
     memo = getattr(others, "memo", {})
@@ -1486,11 +1495,52 @@ def _updates_on(others):
     return memo["updates"]
 
 
+def _crm_part(c, m, others):
+    """The MC Trade half of dupes(): the contacts this card may be, the contact an update would go to first, and what the
+    export does with it as things stand (exporting.crm_state; nothing to decide for practice contacts)."""
+    rows, sample = crm_source.rows_for_hints()
+    crm = [d | {"sample": sample} for d in _exporting.crm_hits(c["fields"], rows, sample)]
+    if business_only(c["fields"]):
+        crm = []  # never imported, so "update or add as new?" is no question
+    on = _updates_on(others)
+    out = {"crm": crm, "updates_enabled": on, "crm_state": "", "crm_chosen": m.get("crm_action") or ""}
+    out["crm_sure"], out["crm_same"] = None, False
+    if crm and not sample:
+        out["crm_state"], out["crm_chosen"], out["crm_sure"], out["crm_same"] = _exporting.crm_state(
+            c, m, rows, crm, on
+        )
+        crm.sort(key=lambda d: str(d["profile_id"]) != out["crm_sure"])
+    return out
+
+
+def _crm_reason(c, d):
+    """The queue's line about a contact, in step with what the MC Trade file does (d["crm_state"])."""
+    x, chose, real = d["crm"][0], d["crm_chosen"], not d["crm"][0]["sample"]
+    maybe = f"May already be in MC Trade: {x['name']}"
+    if real and d["crm_state"] == "same":
+        t = f"Already in MC Trade: {x['name']}. The MC Trade file leaves this card out"
+        t += " until you choose to update them." if d["updates_enabled"] and not chose else "."
+    elif real and d["crm_state"] == "ask":
+        t = f"{maybe}. The MC Trade file leaves this card out" + ("." if chose else " until you say who it is.")
+    elif not d["crm_action"]:
+        t = maybe
+    elif not real and "email exact" in x["why"]:  # newcomer r8 N6: still a match after 'add as new'
+        # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
+        t = f"{maybe} (same email; practice contacts only). The export lists it under To check."
+    elif c["status"] == "pending" and chose:
+        did = "update that contact" if chose == "update_existing" else "add as new"
+        t = f"Similar to MC Trade contact {x['name']} (you chose: {did})"
+    elif c["status"] == "pending":
+        t = maybe
+    else:
+        return []
+    return [{"code": "dup_crm", "text": t} | ({"field": "emails"} if "email exact" in x["why"] else {})]
+
+
 def dupes(c, others, metas):
     f = c["fields"]
     m = metas.get(c["id"]) or {}
-    _crm_rows, _crm_sample = crm_source.rows_for_hints()
-    crm = [d | {"sample": _crm_sample} for d in _crm_index(_crm_rows).match(f) if d["score"] >= 0.3]
+    part = _crm_part(c, m, others)
     ctx = _dctx(others, metas)
     # the card's OWN meta is part of the key: approval_check() changes it in place (kept_apart) before asking again
     ck = (
@@ -1502,12 +1552,10 @@ def dupes(c, others, metas):
     )
     if ck in ctx["res"]:
         r = copy.deepcopy(ctx["res"][ck])
-        r.update(crm=crm, meta=m, updates_enabled=_updates_on(others))
-        return r
-    r = _dupes(c, _cands(c, others, metas, ctx), metas, crm)
+        return r | part | {"meta": m}
+    r = _dupes(c, _cands(c, others, metas, ctx), metas, part["crm"])
     ctx["res"][ck] = copy.deepcopy({k_: v for k_, v in r.items() if k_ not in ("crm", "meta")})
-    r["updates_enabled"] = _updates_on(others)
-    return r
+    return r | part
 
 
 def _dupes(c, others, metas, crm):
@@ -1585,7 +1633,7 @@ def _dupes(c, others, metas, crm):
         o = next((o for o in others if o["id"] == x["card_id"]), None)
         x["same_user"] = bool(_sc.get(c["id"])) and _sc.get(c["id"]) == _sc.get(x["card_id"])
         x["match"] = match_score(x)
-        x["strong"] = is_true_duplicate(x, m, metas.get(x["card_id"]) or {}, f)
+        x["strong"] = is_true_duplicate(x, m, metas.get(x["card_id"]) or {}, f, (o or {}).get("fields"))
         x["kept_apart"] = (not x["strong"]) and (
             x["card_id"] in _kept(m)
             or c["id"] in _kept(metas.get(x["card_id"]) or {})
@@ -1768,17 +1816,21 @@ def _kept(m):
         return set()
 
 
-def is_true_duplicate(x, m, om, f):
+def is_true_duplicate(x, m, om, f, of=None):
     """Same batch and the same photo, or the same email/phone under the same (or a very similar) name: almost certainly the
     same card scanned twice. These can't be cleared with 'keep both'; merge or reject one of them.
     Two clearly different names are two people: colleagues hand over cards with one office mailbox (info@ ...) or phone, and
-    merging or rejecting either would lose a contact. They stay a look-alike, so somebody still has to say 'Different'."""
+    merging or rejecting either would lose a contact. They stay a look-alike, so somebody still has to say 'Different'.
+    of: the other card's fields."""
     same_batch = bool(m.get("batch")) and m.get("batch") == om.get("batch")
     why = x.get("why", [])
     if "same photo" in why:
         return same_batch  # a deliberate "Scan it anyway" in another batch can be kept apart
     if not same_batch or not any(w in ("email exact", "phone exact") for w in why):
         return False
+    if business_only(f) or business_only(of):
+        # here an empty name is no missing one: the same card is the same business, not a colleague's card or another shop
+        return _nm(f) == _nm(of) and any(w.startswith("org~") and float(w[4:]) >= 0.85 for w in why)
     # 'name~' is mctrade_sync.match's own "similar name"; a card read without a name can't show that it is somebody else
     return any(w.startswith("name~") for w in why) or not _nm(f) or not (x.get("name") or "").strip()
 
@@ -1817,6 +1869,7 @@ LABEL = {
     "other_address": "Other address",
     "first_name": "First name",
     "last_name": "Last name",
+    "no_person": "Business only",
     "credentials": "Credentials",
     "social": "Social profiles",
     "note": "Note",
@@ -2025,22 +2078,8 @@ def attention(c, d, cards=None, names=None):
                     + tail,
                 }
             )
-    if d["crm"] and not d["crm_action"]:
-        r.append({"code": "dup_crm", "text": f"May already be in MC Trade: {d['crm'][0]['name']}"})
-    elif d["crm"] and "email exact" not in (d["crm"][0].get("why") or []) and c["status"] == "pending":
-        chose = "update that contact" if d["crm_action"] == "update_existing" else "add as new"
-        r.append({"code": "dup_crm", "text": f"Similar to MC Trade contact {d['crm'][0]['name']} (you chose: {chose})"})
-    # newcomer r8 N6: still an MC Trade email match after 'add as new'
-    elif d["crm"] and "email exact" in (d["crm"][0].get("why") or []):
-        # round 9 (newcomer r9 N1): say what the export really does with SAMPLE data
-        same_ = "same email; practice contacts only" if crm_source.real() is None else "same email"
-        r.append(
-            {
-                "code": "dup_crm",
-                "field": "emails",
-                "text": f"May already be in MC Trade: {d['crm'][0]['name']} ({same_}). The export lists it under To check.",
-            }
-        )
+    if d["crm"]:
+        r.extend(_crm_reason(c, d))
     m = d.get("meta") or {}
     if m.get("ai_rejected"):  # reviewer r8: 'Keep current' over an AI suggestion is not 'Looks good'
         # round 16 (coordinator r15 #3): a field the person has since set to the AI's value themselves is no longer "kept"
@@ -2103,17 +2142,6 @@ def attention(c, d, cards=None, names=None):
                     + ": MC Trade may merge them. Check they are different people.",
                 }
             )
-        rows = crm_source.real()
-        if rows:
-            hits = _crm_names(rows).get(nm) or []
-            if hits and not d.get("crm_action"):
-                r.append(
-                    {
-                        "code": "same_name",
-                        "field": "name",
-                        "text": f"Same first and last name as MC Trade contact {hits[0].get('first_name')} {hits[0].get('last_name')} (profile {hits[0].get('profile_id')}): confirm they are different people before exporting as new",
-                    }
-                )
     return r
 
 
@@ -2218,7 +2246,7 @@ def _shown_conf(f, a, src=None):
     # low field), so the list showed 55 % whatever the photo. Now the card's own read score is kept, held below the
     # "looks good" band (0.6) and lowered a little per open problem, so two cards with different reads show different numbers.
     probs = [x for x in a if x["code"] in ("invalid", "hint", "consistency", "low", "missing", "several")]
-    if not (f.get("first_name") or "").strip():
+    if not (f.get("first_name") or "").strip() and not business_only(f):
         probs = probs + [{"code": "missing"}]
     if probs:
         # round 12 (coordinator r4 #7): min(v, 0.59) put every well-read card with one flag at exactly 56 %. The read score is
@@ -2288,7 +2316,7 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         # when this person (this card, or the same email / same name at the same company) was in an earlier import file, so
         # the next file leaves them out. The file is named only when it was the viewer's own export; otherwise the date only.
         out["exported_elsewhere"] = []
-        if c["status"] in ("pending", "approved"):
+        if c["status"] in ("pending", "approved") and not business_only(f):  # that one goes in no next file
             from . import exporting as _ex
 
             try:
@@ -5075,8 +5103,41 @@ def _name_index(cards):
     return by
 
 
+def _search_text(c, m):
+    """What the queue's search looks through: every text on the card as name_key writes it (no accents, capitals or
+    punctuation), and its phones without spaces, with the country code ('13305557391x204'). Not from name_key's cache: that
+    would keep the details of a deleted card in memory."""
+    f, words = c["fields"], [c.get("note"), m.get("filename")]
+    for k in LABEL:
+        if k not in ("name", "note", "phones"):
+            words += f[k] if isinstance(f.get(k), list) else [f.get(k)]
+    nums = [str(p.get("number") or "").strip() for p in f.get("phones") or []]
+    nums = [("" if n.startswith(("+", "1")) else "1") + re.sub(r"[\W_]", "", n.lower()) for n in nums if n]
+    # an extension is found as x204 and as ext. 204, whichever the card has
+    nums += [f"x{m[1]} ext{m[1]}" for n in nums if (m := re.search(r"[a-z](\d+)$", n))]
+    return " ".join([_search_key(" ".join(str(w) for w in words if w)), *nums])
+
+
+def _search_key(s):
+    return mctrade_sync.name_key.__wrapped__(s.replace("´", ""))  # typed for an apostrophe; NFKD makes it a space
+
+
+def _search(cards, metas, q):
+    """The cards that have every word of q somewhere, in any order. '#12' is card 12 only; '12' also finds it."""
+    n = re.fullmatch(r"(#?)\s*(\d+)", q.strip())
+    if n and n[1]:
+        return [c for c in cards if str(c["id"]) == n[2]]
+    words = {w for w in map(_search_key, q.split()) if w}
+
+    def hit(c):
+        t = _search_text(c, metas.get(c["id"]) or {})
+        return all(w in t for w in words)
+
+    return [c for c in cards if (n and str(c["id"]) == n[2]) or hit(c)]
+
+
 @router.get("/api/cards")
-def cards(request: Request, status: str | None = None, batch: str | None = None, archived: bool = False):
+def cards(request: Request, status: str | None = None, batch: str | None = None, archived: bool = False, q: str = ""):
     if status not in (None, "", "pending", "approved", "rejected"):
         return JSONResponse(
             {"error": "status must be pending, approved, rejected, or empty (all).", "need": "bad_status"}, 422
@@ -5085,7 +5146,7 @@ def cards(request: Request, status: str | None = None, batch: str | None = None,
     if not _LIST_SEM.acquire(timeout=30):
         return JSONResponse({"error": "The server is busy. Try again in a moment.", "need": "busy"}, 503)
     try:
-        return _cards(request, status, batch, archived)
+        return _cards(request, status, batch, archived, q)
     finally:
         _LIST_SEM.release()
 
@@ -5093,7 +5154,7 @@ def cards(request: Request, status: str | None = None, batch: str | None = None,
 _LIST_SEM = threading.BoundedSemaphore(int(os.environ.get("GAC_LIST_PARALLEL", "3")))
 
 
-def _cards(request, status, batch, archived):
+def _cards(request, status, batch, archived, q=""):
     cs, metas = _active(include_archived=archived)
     u_ = getattr(request.state, "user", None)
     vis = visible_ids(u_)
@@ -5116,6 +5177,8 @@ def _cards(request, status, batch, archived):
         sel = [c for c in sel if (metas.get(c["id"]) or {}).get("needs_admin")]  # v0.4.6 #3
     if archived:
         sel = [c for c in sel if (metas.get(c["id"]) or {}).get("archived")]  # round 16 (skeptic r15 M1): BEFORE paging
+    if q.strip():
+        sel = _search(sel, metas, q)
     names = _name_index(cs)
     # round 15 (skeptic): optional pagination. Default page size 200 when listing ALL batches (the one-batch path is small).
     # The queue always asks with ?batch=, so it never paginates. ?limit=&offset= is for the rare "All batches" and scripts.
@@ -5133,6 +5196,14 @@ def _cards(request, status, batch, archived):
         lim = min(lim, 500)
         sel = sel[off : off + lim]
     out = [enrich(c, cs, metas, names=names, vis=vis) for c in sel]
+    sent = sent_ids()
+    for c, o in zip(sel, out):
+        m = metas.get(c["id"]) or {}
+        # like the export page: a CSV is no MC Trade file, and a card changed since its file must go into another one
+        o["in_mctrade_file"] = c["id"] in sent and not m.get("reexport")
+        o["business_only"] = business_only(c["fields"])  # goes in no such file, so it is not still to do
+        if batch:  # the page has the whole batch and searches it by itself
+            o["search"] = _search_text(c, m)
     if lim > 0:
         r = JSONResponse(out)
         r.headers["X-Total"] = str(total)
@@ -5483,6 +5554,8 @@ def _apply_fields(f, body_fields):
             ]
             if old == v:
                 continue
+        elif k == "no_person":
+            continue  # below, once the names are known
         elif k in f and isinstance(f[k], str) or k in TEXT_FIELDS:
             if v is not None and not isinstance(v, str):
                 continue  # review 2026-11: a number or dict is never a text value (its str() form also got past FIELD_MAX)
@@ -5492,6 +5565,13 @@ def _apply_fields(f, body_fields):
         if f.get(k) != v:
             changed[k] = {"from": f.get(k), "to": v}
             f[k] = v
+    # "Business only": there only while it is ticked, and a name always takes the tick off
+    was = f.pop("no_person", None) is True
+    now = body_fields.get("no_person", was) is True and not (f.get("first_name") or f.get("last_name"))
+    if now:
+        f["no_person"] = True
+    if now != was:
+        changed["no_person"] = {"from": "yes" if was else "no", "to": "yes" if now else "no"}
     if changed:
         f["edited"] = True
     return changed
@@ -5666,14 +5746,18 @@ def _update(cid, request, body, internal=False):
         "first_name" in (body.get("fields") or {})
         and not (f2.get("first_name") or "").strip()
         and (f.get("first_name") or "").strip()
+        and not business_only(f2)
     ):
+        if "company" in (no_ := _no_name(f2, "")):  # ticked, but no company to keep the card under
+            return JSONResponse({"error": no_["company"], "need": "fix", "errors": no_, "hard": list(no_)}, 422)
         # round 16 (reviewer r15 #7): list EVERY problem on the form, not only the blank first name
         all_e = {"name": "First name is required."} | {
             k: v for k, v in (validate(f2) | hard_errors(f2)).items() if k != "name"
         }
         return JSONResponse(
             {
-                "error": "First name is required: it can't be cleared. Type the first name from the card."
+                "error": "First name is required: it can't be cleared. Type the first name from the card, or tick Business "
+                "only if the card names nobody."
                 + (" Also: " + "; ".join(v for k, v in all_e.items() if k != "name") if len(all_e) > 1 else ""),
                 "need": "fix",
                 "errors": all_e,
@@ -5685,6 +5769,8 @@ def _update(cid, request, body, internal=False):
     bf = body.get("fields") or {}
     wiped = []
     for k in ("last_name", "title", "company", "website", "address", "department", "credentials", "other_address"):
+        if k == "last_name" and f2.get("no_person"):
+            continue  # the tick empties the name
         if k in bf and not str(bf.get(k) or "").strip() and str(f.get(k) or "").strip():
             wiped.append(k)
     for k in ("emails", "phones", "social"):
@@ -5805,17 +5891,20 @@ def _update(cid, request, body, internal=False):
         src = sources(cid)
         for k in changes:
             src[k] = "edited:" + rv
+        if business_only(f):  # the tick is a person's answer about the name, also when that was empty already
+            src["first_name"] = src["last_name"] = "edited:" + rv
         set_meta(cid, field_sources=json.dumps(src))
-    if body.get("crm_action") in ("update_existing", "create_new"):
+    if body.get("crm_action") in ("update_existing", "create_new", "undecided"):
         # (update_existing is refused earlier unless an admin switched it on)
         # crm_auto: with updates off the page sends the only possible answer itself. That is no choice of the reviewer, and
         # an answer stored before is no new one.
-        auto_ = body.get("crm_auto") is True
-        if not (auto_ and meta(cid).get("crm_action") == body["crm_action"]):
-            as_new = auto_ and body["crm_action"] == "create_new"
+        # 'undecided' takes a choice back.
+        auto_, act_ = body.get("crm_auto") is True, body["crm_action"]
+        if not (auto_ and meta(cid).get("crm_action") == act_):
             # manager-r8 L-r8-5: this call sat inside the comment
-            log(cid, rv, "mc_trade_choice", detail=AS_NEW_AUTO if as_new else body["crm_action"])
-        set_meta(cid, crm_action=body["crm_action"])
+            log(cid, rv, "mc_trade_choice", detail=AS_NEW_AUTO if auto_ and act_ == "create_new" else act_)
+            seen_ = None if auto_ or act_ == "undecided" else json.dumps(_seen_ids(body, f2))
+            set_meta(cid, crm_action=None if act_ == "undecided" else act_, crm_seen=seen_)
     if apart_:
         ids = _keep_ids(c, f2, cs_, metas_, body)
         set_meta(cid, kept_apart=json.dumps(sorted(_kept(meta(cid)) | set(ids))), dup_resolution="keep_both")
@@ -6120,7 +6209,8 @@ def approval_check(c, f2, body, changes=None, loaded=None):
             sorted(_kept(metas.get(cid) or {}) | set(_keep_ids(c, f2, cs, metas, body)))
         )
     if body.get("crm_action"):
-        metas.setdefault(cid, {})["crm_action"] = body["crm_action"]
+        act_ = body["crm_action"]
+        metas.setdefault(cid, {})["crm_action"] = None if act_ == "undecided" else act_
     d = dupes(c | {"fields": f2, "status": "approved"}, cs, metas)
     appr = [
         x
@@ -6173,12 +6263,21 @@ def approval_check(c, f2, body, changes=None, loaded=None):
             },
             409,
         )
-    if d["crm"] and not d["crm_action"]:
+    # with updates on there is a choice: one that was about another contact is asked again
+    again = (
+        d["crm_state"] in ("ask", "same")
+        and d["updates_enabled"]
+        and not d["crm_chosen"]
+        and not body.get("crm_action")
+    )
+    if d["crm"] and (not d["crm_action"] or again):
         return JSONResponse(
             {
                 "error": f"{d['crm'][0]['name']} may already be in MC Trade.",
                 "need": "crm_choice",
-                "match": d["crm"][0] | {"why_text": _why(d["crm"][0]["why"])},
+                "matches": [x | {"why_text": _why(x["why"])} for x in d["crm"]],
+                "sure": d["crm_sure"],
+                "state": d["crm_state"],
             },
             409,
         )
@@ -6937,7 +7036,9 @@ def _bulk(request, body):
                     }
                 )
             if i in as_new and d["crm"]:
-                crm_new.append({"id": i, "name": d["crm"][0]["name"], "sample": bool(d["crm"][0].get("sample"))})
+                x = d["crm"][0]  # held: the MC Trade file leaves the card out, "as new" is not a person's answer here
+                held = d["crm_state"] in ("ask", "same")
+                crm_new.append({"id": i, "name": x["name"], "sample": bool(x.get("sample")), "held": held})
             low, ai_ = _open_checks(c, _mi)
             if low:
                 to_check[i] = {"id": i, "fields": low, "ai": ai_}
@@ -6980,7 +7081,7 @@ def _bulk(request, body):
         )
         for c in todo:
             if c["id"] in as_new:
-                set_meta(c["id"], crm_action="create_new")
+                set_meta(c["id"], crm_action="create_new", crm_seen=None)
                 log(c["id"], rv, "mc_trade_choice", detail=AS_NEW_AUTO)
             nt = c.get("note")
             if st == "approved" and STALE_DUP.search(nt or ""):
@@ -7061,11 +7162,17 @@ def archive(request: Request, body: dict = Body(...)):
     with WRITE_LOCK, store.tx():  # audit 2026-10 P1: like every other card change (snapshot, write, seal as one step)
         ids = [i for i in ids if not meta(i).get("archived")]
         if dry:  # for the question: an archived card can't be exported, so say what never was, before it happens
-            sent_, st_ = sent_ids(), {i: (store.get(i) or {}).get("status") for i in ids}
+            sent_, cs_ = sent_ids(), {i: store.get(i) or {} for i in ids}
+            st_ = {i: c.get("status") for i, c in cs_.items()}
             return {
                 "would_archive": len(ids),
                 "not_exported": sum(
-                    1 for i in ids if st_[i] == "approved" and i not in sent_ and not meta(i).get("exported")
+                    1
+                    for i in ids
+                    if st_[i] == "approved"
+                    and i not in sent_
+                    and not meta(i).get("exported")
+                    and not business_only(cs_[i].get("fields"))  # it goes in no import file
                 ),
                 "pending": sum(1 for i in ids if st_[i] == "pending"),
             }
@@ -7117,6 +7224,13 @@ def unarchive(request: Request, body: dict = Body(...)):
 
 # ---------------------------------------------------------------- undo
 UNDO_WINDOW = int(os.environ.get("GAC_UNDO_MINUTES", "120")) * 60  # v0.4.5 #6: Undo reaches back this far, no further
+
+
+KEPT_NAMES = LABEL | {
+    "status": "Status",
+    "meta:crm_action": "MC Trade answer",
+    "meta:back_image": "Back photo",
+}
 
 
 def _undo_span():
@@ -7467,11 +7581,14 @@ def undo(request: Request, body: dict = Body(default={})):
     notes = []
     if conflicts:
         out["kept_later_changes"] = conflicts
-        notes.append(
-            "Some values were changed after that action, so they were kept: "
-            + "; ".join(f"#{i}: {', '.join(v)}" for i, v in conflicts.items())
-            + ("." if moved or later else "")
-        )
+        # only what a person knows by name, not the app's bookkeeping about the card
+        said = {i: [KEPT_NAMES[k] for k in v if k in KEPT_NAMES] for i, v in conflicts.items()}
+        if any(said.values()):
+            notes.append(
+                "Some values were changed after that action, so they were kept: "
+                + "; ".join(f"#{i}: {', '.join(v)}" for i, v in said.items() if v)
+                + ("." if moved or later else "")
+            )
     if moved:  # the page shows the notice: without it "Undone" sounded as if the card was approved again
         notes.append(
             f"{', '.join('#' + str(i) for i in moved)} no longer {'passes' if len(moved) == 1 else 'pass'} the checks and went back to pending: open and approve again."

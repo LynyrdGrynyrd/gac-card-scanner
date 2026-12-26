@@ -40,6 +40,28 @@ The office laptop needs about 3 minutes per card for a read, so a reviewer reach
 
 **Review round 1 (outside review), same day:** the cloud request never follows a redirect (the key must not reach another host) and a 127.0.0.1 address never goes through a proxy; any change of the address needs the consent tick; the key file is written before the settings and a failure saves nothing; the address may not contain `?` or `#`, and the audit names only the host; the save-time check is OK only for a reply with a `choices` list. Wording: the image sent is the same one the local model gets (the cropped card unless an operator set `VLM_CROP=0`); `VLM_URL` is an operator setting that could already point off this computer, and the admin setting does not change that.
 
+## 2026-12-25: Answers to the questions of the December review
+
+**Decisions (owner),** all built in the version after 0.4.15:
+- **Where it runs:** one computer plus the phones and computers of the office network. Hosting it on the internet is left out.
+- **Several cards on one photo:** split it where that works, what is left over becomes an extra card, and a doubtful card gets a message and stays out of "Approve selected".
+- **MC Trade:** only new people for now. Updates of existing contacts stay off until the import of two test rows has worked.
+- **A look-alike in MC Trade:** a person may press "Add as new"; the row then carries a Check line.
+- **A card that names nobody** gets a tick, "business only". It stays in the scanner and the CSV, and is left out of the MC Trade files and listed there.
+- **Approving many cards at once** says how many carry a Check, offers to approve the others, and still allows all.
+- **A forgotten admin password** can be reset by anyone who sits at the scanner computer. The audit log says so.
+- **AI helper:** a computer with less than 12 GB of memory gets a warning, and the admin may go on.
+- **Phones** stay connected while photos arrive, for up to 4 hours.
+- **Backups** run out within 30 days (only the newest one with cards always stays), and a restore does not bring back a person who was deleted on request. The app does not encrypt them: the privacy note and SECURITY.md point to BitLocker and FileVault.
+
+## 2026-12-26: The check for a new version stays on
+
+**Decision (owner):** the scanner goes on asking GitHub for a newer version when it starts and once a day, unless an admin turns it off. The privacy note and the privacy page in the app say so.
+
+**Why:** with the check off by default, security updates are easily missed. It sends no card data and never installs anything.
+
+**Accuracy figures** are kept in one place since this day: README.md, "Results".
+
 ## 2026-12-26: Cloud reading is taken over, with fixes, and stays off by default
 
 **Decision (owner):** yes, after the fixes below, off by default. The Chamber should agree before anyone switches it on.
@@ -51,3 +73,9 @@ The office laptop needs about 3 minutes per card for a read, so a reviewer reach
 **How a limit is recognised:** Google's page "API errors" (https://aistudio.google.com/docs/api-errors) names 429 (too many requests, quota) and 503 (overloaded) and says to wait and try again with growing pauses; `retryDelay` is `google.rpc.RetryInfo`. Retry-After is standard HTTP (RFC 9110).
 
 **Left out:** a list of allowed services, counting the cost, several services at once.
+
+## 2026-11-20: Stay on the text reader PP-OCRv4 (written down on 2026-12-26)
+
+**Decision (owner):** no switch to PP-OCRv6. The trial (`OCR_MODEL=v6`, docs/DEVELOPING.md) stays for anyone who wants to measure again.
+
+**Why (the same 36 real cards, rules only):** PP-OCRv6 small read 276 of 360 fields right, against 274: 11 fields fixed, 9 broken. Wrong fields without a warning went up from 34 to 36. Most misses on real cards come from the rules, not from the text reader, so the switch is not worth its upkeep. Source: [PR #10](https://github.com/LynyrdGrynyrd/gac-card-scanner/pull/10).

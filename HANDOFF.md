@@ -17,13 +17,15 @@ flowchart LR
   UI --> E[exports → data/exports + download]
   R[retention thread hourly] --> S
 ```
+The files to know first. A table of the rest is in docs/DEVELOPING.md, "Architecture".
+
 | File | Purpose | Owner notes |
 |---|---|---|
-| `app/main.py` | FastAPI app, legacy server-rendered pages (now shadowed by redirects), `/api/scan` (JSON contract, OCR in threadpool) | registers `auth.router`, `ui.router` **before** legacy routes, and the auth middleware |
+| `app/main.py` | FastAPI app, start and stop (`_lifespan`), `/api/scan` (JSON contract, OCR in threadpool), `/health` | registers the routers and the middleware |
 | `app/auth.py` | users (PBKDF2-SHA256, 310k iterations), sessions (random token, SHA-256 stored, 12 h sliding), roles, settings, auth_log, first-run setup | setup allowed only from loopback (not through a proxy) unless `GAC_ALLOW_REMOTE_SETUP=1` |
 | `app/admin.py` | CLI: `python -m app.admin create-admin|reset-password|list` | for lockouts / Docker |
 | `app/recovery.py`, `packaging/recovery.html` | Desktop app: the window **File > Backups and passwords**, also shown when the scanner can't start | calls Python directly, no web address; a restore is written to `restore-request.json` and done by `launcher.main()` at the next start |
-| `app/ui.py` | all /ui JSON APIs: async scan jobs, cards, validation, `attention()`, duplicates (CRM sample + in-queue + photo hash), bulk, archive, **undo** (row snapshots in `actions`), exports + history, retention purge, audit | single source of truth for "needs attention" |
+| `app/ui.py` | all /ui JSON APIs: async scan jobs, cards, validation, `attention()`, duplicates (CRM sample + in-queue + photo hash), bulk, archive, **undo** (row snapshots in `actions`). Pages, delete and retention, exports, the audit log and the MC Trade files are in `pages.py`, `privacy.py`, `exporting.py`, `audit_log.py`, `admin_files.py` | single source of truth for "needs attention" |
 | `app/static/ui/` | `index.html`, `main.js` + ES modules in `core/`, `ui/`, `views/` (no framework, no build step), `ui.css`, `login.html`, `privacy.html` | |
 | `app/pipeline.py`, `ocr.py`, `parser.py`, `qr.py`, `vlm.py`, `merge.py` | recognition pipeline | owned by the accuracy work; UI only calls `pipeline.scan()` and `qr.decode/parse_vcard` (for per-field source) |
 | `app/textclean.py`, `jsonio.py` | control and broken characters are removed from requests, QR codes, AI answers, stored cards and exports | a new router that takes text uses `route_class=jsonio.CleanText` |
@@ -31,8 +33,8 @@ flowchart LR
 | `app/make_cert.py` | self-signed HTTPS cert with LAN IP SANs | |
 
 ### Data model (SQLite, `data/cards.db`)
-- `cards` (store.py): id, created, status pending/approved/rejected, engine, raw_text, fields JSON (`photo`: how far the photo was turned to be upright, and why it reads badly), image filename ('' after retention), reviewer (initials), note, decided.
-- `card_meta`: batch, batch_label, filename, sha256, archived, dup_resolution (`keep_both` / `merged_into:N`), crm_action (`update_existing`/`create_new`), exported (first export ts), field_sources JSON (`qr`/`ocr`/`edited:XX`), image_deleted.
+- `cards` (store.py): id, created, status pending/approved/rejected, engine, raw_text, fields JSON (`photo`: how far the photo was turned to be upright, and why it reads badly; `no_person`: true while a reviewer has ticked "Business only"), image filename ('' after retention), reviewer (initials), note, decided.
+- `card_meta`: batch, batch_label, filename, sha256, archived, dup_resolution (`keep_both` / `merged_into:N`), crm_action (`update_existing`/`create_new`), crm_seen (the MC Trade Profile IDs a person had on the screen when choosing; NULL = the page's own answer), exported (first export ts), field_sources JSON (`qr`/`ocr`/`edited:XX`), image_deleted.
 - `card_history`: per-card audit (scanned, edited with from/to, decision with override reason, merged_from, mc_trade_choice, duplicate_kept_both, archived, exported, undo, photo_deleted).
 - `actions`: undo stack: full row snapshots of `cards` + `card_meta` before each change; undo restores them (`UNDO_WINDOW`, default 2 h, `GAC_UNDO_MINUTES`; own actions since the current sign-in, in the current batch, not once a card was exported).
 - `exports`: who/when/kind/filter/count/filename/card_ids + stored copy in `data/exports/`.
@@ -41,16 +43,18 @@ flowchart LR
 
 ### Key rules (server-enforced; the UI only mirrors them)
 - Every request except `/login`, `/setup`, `/static/*`, `/api/auth/*`, `/health`, `/privacy` needs a session. `/api/scan` is open **from loopback only** (scripts/benchmarks on the same machine; not behind a proxy, see `GAC_ALLOWED_HOSTS`). It knows no person, so its cards have no batch and only admins see them; it is off in the public demo.
+- With a temporary password (`users.must_change`: a new account, a reset) only `/ui`, `/api/me`, `/api/me/password` and sign-out work; the rest answers 403 with `need: "change_password"`, other pages lead to `/ui`, and a phone can't add cards. A new password or a deactivation ends the person's other sessions and phone pairing.
 - Reviewer identity = signed-in user's initials (client-supplied reviewer is ignored).
-- Approve requires `validate()` to pass or an `override_reason`. `hard_errors()` (blank first name, impossible email or phone, HTML or formula text, garbled values) can't be overridden: the field must be fixed, or an admin confirms a garbled one with a reason. Re-deciding needs `confirm_redecide`; approve is refused if an approved card is the same person (unless keep_both) or a CRM match has no `crm_action`.
+- Approve requires `validate()` to pass or an `override_reason`. `hard_errors()` (blank first name, impossible email or phone, HTML or formula text, garbled values) can't be overridden: the field must be fixed, or an admin confirms a garbled one with a reason. A card that names nobody needs no first name: `mctrade_sync.business_only()` (the tick `no_person`, a company, no name; a name always wins). It is in neither MC Trade file (`mctrade_export.classify`), but in the CSV and vCard. Re-deciding needs `confirm_redecide`; approve is refused if an approved card is the same person (unless keep_both) or a CRM match has no `crm_action`.
 - Bulk approve skips a card whose photo seems to hold several cards (`consistency.several_cards`: emails of more than one person, a shared mailbox of one firm next to an email of another, or two unrelated websites and two ZIP codes, in the text that was read) until a person has edited or confirmed the email (without emails: the website or address). One card at a time, a person can still approve it.
+- A real export is `POST /api/export/{csv|vcf|xlsx}` with the sign-off versions (`seen_*`); `GET` gives previews (`preview=1`) only and answers 405 otherwise.
 - Exports return 409 while the export set contains unresolved in-set duplicates.
 - A card value sent to save, validate or merge is at most 1,000 characters (`ui.FIELD_MAX`, checked in `fields_shape_problem`), a list at most 50 entries (`ui.LIST_MAX`), a note at most 5,000 characters (`ui.NOTE_MAX`); more gets a 422. The one-value form inputs carry the same `maxlength`; emails, phones and social hold several values in one box, so only the server limits those.
-- Legacy URLs: `/`, `/queue`, `/card/{id}`, `/export.*` redirect to `/ui`; `POST /card/{id}` returns 410; `POST /scan` → /ui.
+- Legacy URLs: `/`, `/queue`, `/card/{id}`, `/export.*` redirect to `/ui`; `POST /card/{id}` and `POST /scan` return 410.
 - The browser signs a person out after 30 minutes without a click (`GAC_IDLE_MINUTES`, `auth.idle_minutes`; not during uploads). On the server a session slides by 12 h and ends 7 days after sign-in at the latest (`SESSION_HOURS`, `GAC_SESSION_MAX_HOURS`).
 
 ## Run
-Step by step, with Docker, HTTPS (`certs/`), the public demo, tests, benchmarks and releases: docs/DEVELOPING.md. In short:
+Step by step, with Docker, HTTPS (`certs/`), demo mode, tests, benchmarks and releases: docs/DEVELOPING.md. In short:
 ```bash
 # dev (Linux/Mac)
 python3 -m venv .venv && .venv/bin/pip install -r requirements.lock.txt   # + system tesseract-ocr; Python 3.12 (CI/release) or 3.13
@@ -62,6 +66,12 @@ GAC_HOST=0.0.0.0 ./start.command      # or: .venv/bin/uvicorn app.main:app --hos
 docker compose up -d --build     # http://localhost:8765, data in volume gac-data
 docker compose exec scanner python -m app.admin create-admin admin "Admin Name"
 ```
+### HTTPS
+Not needed on one computer, nor for "Scan with phone". When `certs/cert.pem` and `certs/key.pem` exist, `start.command`, `start.bat`, `scripts/serve.sh` and Docker serve https instead of http.
+1. Make the pair in the project folder: `python -m app.make_cert` (browsers warn once; good for 825 days), or with mkcert for no warning (command in `app/make_cert.py`).
+2. Docker: uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`. On Linux the key can only be read by the person who made it, and the container runs as user 10001: `sudo chown 10001 certs/key.pem`. If this is missing, the scanner does not start, and `docker compose logs scanner` says so. It never falls back to http by itself.
+3. Start the scanner again (Docker: `docker compose up -d`; a plain restart does not pick up the line from step 2) and open `https://localhost:8765`. Nothing renews the pair: make a new one before it runs out, and repeat step 2.
+
 Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hybrid default), `USE_VLM=1` (optional local VLM), `GAC_ALLOW_REMOTE_SETUP=1` (Docker first-run only), `CARD_CROP`, plus:
 - `SURE_CHECK=0`, `READ_CHECK=0`: switch off the rules that mark a doubtful field "Check" (`app/surecheck.py`: the card does not back the value up; `app/readcheck.py`: the text readers disagree). Values are the same either way.
 - `GAC_ALLOWED_HOSTS`: comma-separated extra host names to trust. First-admin setup and the open `/api/scan` API trust loopback clients only when the request's Host is an IP address, `localhost` or this computer's name (DNS-rebinding guard, audit P0-11); add the name here when you reach the scanner through a reverse proxy or a fixed office name. While it is set, or when a request carries a forwarding header, loopback is not trusted at all (a proxy on the same machine makes every visitor look local): `/api/scan` needs a session, and the first admin is created with `python -m app.admin create-admin <username>` or with `GAC_ALLOW_REMOTE_SETUP=1`. A proxy must set these three headers itself (nginx: `proxy_set_header Host $host; proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; proxy_set_header X-Forwarded-Proto $scheme;`): the wrong-password limit and the sign-in log use the visitor's address, and the cross-site check compares host and scheme.
@@ -81,25 +91,25 @@ Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hyb
 .venv/bin/python -m playwright install chromium                             # once, for the next line
 .venv/bin/python -m pytest -q tests/e2e                                     # Playwright browser flows; starts its own scanner on a free port
 ```
-CI (`.github/workflows/ci.yml`) runs, on every pull request: the unit tests and a launcher smoke test on Ubuntu, Windows and macOS; the API fuzzing; the browser tests; a backup and restore in the real container (`tests/docker_restore.sh`); ruff (lint and format); pip-audit on `requirements.lock.txt`; and the two synthetic accuracy gates (`tests/eval.py --min 108`, `bench/eval_bench.py … --min-overall 96`). `tests/unit/README.md` says which file tests which feature.
+CI (`.github/workflows/ci.yml`) runs, on every pull request: the unit tests and a launcher smoke test on Ubuntu, Windows and macOS; the API fuzzing; the browser tests; the main browser flows once more in WebKit, Safari's engine; reading a card, backup and restore in the real container (`tests/docker_restore.sh`); ruff (lint and format); pip-audit on `requirements.lock.txt` (`scripts/audit_packages.sh`; a release runs it again, and `.github/workflows/weekly.yml` runs it every week on main and the latest release and keeps one issue about the result); and the three accuracy gates on generated cards (`tests/cards`, `tests/synth2`, `tests/unseen`; the limits are in the job `accuracy`). `tests/unit/README.md` says which file tests which feature.
 The real-card benchmark (`bench/eval_bench.py <set>/gt.json <set>`) needs real cards, which are never in the repository: build a set from a scanner's own database with `bench/extract_eval_set.py`.
 
 After a change to `help.html` or `help-admin.html`, make the two printable guides again: `python scripts/build_help_pdf.py` (needs the Playwright Chromium).
 
 ## Packaging
-Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see docs/DEVELOPING.md "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker, the Space and start.command / start.bat all install it.
+Staff get the desktop installers from GitHub Releases (`.github/workflows/release.yml`, see docs/DEVELOPING.md "Building the installers" and docs/SIGNING.md). `python scripts/build_zip.py` builds `../gac-card-scanner-pilot.zip` for a source install (the files of the last commit, nothing else; needs a git checkout). `requirements.lock.txt` pins every package (transitive ones too) for Python 3.12-3.13 on Linux, Windows and macOS; regenerate it from `requirements.txt` with the `uv pip compile` command in its header. CI, the release builds, Docker and start.command / start.bat all install it.
 
 ## Known limits / next steps
-1. **Not hardened for the internet.** Intended for one office computer / office Wi-Fi. No rate limiting beyond login lockout (CSP, Origin check + CSRF token and body limits exist; see the audit round below and docs/AUDIT-2026-10-15.md). Put it behind proper HTTPS + SSO before wider use.
+1. **Not hardened for the internet.** There is no hosted version. Intended for one office computer / office Wi-Fi. No rate limiting beyond login lockout (CSP, Origin check + CSRF token and body limits exist; see the audit round below and docs/AUDIT-2026-10-15.md). Put it behind proper HTTPS + SSO before wider use.
 2. **Single process.** Uploads waiting to be read persist in `data/inbox/` and are read after a restart, but the job list itself is in memory. SQLite (WAL mode) is fine for a few users; move to Postgres for more.
 3. **Duplicate check vs MC Trade uses a file.** Until an admin uploads an MC Trade export (Admin → Settings → Contacts file, `app/crm_source.py`), it is the bundled sample (`data/existing_contacts.csv`) and no Profile IDs are assigned. The read-only API search is still to do (RESEARCH.md §2, `mctrade_sync.py`).
 4. **Excel column names are unverified** against GAC's Import Profiles template. Upload the real template (Admin → Settings → Import template; stored as `mctrade_template.xlsx` in the data folder) and its header row is used exactly. Non-template data goes to the companion `…-extra-columns.csv`.
-5. **Accuracy:** ~85% field accuracy rules-only on 26 real cards, ~93% with the AI double-check (Qwen3-VL-4B, Apache-2.0: 241–242/260 = 92.7–93.1%; see ITERATIONS.md iteration 10 and OSS-SURVEY.md) (synthetic cards 97–100%) (ITERATIONS.md). Human review stays mandatory.
+5. **Accuracy:** the reader is often wrong on real cards, also where it shows no Check, so every card needs a look by a person. The figures, with the cards they come from and their limits, are in one place: [README.md, Results](README.md#results). Generated cards score much higher than real ones and only catch regressions.
 6. Undo covers card changes only (not exports, user admin, or retention deletions): your own changes since you signed in, up to 2 hours back.
 7. Retention deletes photos and export copies, not the typed contact data (by design; archive handles that). For a removal request an admin uses **Delete permanently** on the card (`POST /api/admin/cards/{id}/delete`; audited, see the audit round below).
-8. The Windows and macOS desktop apps are built and smoke-tested (bundle, installer/DMG) by the release workflow, and CI runs the unit tests and a from-source launcher smoke test on Windows and macOS. The Docker images, `start.bat` and `start.command` are **not** exercised by CI: try them by hand after changing them.
+8. The Windows and macOS desktop apps are built and smoke-tested (bundle, installer/DMG) by the release workflow, and CI runs the unit tests and a from-source launcher smoke test on Windows and macOS. CI also builds the Docker image, reads a card and restores a backup in it. `start.bat` and `start.command` are only tried up to the installation of the packages: try them by hand after changing them.
 9. Choosing a whole folder works on iPhones and iPads only from iOS 18.4; on older ones choose the photos. The phone page (Scan with phone) needs no HTTPS: it opens the phone's own camera app over plain http (docs/PHONE-MODE.md).
-10. Browser support tested: Chromium (desktop + mobile emulation). Spot-check Safari/Edge before the pilot.
+10. Browser support tested: Chromium (desktop + mobile emulation); WebKit, Safari's engine, for the three main flows only (`GAC_E2E_BROWSER=webkit`). Spot-check Safari/Edge before the pilot.
 
 ## AI double-check (vision model): Qwen3-VL-4B (Apache-2.0) by default since iteration 10
 - Scans now go through `app/pipeline.scan` (QR → hybrid ppocr+tesseract → crop pass → rules), for both the UI and `/api/scan`; the JSON is unchanged (`engine` now reads e.g. `ppocr+tesseract`).
@@ -117,7 +127,7 @@ Staff get the desktop installers from GitHub Releases (`.github/workflows/releas
   - **Restore:** the three settings stay as they are now, never as in the backup (`restore.CLOUD`): the key is still on the computer, so an old backup could switch the sending on again.
 - Toggle: Admin → Settings → "AI check on" (`ai_check_enabled`). Status: `GET /api/ai/status`. Manual: `POST /api/cards/{id}/ai-check`.
 - Start the model (optional; scanning works without it): run `./start-ai-checker.command`, which does this in the `models/` folder next to the app (or in `GAC_MODELS`):
-  `./start-ai-checker.command` → `llama-server -m Qwen3VL-4B-Instruct-Q4_K_M.gguf --mmproj mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf -c 2048 -np 1 --cache-ram 0 --no-slots -t 8 --host 127.0.0.1 --port 8090 --image-max-tokens 768` (`--cache-ram 0` matters: without it llama.cpp keeps up to 8 GB of prompt cache and was OOM-killed on a 16 GB machine) (Qwen3-VL-4B-Instruct, Apache-2.0, up to 6.4 GB RAM in a test; output constrained by the JSON schema in app/vlm.py). Fallback only: `GAC_VLM=qwen25-3b ./start-ai-checker.command` (Qwen2.5-VL-3B, Qwen Research License = non-commercial).
+  `./start-ai-checker.command` → `llama-server -m Qwen3VL-4B-Instruct-Q4_K_M.gguf --mmproj mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf -c 2048 -np 1 --cache-ram 0 --no-slots -t 8 --host 127.0.0.1 --port 8090 --image-max-tokens 768` (`--cache-ram 0` matters: without it llama.cpp keeps up to 8 GB of prompt cache and was OOM-killed on a 16 GB machine) (Qwen3-VL-4B-Instruct, Apache-2.0, up to 6.4 GB RAM in a test; output constrained by the JSON schema in app/vlm.py).
   The model files (~3 GB) are NOT in the pilot zip. Copy them into a `models/` folder next to the app. Expect about 3 minutes per card on an office laptop's CPU (DECISIONS.md).
 - Desktop app: Admin → Settings → AI helper downloads a pinned llama.cpp build and the model (pinned Hugging Face revision, SHA-256 checked) and runs `llama-server ... -c 4096 -np 1 --cache-ram 0 --no-slots --api-key-file <data>/ai-helper/api-key` (`app/ai_helper.py`). The key is random and new on every start; `app/vlm.py` sends it as `Authorization: Bearer`. A server started by hand without a key needs nothing (no header is sent unless `VLM_API_KEY` is set or the helper's key file exists). `<data>/ai-helper/server-pid` holds its process number: a server that a crash left behind is ended at the next start, or with Stop or Remove, but only if that process runs a program from the `ai-helper` folder.
 

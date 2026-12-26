@@ -342,6 +342,7 @@ def test_update_rows_member_since_blank_and_diff(env, monkeypatch):
             "name": [],
             "sure": "990001",
             "email_differs": False,
+            "seen": ["990001"],
         },
     )
     assert res["updates"] and res["updates"][0][1]["MemberSince"] == ""
