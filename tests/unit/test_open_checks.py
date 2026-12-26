@@ -132,15 +132,29 @@ def test_export_counts_the_cards_approved_in_bulk_with_an_open_check(env):
         assert {i: want if i in (ids[1], ids[4]) else "" for i in ids} == got
 
 
-def test_two_cards_in_one_row_keep_the_check_of_the_second(fresh):  # noqa: F811
+def test_two_cards_in_one_row_keep_the_check_of_the_other_card(fresh):  # noqa: F811
     p = dict(first_name="Lena", last_name="Marsh", company="Marsh Mills", emails=["lena@marsh-mills.example"])
-    a, b = fresh.card("b1", **p, phones=[]), fresh.card("b2", **p, phones=_ph(9002), confidence={"phones": 0.4})
+    a, b = fresh.card("b1", **p, phones=_ph(9002), confidence={"phones": 0.4}), fresh.card("b2", **p, phones=[])
     assert _bulk(fresh, [a, b], by="AA", confirm_cross_batch=True)["updated"] == [a, b]
     sel, metas, _ = fresh.ex._export_set("approved_new", "")
     r = fresh.ex.counts_for(sel, metas, "approved_new")
-    assert r["rows"] == 1 and r["to_check"] == 1  # the phone of the second card went into the row of the first
+    assert r["rows"] == 1 and r["to_check"] == 1  # the phone of the first card is in the row of the second
     readme = fresh.ex.build_export("xlsx", sel, metas, "approved_new", "AA")[3]["readme.txt"].decode()
-    assert "Check: 1 card was approved in bulk with fields still marked Check: #" in readme
+    assert f"Check: 1 card was approved in bulk with fields still marked Check: #{b}." in readme
+
+
+def test_the_card_the_export_points_to_shows_what_to_check(fresh):  # noqa: F811
+    cid = fresh.card("b1", confidence={"title": 0.5})
+    fresh.ui.set_meta(cid, field_sources=json.dumps({"phones": "ai"}))
+
+    def low():
+        return sorted(fresh.ui.card_route(cid, fresh.req())["low"])
+
+    assert low() == ["phones", "title"]
+    assert _bulk(fresh, [cid])["updated"] == [cid]
+    assert low() == ["phones", "title"]  # each once; the mark of the AI used to vanish with the approval
+    fresh.ui.update(cid, fresh.req(), {"fields": {"title": "Foreman"}, "version": _v(fresh, cid)})
+    assert low() == []
 
 
 def test_a_card_somebody_looked_at_is_clean_again(env):
@@ -196,6 +210,23 @@ def test_a_merged_email_nobody_doubts_brings_no_check(fresh):  # noqa: F811
     assert d["card"]["fields"]["emails"] == MAIL["emails"] and d["low"] == []
 
 
+def test_a_merged_email_the_ai_read_the_same_brings_no_check(fresh):  # noqa: F811
+    kept, copy_ = _twins(fresh, {}, MAIL | LOW)
+    fresh.ui.set_meta(copy_, ai_status="checked", ai_detail=json.dumps({"finished": 1}))
+    assert fresh.ui.card_route(copy_, fresh.req())["low"] == []
+    d = _merge(fresh, copy_, kept)
+    assert d["card"]["fields"]["emails"] == MAIL["emails"] and d["low"] == []
+
+
+def test_a_merged_title_and_phone_keep_their_check(fresh):  # noqa: F811
+    kept, copy_ = _twins(
+        fresh, {"title": "", "phones": []}, MAIL | {"title": "Buyer", "confidence": {"title": 0.5, "phones": 0.4}}
+    )
+    d = _merge(fresh, copy_, kept)
+    assert d["card"]["fields"]["title"] == "Buyer" and d["card"]["fields"]["phones"] == _ph(9001)
+    assert sorted(d["low"]) == ["phones", "title"]
+
+
 def test_a_doubtful_second_email_marks_a_field_somebody_had_edited(fresh):  # noqa: F811
     kept, copy_ = _twins(fresh, {"emails": ["office@center-group.example"]}, MAIL | LOW)
     fresh.ui.set_meta(kept, field_sources=json.dumps({"emails": "edited:RR", "title": "edited:RR"}))
@@ -212,13 +243,24 @@ def test_a_clear_second_email_leaves_the_mark_of_the_first(fresh):  # noqa: F811
     assert len(d["card"]["fields"]["emails"]) == 2 and d["low"] == ["emails"]
 
 
+def test_a_clear_second_email_leaves_an_edited_field_alone(fresh):  # noqa: F811
+    kept, copy_ = _twins(
+        fresh, {"emails": ["office@center-group.example"]} | LOW, MAIL | {"confidence": {"emails": 0.95}}
+    )
+    fresh.ui.set_meta(kept, field_sources=json.dumps({"emails": "edited:RR"}))
+    d = _merge(fresh, copy_, kept)
+    assert len(d["card"]["fields"]["emails"]) == 2 and d["low"] == [] and d["sources"] == {"emails": "edited:RR"}
+
+
 def test_the_back_of_a_card_brings_its_check(fresh):  # noqa: F811
     ui, store = fresh.ui, fresh.store
-    cid = fresh.card("b1")
-    back = {"address": "88 Mill St, Akron", "confidence": {"address": 0.5, "title": 0.95}, "needs_review": ["address"]}
-    back |= {"title": "Buyer", "first_name": "", "last_name": "", "emails": [], "phones": []}
+    cid, second = fresh.card("b1"), "sales@mill-street.example"
+    back = {"address": "88 Mill St, Akron", "confidence": {"address": 0.5, "title": 0.95, "emails": 0.4}}
+    back |= {"title": "Buyer", "first_name": "", "last_name": "", "emails": [second], "phones": []}
+    back["needs_review"] = ["address", "emails"]
     store.update(cid, fields=store.get(cid)["fields"] | {"title": ""})
-    r = {"fields": back, "text": "Buyer 88 Mill St, Akron"}
+    r = {"fields": back, "text": f"Buyer 88 Mill St, Akron {second}"}
     out = ui._attach_back_write(cid, store.get(cid), r, "x_back.jpg", "AA", fresh.users["AA"])
-    assert sorted(out["filled"]) == ["address", "title"]
-    assert out["card"]["low"] == ["address"] and out["card"]["sources"] == {"address": "back", "title": "back"}
+    assert sorted(out["filled"]) == ["address", "emails", "title"]
+    assert sorted(out["card"]["low"]) == ["address", "emails"]
+    assert out["card"]["sources"] == {"address": "back", "title": "back", "emails": "back"}

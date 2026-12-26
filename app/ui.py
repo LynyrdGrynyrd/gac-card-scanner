@@ -2345,6 +2345,8 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
             ),
             "sources": src,
         }
+        # approved in bulk: the export sends people here to check these fields, and above the marks of the AI are dropped
+        out["low"] += [k for k in unseen_checks(c, out["history"]) if k not in out["low"]]
         for x in d["queue"]:
             o = store.get(x["card_id"])
             if o:

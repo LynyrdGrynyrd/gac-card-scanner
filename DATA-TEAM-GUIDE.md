@@ -46,7 +46,7 @@ This guide covers what the data team does day to day. For first-time installatio
 - Filters: **Batch**, **Needs attention**, **Duplicates**, **Needs admin**, **Not exported**, and a search box (name, company, email, or **#12** for card 12).
 - The **Needs a look** column lists the reasons in words, for example *Name is required* or *May already be in MC Trade*.
 - Your filters stay when you refresh the page.
-- **Approve or reject several cards:** tick them, then **Approve selected** or **Reject selected**. Before anything changes, the scanner lists the cards that can't be approved yet. Those are skipped and stay pending. It also says how many cards have something to check. **Approve the other …** approves the rest and leaves those pending, so you can open them one by one. If you approve them all, the export counts them as **to check**.
+- **Approve or reject several cards:** tick them, then **Approve selected** or **Reject selected**. Before anything changes, the scanner lists the cards that can't be approved yet. Those are skipped and stay pending. It also says how many cards have something to check. **Approve the other …** approves the rest and leaves those pending, so you can open them one by one. If you approve them all, the export counts them as **to check**. Open such a card to see the marked fields. To clear it, correct a field and **Save**, or click **Move back to pending** and approve the card again. **Save** without a change does not clear it.
 - **Not read by AI** next to a card: the AI check failed or was skipped there, so only the scanner has read it.
 - When your other batches still have pending cards, a line under the list says how many, with a link to each batch.
 

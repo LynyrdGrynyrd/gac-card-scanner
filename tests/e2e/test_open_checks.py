@@ -2,7 +2,7 @@
 
 import json, re, time
 from playwright.sync_api import expect
-from test_flows import ADMIN, card_json, signed_in_admin
+from test_flows import ADMIN, answer_dialogs, card_json, signed_in_admin, wait_card
 from test_v045 import _db, _set
 from test_v046 import _reviewer, _shot
 
@@ -111,6 +111,31 @@ def test_bulk_approve_says_what_is_left_to_check_and_all_done_is_true(new_page, 
     expect(empty).to_contain_text("All done:")
     expect(other).to_be_hidden()
     expect(badge).to_be_hidden()
+
+    page.goto(f"/ui#review/{ids[4]}")  # approved in bulk: the card the export points to still shows what to check
+    wait_card(page, ids[4])
+    expect(page.locator("#fields .f.low")).to_have_count(1)
+    expect(page.locator("#fields .f.low")).to_contain_text("Phone")
+    expect(page.locator("#legend")).to_be_visible()
+
+
+def test_the_last_card_of_a_batch_approved_singly(new_page, server):
+    adm = signed_in_admin(new_page)
+    page = _reviewer(adm, new_page, user="ray24")
+    _add(server, "ray24", "older-day", 3, "Older")
+    time.sleep(1.1)
+    linda = {"person": dict(first_name="Linda", last_name="Park", emails=["linda@akronriverfront.com"])}
+    (cid,) = _add(server, "ray24", "latest-day", 1, "Latest", c0=linda)
+    page.goto("/ui#queue")
+    page.reload()
+    page.locator(f'#qBody a[href="#review/{cid}"]').click()
+    wait_card(page, cid)
+    page.locator("#bApprove").click()
+    answer_dialogs(page, timeout=1500)
+    expect(page.locator("#toast")).to_contain_text("This batch is done: no pending cards are left in Latest-Day.")
+    expect(page.locator("#toast")).to_contain_text("3 more to review in your other batches.")
+    said = [h["text"] for h in card_json(page, cid)["history"]]
+    assert "added as new MC Trade contact automatically (may already be in MC Trade)" in said, said
 
 
 def test_bulk_approve_keeps_lookalikes_checks_and_mc_trade_contacts_apart(new_page, server):
