@@ -4,27 +4,28 @@
 ## What it collects
 When staff scan a business card, the scanner keeps:
 - a **photo of the card**, and
-- the **details printed on it**: name, job title, company, email, phone, website, address, plus any note a reviewer adds.
+- the **details printed on it**: name, job title, company, email, phone, website, address, plus any notes a reviewer adds.
 
-It also records which staff member scanned, edited, approved or exported each card, and when (the audit log). It records staff sign-ins, including the computer's network address.
+It also keeps the **text the scanner read** from the card (before any correction), the file name of the photo, a history of each card (who scanned, edited, approved, merged or exported it, when, and what was changed), and what somebody typed and has not saved yet (unsaved changes). It records staff sign-ins, including the computer's network address.
 
 ## Where it lives
 Everything stays **on the one office computer that runs the scanner**, in its `data` folder. No card data goes to the internet: no cloud service, no outside AI company, and nothing is sent to MC Trade automatically. When it starts and once a day, the scanner asks GitHub whether there is a newer version (an admin can turn this off). The optional "AI double-check" runs on the same computer.
 
 ## Who can see it
 Only Chamber staff with their own scanner login:
-- **Reviewers** scan, check and approve cards, and export approved cards. They can see every card in the review queue (all batches, archived ones too), because they review each other's batches.
-- **Admins** can also manage logins, change the privacy settings, archive batches, export unreviewed cards, read the audit log, and permanently delete a card.
+- **Reviewers** scan, check and approve cards, and export approved cards. They see only the cards in their own batches. When a card of theirs looks like one in another batch, they are told that there is one, not whose it is.
+- **Admins** see every card. They can also manage logins, change the privacy settings, archive batches, export unreviewed cards, read the audit log, and permanently delete a card.
 
 Each person should use their own login and their own browser (or browser profile). The scanner warns you if your browser was signed in as someone else.
 
 ## How long it is kept
 | What | How long |
 |---|---|
-| Card photos (and small cached thumbnails of them in `data/thumbs`, used by the review queue) | Deleted automatically after **30 days** (admins can change this); thumbnails are deleted together with the photo |
+| Card photos (and small cached thumbnails of them in `data/thumbs`, used by the review queue) | Deleted automatically after **30 days** (admins can change this); thumbnails are deleted together with the photo. The photo of a card that is still pending is kept until the card is decided |
 | A photo or PDF that couldn't be read | Kept **1 day** so it can be tried again without sending it again, then deleted (whatever the setting above is) |
 | Copies of exported files kept for re-download | Deleted after **30 days** |
-| "Undo" copies of card details | Cleared after **2 days** |
+| "Undo" copies of card details | Cleared after **2 days** (whatever the setting above is) |
+| Unsaved changes | Deleted after **30 days**, or when the card is saved or deleted |
 | The copy of the card database made when a new version of the scanner changes it | Deleted after **30 days**, and at once when a card is deleted permanently |
 | Typed contact details | Kept, because they become part of the Chamber's contact records. Old batches can be archived (hidden), or a card can be **deleted permanently** |
 | Audit log and sign-in records | Kept for accountability. After a removal request the card's audit rows stay (who, what action, when, card number) but the personal details in them are removed |
@@ -35,12 +36,15 @@ Each person should use their own login and their own browser (or browser profile
 Exported spreadsheets go to the staff member's **Downloads** folder. Treat them like any member list: don't email them outside the Chamber, and **delete them once they are imported into MC Trade**. Rows that were "approved anyway" are marked so they can be checked first.
 
 ## If someone asks to be removed
-1. An admin finds the card in the scanner (search by name) and chooses **Delete permanently**. This erases the photo, the details, any test-example copy and any stored export copies. The card's audit rows are kept for accountability (who scanned, approved or exported it and when) with the personal details (names, contact details, file names, notes) removed.
+1. An admin finds the card in the scanner (search by name) and chooses **Delete permanently**. This erases the photo, the details, any test-example copy and any stored export copies, also where its details or its back photo were merged into another card. A file that is in use at that moment is removed later; the scanner says so and tries again every hour. If other copies of the card had been merged into it, the scanner lists them first: delete each of them too. The card's audit rows are kept for accountability (who scanned, approved or exported it and when) with the personal details (names, contact details, file names, notes) removed.
 2. Also remove the person from **MC Trade**, and delete any exported spreadsheets that contain them.
-3. Note the request in your usual records.
+3. The scanner's backups from before still hold the person. The message after the delete, and the audit log, say how many and until when. They run out by themselves (see Backups), and restoring one does not bring the person back. Copies of the backups that you made yourself have to be deleted by hand.
+4. Note the request in your usual records.
 
 ## Backups
-If the scanner's `data` folder is backed up, the backup contains card photos and details too. Keep backups for no longer than the photo retention period (30 days), and store them as securely as the office computer. If you empty the scanner on purpose, delete its older backups yourself: the scanner keeps the last ones that have cards in them, in case the cards were lost by accident. Restoring a backup keeps the data from before in a `before-restore` folder: delete it once the cards are checked.
+The scanner makes one full backup every night, with all card photos and details. It keeps the newest **7**, and none for longer than **30 days**: older ones are deleted when the next backup is made. Only the newest one with cards in it always stays, in case the cards were lost by accident. So when the scanner is not used for a while, or backups are switched off, old ones stay until you delete them; and if you empty the scanner on purpose, delete its older backups yourself.
+
+Store the backups as securely as the office computer. If you also back up the scanner's `data` folder or its backups in another way, keep those copies for no longer than 30 days. Restoring a backup keeps the data from before in a `before-restore` folder: delete it once the cards are checked.
 
 ## Good practice
 - Turn on disk encryption on the scanner computer (BitLocker on Windows, FileVault on Mac).

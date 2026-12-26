@@ -76,6 +76,21 @@ def test_undo_copies_go_whatever_the_switch_for_automatic_deletion_says(env):
     assert "switch automatic deletion off; then the photos and the copies of exported files stay" in text
 
 
+def test_the_privacy_texts_say_what_backups_photos_and_reviewers_do(env):
+    from app import backup, privacy
+
+    assert backup.KEEP_S == privacy.DRAFT_KEEP_S == 30 * 86400
+    for p in ("PRIVACY-NOTE.md", "app/static/ui/privacy.html"):
+        text = flat(p)
+        assert "Nothing else" not in text and "every card in the review queue" not in text, p
+        assert "only the cards in their own batches" in text, p
+        assert re.search(r"[Pp]hoto of a card that is still pending (is kept|stays)", text), p
+        assert "one full backup every night" in text.lower() and "newest one with cards" in text, p
+        for kept in ("text the scanner read", "notes", "unsaved", "network address", "file name"):
+            assert kept in text, (p, kept)
+    assert "older backups" in flat("app/static/ui/help-admin.html")
+
+
 def test_sign_out_phone_and_ai_times():
     guide = flat("DATA-TEAM-GUIDE.md")
     assert auth.idle_minutes() == 30 and "30 minutes" in guide and "12 hours" not in guide
