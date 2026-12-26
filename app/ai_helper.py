@@ -341,17 +341,21 @@ def _program(pid):
         return None
 
 
+def _saved_pid():
+    try:
+        with open(PID_FILE, encoding="utf-8") as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return 0
+
+
 def _leftover():
     """The process number of a model server that an earlier run of the app started and did not stop (a crash), or None.
     The number may belong to another program by now, so only a program file in our own folder counts: the same rule as in
     the Windows uninstaller."""
     if running():
         return None
-    try:
-        with open(PID_FILE, encoding="utf-8") as f:
-            pid = int(f.read())
-    except (OSError, ValueError):
-        return None
+    pid = _saved_pid()
     prog = _program(pid) if pid > 0 else None
     norm = lambda p: os.path.normcase(os.path.realpath(p))
     return pid if prog and norm(prog).startswith(norm(DIR) + os.sep) else None
@@ -448,7 +452,9 @@ def stop(leftover=False):
                 p.wait(10)
             except Exception:
                 p.kill()
-        if p is not None:  # only the key of a server we started (and have now stopped)
+        # Only the key of the server we started and have now stopped. A second copy of the app (opened during a slow start)
+        # may have ended our server and run its own since: without that key every card would fail while the AI looks on.
+        if p is not None and _saved_pid() == p.pid:
             _forget()
         if leftover:
             _stop_leftover()

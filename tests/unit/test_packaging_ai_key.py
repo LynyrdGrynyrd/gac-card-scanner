@@ -8,6 +8,8 @@ from app import ai_helper as AH, vlm
 
 
 class _FakeProc:
+    pid = 1
+
     def __init__(self):
         self.alive = True
 
@@ -29,6 +31,7 @@ def helper(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(AH, "DIR", str(tmp_path))
     monkeypatch.setattr(AH, "KEY_FILE", str(tmp_path / "api-key"))
+    monkeypatch.setattr(AH, "PID_FILE", str(tmp_path / "server-pid"))
     monkeypatch.setattr(AH, "installed", lambda: True)
     monkeypatch.setattr(AH, "_server_path", lambda: str(tmp_path / "llama-server"))
     monkeypatch.setattr(AH, "_port_answers", lambda: False)

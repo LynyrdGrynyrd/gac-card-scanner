@@ -318,6 +318,34 @@ def test_a_leftover_server_is_shown_and_stop_ends_it(box, sleeper, monkeypatch):
     assert not (box / "server-pid").exists() and not (box / "api-key").exists()
 
 
+def test_remove_ends_a_leftover_server_first(box, sleeper, monkeypatch):
+    """Windows can't delete the files of a program that runs."""
+    (box / "server-pid").write_text(str(sleeper.pid))
+    monkeypatch.setattr(AH, "DIR", os.path.dirname(AH._program(sleeper.pid)))
+    threading.Thread(target=sleeper.wait, daemon=True).start()
+    ended = []  # nothing is deleted here: DIR is the folder of the test's own Python
+    rmtree = lambda d, **k: ended.append((d, sleeper.wait(5) is not None))
+    monkeypatch.setattr(AH, "shutil", types.SimpleNamespace(rmtree=rmtree, disk_usage=AH.shutil.disk_usage))
+    AH.api_remove(None)
+    assert ended == [(AH.DIR, True)]
+
+
+def test_closing_one_copy_of_the_app_keeps_the_key_of_the_other(box, sleeper):
+    """Two copies of the app, opened during a slow start: the second one ended the first one's server and runs its own."""
+    old = subprocess.Popen([sys.executable, "-c", ""])
+    old.wait()
+    files = {"api-key": "key-of-the-other\n", "server-pid": str(sleeper.pid)}
+    for f, text in files.items():
+        (box / f).write_text(text)
+    AH._proc["p"] = old
+    AH.stop()
+    assert {f: (box / f).read_text() for f in files if (box / f).exists()} == files
+    (box / "server-pid").write_text(str(old.pid))  # its own server: both go
+    AH._proc["p"] = old
+    AH.stop()
+    assert not (box / "api-key").exists() and not (box / "server-pid").exists()
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs a copy of a program that runs from any folder")
 def test_the_app_is_killed_and_started_again(box, monkeypatch):
     """The first server is still there and answers; the second start ends it and runs one new one with a new key."""
