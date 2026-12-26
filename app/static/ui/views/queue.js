@@ -527,9 +527,12 @@ function renderQueue() {
 $("#qBody").addEventListener("click", e => {
   const tr = e.target.closest("tr");
   if (!tr) return;
-  const id = +tr.dataset.id;
-  if (e.target.classList.contains("sel")) {
-    e.target.checked ? Q.sel.add(id) : Q.sel.delete(id);
+  const id = +tr.dataset.id,
+    box = e.target.closest("td")?.querySelector(".sel");
+  // the whole cell ticks the box: a click just beside the small square used to open the card
+  if (box) {
+    if (e.target !== box) box.checked = !box.checked;
+    box.checked ? Q.sel.add(id) : Q.sel.delete(id);
     syncSel();
     return;
   }
@@ -546,6 +549,9 @@ function tickRows() {
     if (x) x.checked = Q.sel.has(+tr.dataset.id);
   });
 }
+$("#selAll").closest("th").onclick = e => {
+  if (e.target.id !== "selAll") $("#selAll").click(); // its whole cell too
+};
 // round 8 (newcomer r8 N1): the header box selects YOUR cards (cards in batches you scanned); other people's cards only on request
 $("#selAll").onchange = e => {
   const rows = filtered().filter(c => inBatch(c, Q.batch)),

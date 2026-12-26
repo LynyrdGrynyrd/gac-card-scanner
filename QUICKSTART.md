@@ -7,21 +7,21 @@ The Card Scanner turns photos of business cards into a contact list you can chec
 
 ## 1. Start the scanner (the person who looks after it)
 
-**You need:** a Windows 10/11 (64-bit) PC or a Mac (macOS 14 or newer), and about 5 minutes. Nothing else to install: the app includes the card-reading engine.
+**You need:** a Windows 10/11 (64-bit) PC or a Mac (macOS 14 or newer; Intel Macs need macOS 15), and about 5 minutes. Nothing else to install: the app includes the card-reading engine.
 
 1. **Download the installer** for your computer from https://github.com/LynyrdGrynyrd/gac-card-scanner/releases/latest:
    - **Windows:** `GAC-Card-Scanner-Setup-x.y.z.exe`
    - **Mac with Apple silicon (M1-M4):** `GAC-Card-Scanner-x.y.z-macos-arm64.dmg`; **Mac with Intel:** `…-macos-x86_64.dmg`
 2. **Install it.**
    - **Windows:** double-click the setup file. If a blue **"Windows protected your PC"** box appears, click **More info → Run anyway** (the installer isn't code-signed yet). No administrator rights needed.
-   - **Mac:** open the `.dmg` and drag **GAC Card Scanner** onto **Applications**. The first time only, right-click the app in Applications, choose **Open**, then **Open** again.
+   - **Mac:** open the `.dmg` and drag **GAC Card Scanner** onto **Applications**. Open it from Applications. The first time, macOS stops it because Apple hasn't checked the app. Close that message, then open **System Settings → Privacy & Security**, scroll down to **Security** and click **Open Anyway** (the button is there for about an hour). Confirm with **Open**; macOS may ask for your Mac password. After that it opens normally.
 3. Open **GAC Card Scanner** (Start menu / Applications). It opens in its own window. The first time, it asks you to **create the admin account**.
 
 ![First-time setup](app/static/ui/help-img/00_first_time_setup.webp)
 
 4. Go to **Admin → Reviewers** and add an account for each person on the data team. Give each person their username and temporary password; they choose their own password at first sign-in.
 
-**Other ways to run it** (for IT; most offices don't need them): from the source code with `start.command` (Mac) / `start.bat` (Windows), which need Python 3.12 and Tesseract installed, or with Docker. See README.md ("Developer install", "Run with Docker"). Then the scanner is at **http://localhost:8765** in your browser, and the black window must stay open while you work.
+**Other ways to run it** (for IT; most offices don't need them): from the source code with `start.command` (Mac) / `start.bat` (Windows), which need Python 3.12 and Tesseract installed, or with Docker. See docs/DEVELOPING.md ("Run from source", "Run with Docker"). Then the scanner is at **http://localhost:8765** in your browser, and the black window must stay open while you work.
 
 Backups: while it runs, the app makes a backup every night (or about 10 minutes after it starts, if it missed one) into a folder next to its data folder (Windows: `%LOCALAPPDATA%\GAC Card Scanner Backups`; Mac: `~/Library/Application Support/GAC Card Scanner Backups`). Copy that folder to another drive now and then.
 
@@ -29,33 +29,39 @@ Backups: while it runs, the app makes a backup every night (or about 10 minutes 
 
 1. Open the **GAC Card Scanner** app (or, for a shared install, the address IT gave you) and sign in.
 2. Optional: type a **batch name**, for example "Oct 15 Business After Hours".
-3. Drag photos (or a whole folder of photos) onto the dashed box, or click **Choose photos** or **Choose a folder**.
-4. Watch each card being read. Cards marked **Check** need a second look; **Not added** files show the reason (blank photo, not a photo, or already scanned).
-   An **already scanned** photo says who scanned it and when. If you really want a second copy, click **Scan it anyway** on that row.
-   The header count, the queue and the "already scanned" check are shared by everyone on the team.
+3. Click **Scan** and choose the photos (JPG, PNG, HEIC or PDF), or drag photos or a whole folder onto the box. **Choose a folder** is under **More**.
+4. Watch each card being read. **Needs a look** = check it against the photo. **Blocked** = something must be fixed first. **Not added** = skipped, with the reason (blank photo, not a photo, or already scanned).
+   If you really want a second copy of an **already scanned** photo, click **Scan it anyway** on that row.
+
+You see your own batches. An admin sees everyone's.
 
 ![Scanning a batch](app/static/ui/help-img/02_scan_page.webp)
 
 ## 3. Review and approve
 
-Click **Review this batch**. Open each card, compare the fields with the photo, fix anything wrong, then **Approve** (key **A**) or **Reject** (key **R**). **J**/**K** move to the next and previous card, and **U** undoes your last action.
+Click **Review batch →**. On each card, compare **every field** with the photo and fix anything wrong, then **Approve** (**Enter**) or **Reject** (**R**). The arrow keys move to the next and previous card, and **Undo** (Ctrl+Z, on a Mac ⌘Z) takes back your last change.
 
 ![Review screen](app/static/ui/help-img/06_review_card.webp)
 
-- **Yellow** fields are the most likely to be wrong: look at those first, then compare the other fields with the photo too.
-- **First name is required.** A blank first name, an email without "@" or a phone with fewer than 7 digits can't be approved, not even with "Approve anyway". All problems are listed together.
-- The optional **AI double-check** takes about 45 seconds of AI model time per card (median of 48 measured checks; 9 in 10 within about 75 seconds), plus any wait in the AI line: cards are checked one at a time, so with others ahead it takes longer (the card shows its place in line). It checks the saved card, so save first. If it is busy the box says so, and you don't need to wait for it. It never changes what you typed: when you already worked on the card it offers suggestions you accept or keep; on an untouched card it fills in the form and shows what it changed; edit a value to change it.
-- **"from QR code"** means the detail came from the card's QR code, which is very reliable.
-- An **orange box** means the person may already be in MC Trade or scanned twice. Pick one of the plain-language choices.
+- **Yellow** = check this field against the photo. **A field without a mark can be wrong too:** on sharp photos of real cards, about one field in six without a mark was wrong. So read every field, not only the yellow ones.
+- **Red box** = fix this first. A card without a first name, or with an email or phone number that can't be right, can't be approved. If the card really says so, press **Needs admin** in the red box.
+- The optional **AI check** reads each card a second time, in the background, about 3 minutes per card on the office laptop. If nobody has worked on the card yet, it fills in the form and shows what it changed; if you already did, it only makes suggestions. It can be wrong as well, so compare with the photo. You don't need to wait for it.
+- **from QR code** means the detail came from the card's QR code, which is very reliable.
+- **Same person?** means the card looks like another one. Answer **Same** (one card is kept, with the new details added) or **Different** (both are kept).
 
 ## 4. Export for MC Trade
 
-Go to **Export**, keep **"Approved, not yet exported"**, choose your event in **Batch** (otherwise every batch is exported), and click **MC Trade import (Excel)**. The file name includes the batch. Your **Downloads** folder gets **the import file** `GAC-MCTrade-….xlsx` (this is the file you import in MC Trade: template columns only, one row per person), a `…-READ-ME.txt`, a `…-extra-columns.csv` (notes, second emails, rows left out; not for import) and, when some cards update existing MC Trade profiles, `GAC-MCTrade-…-UPDATES.xlsx` (a separate import). Read the READ ME first. **Check against MC Trade (dry run)** on the same page shows UPDATE / CREATE / NEEDS REVIEW per card without changing anything. The header row comes from GAC's template once an admin uploads it (Admin → Settings; saved as `data/mctrade_template.xlsx`).
+1. Open **Export**. Your batch is chosen, and **Cards** says **Ready to export**.
+2. **Preview** shows the rows and which cards are left out. **Look up in MC Trade** shows what the import would do for each card. Neither changes anything.
+3. Click the big **Export** button, then **Save**. The files go to your **Downloads** folder.
+4. Import only the file that starts with **`IMPORT-ME_`** in MC Trade; the **Next steps** box names it. If there is also one that starts with `IMPORT-ME-UPDATES_`, that is a separate import. Files that start with `NOT-FOR-IMPORT_` are for reading: open the READ-ME first.
 
-![Export](app/static/ui/help-img/21_export_done.webp)
+The first time, an admin uploads GAC's own import template (**Admin → Settings → MC Trade files**), and you import **two rows first**. DATA-TEAM-GUIDE.md explains each file.
+
+![Export](app/static/ui/help-img/19_export_page.webp)
 
 ## Using a phone (optional)
-Phones can scan cards directly with the camera. Use **Scan cards → Scan with phone** in the scanner and scan the QR code with a phone on the same office Wi-Fi (no certificate or extra step; see docs/PHONE-MODE.md). The old `enable-phone-access` scripts are retired. Under Docker, phone mode doesn't work as shipped (see docs/PHONE-MODE.md).
+Open **Scan cards → More → Scan with phone** and scan the QR code with a phone on the same office Wi-Fi. The phone takes the photos and sends them to this computer. Nothing to install (details: docs/PHONE-MODE.md). It doesn't work when the scanner runs in Docker.
 
 ## Help
 - **Forgot password:** ask an admin (Admin → Reviewers → Reset password).

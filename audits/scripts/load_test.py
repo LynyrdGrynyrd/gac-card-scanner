@@ -1,13 +1,14 @@
 """Load + crash-recovery test against a COPY. Usage:
    python audits/scripts/load_test.py load  <user> <pw> [N=100]
    python audits/scripts/load_test.py crash <user> <pw> [N=20]     (kills and restarts the copy server itself)
-Env: GAC_BASE (default http://127.0.0.1:8775), GAC_DIR (copy dir, for restart), OUT"""
+Env: GAC_BASE (default http://127.0.0.1:8775), GAC_DIR (copy dir, for restart), OUT (default audits/raw/<mode>_test.json)"""
 
 import os, sys, io, json, time, glob, random, subprocess, threading, statistics, urllib.request, http.cookiejar, uuid
 from concurrent.futures import ThreadPoolExecutor
 
 B = os.environ.get("GAC_BASE", "http://127.0.0.1:8775")
-D = os.environ.get("GAC_DIR", "/workspace/gac-audit-copy")
+D = os.environ["GAC_DIR"]
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))  # this repository
 PORT = B.rsplit(":", 1)[1]
 mode, U, P = sys.argv[1], sys.argv[2], sys.argv[3]
 N = int(sys.argv[4]) if len(sys.argv) > 4 else (100 if mode == "load" else 20)
@@ -17,7 +18,10 @@ op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
 
 def call(method, path, body=None, headers=None, timeout=60):
     t = time.time()
-    r = urllib.request.Request(B + path, data=body, headers=headers or {}, method=method)
+    # the scanner refuses a write without the page's Origin and CSRF token
+    csrf = next((c.value for c in cj if c.name == "gac_csrf"), "")
+    headers = {"Origin": B, "X-CSRF-Token": csrf, **(headers or {})}
+    r = urllib.request.Request(B + path, data=body, headers=headers, method=method)
     try:
         resp = op.open(r, timeout=timeout)
         d = resp.read()
@@ -50,8 +54,7 @@ def rss_mb(pid):
 
 
 files = sorted(
-    glob.glob("/workspace/gac-card-scanner/tests/synth2/*.jpg")
-    + glob.glob("/workspace/gac-card-scanner/tests/cards/*.jpg")
+    glob.glob(os.path.join(ROOT, "tests", "synth2", "*.jpg")) + glob.glob(os.path.join(ROOT, "tests", "cards", "*.jpg"))
 )
 
 
@@ -180,6 +183,7 @@ else:
     res["duplicate_filenames"] = len(cards) - len({x["filename"] for x in cards})
     res["inbox_left"] = len(os.listdir(os.path.join(D, "data", "inbox")))
     res["samples"] = samples
-out = os.environ.get("OUT", f"/workspace/gac-card-scanner/audits/raw/{mode}_test.json")
+out = os.environ.get("OUT") or os.path.join(ROOT, "audits", "raw", f"{mode}_test.json")
+os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
 json.dump(res, open(out, "w"), indent=1)
 print(json.dumps({k: v for k, v in res.items() if k != "samples"}, indent=1))

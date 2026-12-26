@@ -4,6 +4,8 @@ import os, sys
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, collect_dynamic_libs, collect_all
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 NAME = "GAC Card Scanner"
+sys.path.insert(0, SPECPATH)
+from licence_files import licence_files
 datas = [(os.path.join(ROOT, "app", "static"), "app/static"),
          (os.path.join(ROOT, "data", "existing_contacts.csv"), "data"),
          (os.path.join(ROOT, "mctrade-dryrun", "column_map.json"), "mctrade-dryrun"),
@@ -11,6 +13,7 @@ datas = [(os.path.join(ROOT, "app", "static"), "app/static"),
          (os.path.join(ROOT, "VERSION"), "."),
          (os.path.join(ROOT, "packaging", "icon.png"), "packaging"),
          (os.path.join(ROOT, "LICENSE"), "."), (os.path.join(ROOT, "THIRD-PARTY-NOTICES.md"), ".")]
+datas += licence_files()   # licenses/<package>/: the licence texts that BSD, MIT and Apache want in every copy (THIRD-PARTY-NOTICES.md)
 if os.path.isfile(os.path.join(ROOT, "COMMIT")):   # written by the release workflow; app/updates.py reads it (no .git in a bundle)
     datas.append((os.path.join(ROOT, "COMMIT"), "."))
 tess = os.path.join(ROOT, "packaging", "build", "tesseract")

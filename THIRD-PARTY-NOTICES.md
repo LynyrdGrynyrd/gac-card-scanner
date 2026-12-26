@@ -1,61 +1,76 @@
 # Third-party notices
-GAC Card Scanner is licensed **GPL-3.0-or-later** (see `LICENSE`). It is built on the open-source components below; each one keeps its own license. The desktop installers and the Docker images ship this file and `LICENSE`. The license texts of the components are at the linked projects. A source install also has each Python package's license file in that package's `*.dist-info` folder in the virtual environment. The desktop installers additionally carry Tesseract's license files in the app's `tesseract` folder (see "Desktop installers" below).
+GAC Card Scanner is licensed **GPL-3.0-or-later** (see `LICENSE`). It is built on the open-source components below; each one keeps its own license. The desktop installers and the Docker images ship this file and `LICENSE`.
 
-**GPL components:** gender-guesser (GPL-3.0) and the x265 encoder inside the pillow-heif wheel (GPL-2.0). Both are compatible with the project's own GPL-3.0-or-later license. Anyone who redistributes the installers or images must follow GPL-3.0 (the corresponding source is this repository at the release tag). GPL/AGPL components are flagged whenever they are added (see OSS-SURVEY.md; for example paperless-ngx GPL-3.0 and MinerU AGPL-derived were reviewed for ideas only, and no code was copied).
+**Where the license texts are:** in the desktop apps (versions after 0.4.15) in the app's `licenses` folder, one folder per Python package (`packaging/licence_files.py` collects them when the app is built), and Tesseract's in the `tesseract` folder. In a source install and in the Docker images they are where the package manager puts them: in each package's `*.dist-info` folder, and for OpenCV and ONNX Runtime in `cv2/` and `onnxruntime/`. Three packages come without a text of their own: gender-guesser (GPL-3.0, see `LICENSE`), RapidOCR and flatbuffers (Apache-2.0, apache.org/licenses/LICENSE-2.0.txt). For everything else, see the linked project.
 
-## Python runtime dependencies (requirements.txt; versions from requirements.lock.txt)
-| Component | Version tested | License | Project |
-|---|---|---|---|
-| FastAPI | 0.143.0 | MIT | github.com/fastapi/fastapi |
-| Starlette | 1.8.0 | BSD-3-Clause | github.com/Kludex/starlette |
-| Pydantic | 2.14.1 | MIT | github.com/pydantic/pydantic |
-| Uvicorn | 0.54.0 | BSD-3-Clause | github.com/encode/uvicorn |
-| python-multipart | 0.0.32 | Apache-2.0 | github.com/Kludex/python-multipart |
-| pytesseract | 0.3.13 | Apache-2.0 | github.com/madmaze/pytesseract |
-| phonenumbers (port of Google libphonenumber) | 9.0.41 | Apache-2.0 | github.com/daviddrysdale/python-phonenumbers |
-| Pillow | 13.0.0 | MIT-CMU (HPND) | github.com/python-pillow/Pillow |
-| openpyxl | 3.1.5 | MIT | foss.heptapod.net/openpyxl/openpyxl |
-| NumPy | 2.5.4 | BSD-3-Clause (+ bundled 0BSD/MIT/Zlib/CC0 parts) | github.com/numpy/numpy |
-| OpenCV (opencv-python) | 5.0.0.93 | Apache-2.0; the wheel bundles third-party libraries listed in `cv2/LICENSE-3RD-PARTY.txt`, including FFmpeg (LGPL-2.1+) and, in the Linux wheel, Qt 5 (LGPL-3.0) | github.com/opencv/opencv-python |
-| ONNX Runtime | 1.31.0 | MIT (third-party notices in `onnxruntime/ThirdPartyNotices.txt`) | github.com/microsoft/onnxruntime |
-| RapidOCR (rapidocr-onnxruntime) + bundled PP-OCR ONNX models (PaddleOCR) | 1.2.3 | Apache-2.0 | github.com/RapidAI/RapidOCR, github.com/PaddlePaddle/PaddleOCR |
-| zxing-cpp | 3.1.1 | Apache-2.0 | github.com/zxing-cpp/zxing-cpp |
-| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | github.com/pyca/cryptography |
-| RapidFuzz (duplicate matching) | 3.14.6 | MIT | github.com/rapidfuzz/RapidFuzz |
-| qrcode (phone-mode pairing QR code, app/phone.py) | 8.2 | BSD-3-Clause | github.com/lincolnloop/python-qrcode |
-| **gender-guesser** (first-name lexicon for name ordering, app/parser.py) | 0.4.0 | **GPL-3.0** | github.com/lead-ratings/gender-guesser |
-| **pillow-heif** (HEIC/HEIF photo input, app/formats.py) | 1.8.1 | **GPL-2.0** as shipped (the binary wheel bundles the **x265** encoder, GPL-2.0); Python bindings BSD-3-Clause | github.com/bigcat88/pillow_heif |
-| - **libheif** (bundled in the pillow-heif wheel) | 1.23.6 | **LGPL-3.0** | github.com/strukturag/libheif |
-| - **libde265** (bundled in the pillow-heif wheel) | 1.1.3 | **LGPL-3.0** | github.com/strukturag/libde265 |
-| - **x265** (bundled in the pillow-heif wheel) | 4.3 | **GPL-2.0** | github.com/Multicorewareinc/x265 |
-| pypdfium2 (PDF input, app/formats.py) | 5.14.0 | Apache-2.0 / BSD-3-Clause; bundles PDFium (BSD-3-Clause / Apache-2.0) and its deps (FreeType, ICU, libjpeg-turbo, OpenJPEG, libpng, zlib, lcms: permissive) | github.com/pypdfium2-team/pypdfium2 |
+**GPL components:** gender-guesser (GPL-3.0), the x265 encoder inside the pillow-heif wheel (GPL-2.0-or-later) and, in the **Mac app only**, the FFmpeg inside the OpenCV wheel (built as GPL-3.0-or-later) with x264, x265, Rubber Band and vid.stab (all GPL-2.0-or-later). They are compatible with the project's own GPL-3.0-or-later license. Anyone who redistributes the installers or images must follow GPL-3.0. The source of the scanner itself is this repository at the release tag; the source of the GPL and LGPL libraries is listed under "Source code of the GPL and LGPL libraries" below. GPL/AGPL components are flagged whenever they are added (see OSS-SURVEY.md; for example paperless-ngx GPL-3.0 and MinerU AGPL-derived were reviewed for ideas only, and no code was copied).
+
+## Python runtime dependencies (requirements.txt)
+The exact version of every package is in `requirements.lock.txt`.
+
+| Component | License | Project |
+|---|---|---|
+| FastAPI | MIT | github.com/fastapi/fastapi |
+| Starlette | BSD-3-Clause | github.com/Kludex/starlette |
+| Pydantic | MIT | github.com/pydantic/pydantic |
+| Uvicorn | BSD-3-Clause | github.com/encode/uvicorn |
+| python-multipart | Apache-2.0 | github.com/Kludex/python-multipart |
+| pytesseract | Apache-2.0 | github.com/madmaze/pytesseract |
+| phonenumbers (port of Google libphonenumber) | Apache-2.0 | github.com/daviddrysdale/python-phonenumbers |
+| Pillow | MIT-CMU (HPND) | github.com/python-pillow/Pillow |
+| openpyxl | MIT | foss.heptapod.net/openpyxl/openpyxl |
+| NumPy | BSD-3-Clause (+ bundled 0BSD/MIT/Zlib/CC0 parts) | github.com/numpy/numpy |
+| OpenCV (opencv-python) | Apache-2.0; the wheel bundles third-party libraries listed in `cv2/LICENSE-3RD-PARTY.txt`, including FFmpeg and, in the Linux wheel, Qt 5 (LGPL-3.0). FFmpeg is LGPL-2.1-or-later in the Linux wheel and, as OpenCV states in that file, in the Windows wheel. In the **macOS wheel** it is a build with the GPL parts switched on (GPL-3.0-or-later) and comes with **x264**, **x265**, **Rubber Band** and **vid.stab** (GPL-2.0-or-later) and about 90 other libraries (LGPL or permissive) | github.com/opencv/opencv-python |
+| ONNX Runtime (onnxruntime) | MIT (third-party notices in `onnxruntime/ThirdPartyNotices.txt`) | github.com/microsoft/onnxruntime |
+| RapidOCR (rapidocr-onnxruntime) + bundled PP-OCR ONNX models (PaddleOCR) | Apache-2.0 | github.com/RapidAI/RapidOCR, github.com/PaddlePaddle/PaddleOCR |
+| zxing-cpp | Apache-2.0 | github.com/zxing-cpp/zxing-cpp |
+| cryptography | Apache-2.0 OR BSD-3-Clause | github.com/pyca/cryptography |
+| RapidFuzz (duplicate matching) | MIT | github.com/rapidfuzz/RapidFuzz |
+| qrcode (phone-mode pairing QR code, app/phone.py) | BSD-3-Clause | github.com/lincolnloop/python-qrcode |
+| **gender-guesser** (first-name lexicon for name ordering, app/parser.py) | **GPL-3.0** (the code) | github.com/lead-ratings/gender-guesser |
+| - **nam_dict.txt** (the list of first names inside gender-guesser) | **GFDL-1.2-or-later**, no invariant sections or cover texts. Copyright 2007-2008 Jörg Michael. Used unchanged; a changed list must be published under the same license. License text: `app/static/licenses/GFDL-1.2.txt` | in the gender-guesser package |
+| **pillow-heif** (HEIC/HEIF photo input, app/formats.py) | **GPL-2.0-or-later** as shipped (the binary wheel bundles the **x265** encoder); Python bindings BSD-3-Clause | github.com/bigcat88/pillow_heif |
+| - **libheif** (bundled in the pillow-heif wheel) | **LGPL-3.0** | github.com/strukturag/libheif |
+| - **libde265** (bundled in the pillow-heif wheel) | **LGPL-3.0** | github.com/strukturag/libde265 |
+| - **x265** (bundled in the pillow-heif wheel) | **GPL-2.0-or-later** | bitbucket.org/multicoreware/x265_git |
+| pypdfium2 (PDF input, app/formats.py) | Apache-2.0 / BSD-3-Clause; bundles PDFium (BSD-3-Clause / Apache-2.0) and its deps (FreeType, ICU, libjpeg-turbo, OpenJPEG, libpng, zlib, lcms: permissive) | github.com/pypdfium2-team/pypdfium2 |
 
 ### Installed with them (transitive packages in requirements.lock.txt)
-Generated with `pip-licenses` 5.5.5 from a clean install of `requirements.lock.txt` (Linux, Python 3.12).
+First listed with `pip-licenses` from a clean install of `requirements.lock.txt`; `tests/unit/test_guides.py` checks that no locked package is missing here.
 
-| Package | Version | License | Needed by |
-|---|---|---|---|
-| annotated-doc | 0.0.5 | MIT | fastapi |
-| annotated-types | 0.8.0 | MIT | pydantic |
-| anyio | 4.15.1 | MIT | starlette |
-| cffi | 2.1.1 | MIT-0 | cryptography |
-| click | 8.5.0 | BSD-3-Clause | uvicorn |
-| colorama (Windows only) | 0.4.6 | BSD-3-Clause | qrcode, click |
-| et-xmlfile | 2.0.0 | MIT | openpyxl |
-| flatbuffers | 25.12.19 | Apache-2.0 | onnxruntime |
-| h11 | 0.16.0 | MIT | uvicorn |
-| idna | 3.20 | BSD-3-Clause | anyio |
-| opentelemetry-api | 1.45.1 | Apache-2.0 | fastapi |
-| packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | onnxruntime, pytesseract |
-| protobuf | 7.36.2 | BSD-3-Clause | onnxruntime |
-| pyclipper | 1.4.0 | MIT (Clipper library: BSL-1.0) | rapidocr-onnxruntime |
-| pycparser | 3.11 | BSD-3-Clause | cffi |
-| pydantic-core | 2.50.1 | MIT | pydantic |
-| PyYAML | 6.0.3 | MIT | rapidocr-onnxruntime |
-| shapely (bundles GEOS, LGPL-2.1) | 2.2.0 | BSD-3-Clause | rapidocr-onnxruntime |
-| six | 1.17.0 | MIT | rapidocr-onnxruntime |
-| typing-extensions | 4.16.0 | PSF-2.0 | pydantic, fastapi, ... |
-| typing-inspection | 0.4.4 | MIT | pydantic, fastapi |
+| Package | License | Needed by |
+|---|---|---|
+| annotated-doc | MIT | fastapi |
+| annotated-types | MIT | pydantic |
+| anyio | MIT | starlette |
+| cffi | MIT-0 | cryptography |
+| click | BSD-3-Clause | uvicorn |
+| colorama (Windows only) | BSD-3-Clause | qrcode, click |
+| et-xmlfile | MIT | openpyxl |
+| flatbuffers | Apache-2.0 | onnxruntime |
+| h11 | MIT | uvicorn |
+| idna | BSD-3-Clause | anyio |
+| opentelemetry-api | Apache-2.0 | fastapi |
+| packaging | Apache-2.0 OR BSD-2-Clause | onnxruntime, pytesseract |
+| protobuf | BSD-3-Clause | onnxruntime |
+| pyclipper | MIT (Clipper library: BSL-1.0) | rapidocr-onnxruntime |
+| pycparser | BSD-3-Clause | cffi |
+| pydantic-core | MIT | pydantic |
+| PyYAML | MIT | rapidocr-onnxruntime |
+| shapely (bundles GEOS, LGPL-2.1) | BSD-3-Clause | rapidocr-onnxruntime |
+| six | MIT | rapidocr-onnxruntime |
+| typing-extensions | PSF-2.0 | pydantic, fastapi, ... |
+| typing-inspection | MIT | pydantic, fastapi |
+
+### Source code of the GPL and LGPL libraries
+They come inside the ready-made packages (wheels) of OpenCV and pillow-heif from pypi.org, unchanged. The versions below were read from opencv-python 5.0.0.93 (macOS, Apple silicon) and pillow-heif 1.8.1.
+- FFmpeg in the macOS OpenCV wheel: 7.1.1, built by Homebrew: ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+- x264 (library version 164): code.videolan.org/videolan/x264
+- x265 (library version 215 in OpenCV, 217 in pillow-heif): bitbucket.org/multicoreware/x265_git
+- Rubber Band: breakfastquay.com/rubberband; vid.stab: github.com/georgmartius/vid.stab
+- libheif 1.23.6: github.com/strukturag/libheif; libde265: github.com/strukturag/libde265
+- FFmpeg and Qt 5 in the Windows and Linux wheels: built by the OpenCV project, see github.com/opencv/opencv-python and github.com/opencv/opencv_3rdparty
+- GEOS (in shapely): github.com/libgeos/geos
 
 ## Desktop installers (Windows .exe, macOS .dmg): also bundled
 | Component | License | Notes |
@@ -78,7 +93,7 @@ Based on the official `python:3.12-slim` image (Debian). Tesseract, its English 
 | Qwen2.5-VL-3B-Instruct (documented fallback only, `GAC_VLM=qwen25-3b`) | **Qwen Research License: non-commercial / research use only** | do not use for Chamber operations without checking the license |
 
 ## Development, build and test tools (not shipped)
-pytest (MIT), httpx (BSD-3-Clause), ruff (MIT), pip-audit (Apache-2.0), uv (MIT OR Apache-2.0), pip-licenses (MIT), PyInstaller (GPL-2.0-or-later with the bootloader exception; build tool), Playwright (Apache-2.0). The experiments in iteration 10 also used GLiNER (Apache-2.0; the urchade *-v2.1 weights are Apache-2.0), docTR (Apache-2.0), RapidOCR v3 (Apache-2.0), rembg (MIT), usaddress (MIT), probablepeople (MIT) and PyTorch (BSD-3-Clause). None of them was adopted, so none is shipped.
+pytest (MIT), httpx (BSD-3-Clause), ruff (MIT), pip-audit (Apache-2.0), uv (MIT OR Apache-2.0), pip-licenses (MIT), PyInstaller (GPL-2.0-or-later with the bootloader exception; build tool), Playwright (Apache-2.0), axe-playwright-python (MIT) with the axe-core it carries (MPL-2.0). The experiments in iteration 10 also used GLiNER (Apache-2.0; the urchade *-v2.1 weights are Apache-2.0), docTR (Apache-2.0), RapidOCR v3 (Apache-2.0), rembg (MIT), usaddress (MIT), probablepeople (MIT) and PyTorch (BSD-3-Clause). None of them was adopted, so none is shipped.
 
 ## Public repository and demo
 - **This project's own code is licensed GPL-3.0-or-later** (see `LICENSE`). That choice is compatible with gender-guesser (GPL-3.0) and with every other dependency above (MIT, BSD, Apache-2.0, HPND, PSF, LGPL are all GPL-3.0-compatible).

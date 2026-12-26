@@ -6,6 +6,7 @@ const S = {
   BATCHES: [], // /api/batches as last loaded
   cur: null, // the card open on the Review page
   dirty: false, // the Review form has unsaved edits
+  setDirty: false, // Admin → Settings has a change that is not saved
   SAVING: false, // a card save is in flight
   CARD_READY: false, // the Review card finished loading (Save/Approve stay off until then)
   DLG_DONE: null, // resolves the open ask() dialog (answered "cancelled" when the page moves on)

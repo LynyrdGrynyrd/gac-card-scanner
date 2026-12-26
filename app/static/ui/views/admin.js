@@ -10,7 +10,8 @@ import {aiHeader, aiWord} from "../header.js";
 let adminTab = "users";
 $$("#adminTabs button").forEach(
   b =>
-    (b.onclick = () => {
+    (b.onclick = async () => {
+      if (!(await leaveSettings())) return;
       adminTab = b.dataset.t;
       loadAdmin();
     }),
@@ -24,6 +25,41 @@ function fileForm(e, ver) {
   fd.append("image", f);
   fd.append("expected_version", ver || "");
   return fd;
+}
+// Settings are saved only by the button at the end of a long page, so a change that isn't saved is asked about before it is
+// dropped (a new number of days for deleting photos looked as if it was in force). router.js asks when you leave the page.
+$("#t-settings").addEventListener("input", e => {
+  if (e.target.type !== "file") S.setDirty = true;
+});
+async function leaveSettings() {
+  if (!S.setDirty) return true;
+  const a = await ask({
+    title: "Leave without saving?",
+    html: "<p>Your changes to the settings are not saved yet.</p>",
+    buttons: [
+      {label: "Stay", cls: "primary", value: null, primary: true, focus: true},
+      {label: "Leave", value: 1},
+    ],
+  });
+  if (a.value) S.setDirty = false;
+  return !!a.value;
+}
+addEventListener("beforeunload", e => {
+  if (S.setDirty && !S.SIGNING_OUT) e.preventDefault();
+});
+function fillSettings(st) {
+  ADMV.seen = st; // round 15 (manager r14): optimistic locking: the values shown are sent back with every save
+  $("#sOn").checked = st.retention_enabled === "1";
+  $("#sAI").checked = st.ai_check_enabled === "1";
+  $("#sUpd").checked = st.mctrade_updates_enabled === "1";
+  $("#sCorr").checked = st.corrections_enabled === "1";
+  $("#sAff").value = st.mctrade_affcode || "";
+  $("#sPh").value = st.phone_format || "gac";
+  $("#sPhone").checked = st.phone_mode_allowed === "1";
+  $("#sUpdChk").checked = st.update_check_enabled === "1";
+  $("#sImg").value = st.image_retention_days;
+  $("#sExp").value = st.export_retention_days;
+  S.setDirty = false;
 }
 async function loadAdmin() {
   if (!S.ME) return; // route() runs again once the signed-in user is known
@@ -39,7 +75,7 @@ async function loadAdmin() {
     const us = await call("/api/admin/users");
     $("#uBody").innerHTML = us
       .map(
-        u => `<tr data-u="${u.id}"><td>${esc(u.display)}</td><td>${esc(u.username)}${/^qa[-_]/i.test(u.username) ? '<div class="sub" style="color:#b45309">Shared test login: deactivate before go-live</div>' : ""}</td><td>${esc(u.initials)}</td><td>${u.role === "admin" ? "Admin" : "Reviewer"}</td><td>${u.active ? "Active" : "Deactivated"}${u.must_change ? '<div class="sub">temporary password</div>' : ""}</td>
+        u => `<tr data-u="${u.id}"><td>${esc(u.display)}</td><td>${esc(u.username)}${/^qa[-_]/i.test(u.username) ? '<div class="sub"><span class="amber">Shared test login: deactivate before go-live</span></div>' : ""}</td><td>${esc(u.initials)}</td><td>${u.role === "admin" ? "Admin" : "Reviewer"}</td><td>${u.active ? "Active" : "Deactivated"}${u.must_change ? '<div class="sub">temporary password</div>' : ""}</td>
       <td>${u.id === S.ME.id ? '<span class="sub">(you)</span>' : `<button class="link" data-act="pw">Reset password</button> · <button class="link" data-act="active">${u.active ? "Deactivate" : "Reactivate"}</button> · <button class="link" data-act="role">${u.role === "admin" ? "Make reviewer" : "Make admin"}</button>`}</td></tr>`,
       )
       .join("");
@@ -85,9 +121,11 @@ async function loadAdmin() {
     };
   }
   if (adminTab === "settings") {
+    // a file upload or "Delete old photos now" refreshes this page too: what is typed and not saved yet stays
+    const keep = S.setDirty && ADMV.seen;
     const st = await call("/api/admin/settings"),
       pv = await call("/api/admin/retention/preview");
-    ADMV.seen = st; // round 15 (manager r14): optimistic locking: the values shown are sent back with every save
+    if (!keep) fillSettings(st);
     call("/api/admin/backup-status")
       .then(b => {
         const w = $("#sBackupWarn");
@@ -102,20 +140,12 @@ async function loadAdmin() {
           );
         if (b.same_disk)
           msgs.push(
-            `<b>Backups are on this computer only.</b> Ask IT to set a backup drive. <details class="more"><summary>More</summary>If this disk fails, the cards and backups are lost together. Backup folder: ${esc(b.dir)}. IT: see the admin guide, section 2.5.</details>`,
+            `<b>Backups are on this computer only.</b> Ask IT to set a backup drive. <details class="more"><summary>More</summary>If this disk fails, the cards and backups are lost together. Backup folder: ${esc(b.dir)}. IT: start the scanner with GAC_BACKUP_DIR set to a folder on another disk (admin Help, section 2, More: backups).</details>`,
           );
         w.hidden = !msgs.length;
         w.innerHTML = msgs.join("<br>");
       })
       .catch(() => {});
-    $("#sOn").checked = st.retention_enabled === "1";
-    $("#sAI").checked = st.ai_check_enabled === "1";
-    $("#sUpd").checked = st.mctrade_updates_enabled === "1";
-    $("#sCorr").checked = st.corrections_enabled === "1";
-    $("#sAff").value = st.mctrade_affcode || "";
-    $("#sPh").value = st.phone_format || "gac";
-    $("#sPhone").checked = st.phone_mode_allowed === "1";
-    $("#sUpdChk").checked = st.update_check_enabled === "1";
     // a request that fails says so: "Checking…" stayed for good, and the AI line stayed empty
     const notLoaded = el => () => ($(el).textContent = "Couldn't check this now. Reload the page to try again.");
     let tplNone = false; // manager r8 L-r8-1: with no earlier file, the button removes the (first) template
@@ -243,8 +273,6 @@ async function loadAdmin() {
         if (!((a.queue || {}).waiting || (a.queue || {}).running)) aiHeader(a);
       })
       .catch(notLoaded("#sAIStatus"));
-    $("#sImg").value = st.image_retention_days;
-    $("#sExp").value = st.export_retention_days;
     $("#sPrev").textContent =
       `${pv.photos_stored} photos stored · ${pv.would_delete} older than ${pv.days} days${pv.enabled ? " (deleted at next check)" : " (auto-delete off)"}`;
   }
@@ -305,6 +333,7 @@ $("#sSave").onclick = e =>
         _seen: ADMV.seen || {},
       });
       toast(r._changed && !r._changed.length ? "Nothing changed, so nothing was saved." : "Settings saved.");
+      S.setDirty = false;
       loadAdmin();
     } catch (x) {
       toast(x.message, 5000);
@@ -315,7 +344,7 @@ $("#sRun").onclick = async e => {
   const pv = await call("/api/admin/retention/preview");
   const r = await ask({
     title: "Delete old photos now?",
-    html: `<p>${pv.would_delete} card photo(s) older than ${pv.days} days will be permanently deleted. Contact details stay. This can't be undone.</p>`,
+    html: `<p>${pv.would_delete} card photo(s) older than ${pv.days} days will be permanently deleted. Contact details stay. This can't be undone.</p>${S.setDirty ? "<p>Your changes on this page are not saved yet, so they don't count here.</p>" : ""}`,
     buttons: [
       {label: "Delete now", cls: "danger", value: 1, primary: true},
       {label: "Cancel", value: null},
@@ -417,4 +446,4 @@ for (const [id, path] of [
       }
       aiHelperRefresh();
     };
-export {loadAdmin};
+export {leaveSettings, loadAdmin};

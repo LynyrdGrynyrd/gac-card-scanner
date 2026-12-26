@@ -151,6 +151,37 @@
 - Public demo: photos sent at the same moment no longer get past the card limit, and `/api/scan` is off there.
 - Cards added by a script through `/api/scan` belong to no batch: admins find them under "Earlier cards (no batch)", and reviewers don't see them. This was already so and is now written down.
 
+### Guides and help
+- **The staff guides, the help pages and the printable guides describe the scanner as it is today.** Undo works for your own changes of the last 2 hours since you signed in (some texts said 24 hours), you are signed out after 30 minutes without a click, and the names of buttons, settings and export files match the screen.
+- **The guides now say plainly that a field without a mark can be wrong too.** On sharp photos of real cards, about one unmarked field in six was wrong. Compare every field with the photo, not only the yellow ones.
+- **The two printable guides (PDF) are made again from the help pages.** They still gave old steps for the first MC Trade import.
+- The checklists for the first MC Trade import can be followed as written: create the CardScan-Pilot code first, make one update row for the test, switch updates off again, and don't import the two test rows a second time. Two questions that only a test in MC Trade can answer are marked as open: the member-since date and the link to the employer.
+- The privacy page says how long you can undo a change, and what stays on the computer when an admin switches automatic deletion off.
+- The hint on the AI badge says what the AI does today: it reads every card and fills in the form.
+- **Mac:** the note in the installer and the guides explain the first start on current macOS (System Settings → Privacy & Security → Open Anyway). Right-click → Open no longer works from macOS 15 on.
+- Scanning with a phone is not available when the scanner runs in Docker. The guide described a setup that could not work.
+- The licence notices name every part that ships, including the GPL parts of the Mac app and the name list, and the desktop apps now contain the licence texts of the packages in them.
+
+### Easier to read and to use without a mouse
+- **The dark theme is readable everywhere.** The selected tab, the Export button and Undo in a message were white on a light colour, and parts of the help pages could not be read at all. All text now has enough contrast in the light and the dark theme, and so do the edges of text boxes and the ring that shows where the keyboard is.
+- A button that can't be used yet is flat grey instead of see-through, so you can still read it.
+- **Settings ask before unsaved changes are dropped.** If you change something under Admin, Settings and go to another page without saving, the scanner asks first. Uploading a file or pressing "Delete old photos now" keeps what you typed, and the question before deleting says that unsaved changes don't count.
+- Change password: Enter works, and if the password is refused, the box stays open with what you typed.
+- First-time setup marks the box the message is about. Before, it always marked Password.
+- The letter keys on a card (A approve, R reject, J next, K back, U undo) can be switched off for your browser, under More. They stay on unless you do. Enter, the arrows and Ctrl+Z always work.
+- In the queue, a click just beside the small tick box ticks the card. Before, it opened the card.
+- On a phone or a narrow window the batch list in the queue has its own line. Before, only its arrow was visible.
+- Tabs, menu links and Undo in a message are bigger, and "More", "Format" and similar lines show an arrow again.
+- With the keyboard only: both MC Trade uploads in Settings can be reached with Tab, and the focus stays on a button after it has done its work. Screen readers now read out the reason at every card field with a problem, and why a new reviewer or a new password was refused.
+- If you press Approve and open another card right away, the red marks and the message of the first card no longer appear on the second one. The scanner says that the first card was not saved.
+
+### A clearer front page
+- **The project's front page is new and much shorter:** what the scanner does, how well it reads real cards and where it fails, how to install it, and what goes online. The pictures show today's app.
+- **The AI helper needs a computer with at least 12 GB of memory.** It used up to 6.4 GB in a test; the page recommended 8 GB before.
+- **The privacy note now mentions the check for a newer version:** when it starts, the scanner asks GitHub (an admin can turn this off). No card data is sent.
+- There is now a page that says how to report a security problem privately and what the scanner is not built for (`SECURITY.md`).
+- Instructions for developers (running from source, Docker, HTTPS, tests, building the installers) moved to `docs/DEVELOPING.md`.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure
