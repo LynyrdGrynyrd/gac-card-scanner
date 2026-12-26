@@ -420,8 +420,9 @@ async function openCard(id, opts = {}) {
         );
         setTimeout(async () => {
           try {
+            if (S.cur?.id !== c.id) return;
             const r = await post("/api/validate", {fields: collect(), card_id: c.id});
-            showErrors({...r.errors, ...r.hard}, true);
+            if (S.cur?.id === c.id) showErrors({...r.errors, ...r.hard}, true);
           } catch {}
         }, 60);
       }
@@ -734,7 +735,9 @@ $("#rForm").addEventListener("input", e => {
   // v0.4.1 #8 (newcomer #7): typing re-checks the form, so "Morg4n" in Last name warns at once (it only re-checked while a problem showed)
   vT = setTimeout(async () => {
     try {
-      const r = await post("/api/validate", {fields: collect(), card_id: S.cur && S.cur.id});
+      const id = S.cur && S.cur.id;
+      const r = await post("/api/validate", {fields: collect(), card_id: id});
+      if (!S.cur || S.cur.id !== id) return; // the next card is open by now
       showErrors({...r.errors, ...r.hard}, !$("#rErr").hidden, r.admin_can || r.overridable);
       if (!recomputeDirty()) confirmBtn(r.overridable, S.cur && S.cur.id, r.hard);
     } catch {}
@@ -1747,7 +1750,14 @@ async function decide_(status, btn) {
       fr0 = await call("/api/cards/" + sid);
     } catch {}
   }
-  if (fr0 && S.cur && S.cur.id === sid && cardSig(fr0.card) === cardSig(S.cur.card)) body.version = fr0.version;
+  // another card was opened while waiting: its form must not be checked, or marked, as this one
+  const moved = () => {
+    if (S.cur && S.cur.id === sid) return false;
+    toast(`Not saved: you moved from card #${sid} to another card.`, 6000);
+    return true;
+  };
+  if (moved()) return;
+  if (fr0 && cardSig(fr0.card) === cardSig(S.cur.card)) body.version = fr0.version;
   // round 16 (reviewer r15 N1/#7): check the form FIRST, so nobody confirms the "already exported?" dialog only to be refused;
   // the refusal lists every problem at once
   let soft0 = {}; // round 22: soft problems known up front, so the reason is asked in the SAME dialog (at most one dialog)
@@ -1755,6 +1765,7 @@ async function decide_(status, btn) {
     try {
       const v_ = await post("/api/validate", {fields: collect(), card_id: sid}),
         hard_ = v_.hard || {};
+      if (moved()) return;
       soft0 = v_.errors || {};
       if (Object.keys(hard_).length) {
         const all_ = {...(v_.errors || {}), ...hard_};
