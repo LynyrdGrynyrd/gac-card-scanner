@@ -301,7 +301,9 @@ def several_cards(f, text):
     settle it once a person has checked one of them).
     Judged on the text read, not on the fields: a QR code fills those with its own person and hides the others."""
     text = (text or "").split("--- back of card ---")[0]
-    mails = [re.sub(r"\s+", "", m).lower().strip(".+-_") for m in _MAIL.findall(text)] if text.count("@") > 1 else []
+    many = 40  # more than any page of cards holds: each one is compared with the others, and a PDF can hold thousands
+    found = _MAIL.findall(text)[:many] if text.count("@") > 1 else []
+    mails = [re.sub(r"\s+", "", m).lower().strip(".+-_") for m in found]
     # 1. personal emails of more than one person
     fn, ln, company = _alpha(f.get("first_name")), _alpha(f.get("last_name")), _alpha(f.get("company"))
     people, shared, own = {}, {}, set()  # own: the domains of the mailboxes that are not shared
@@ -339,7 +341,7 @@ def several_cards(f, text):
 
     sites = []
     plain = SOCIAL.sub("", EMAIL.sub("", re.sub(r"\bwww\s*\.\s*", "www.", text, flags=re.I)))
-    for d in [m.group(0) for x in (URL, URL_ANY) for m in x.finditer(plain)] + doms:
+    for d in [m.group(0) for x in (URL, URL_ANY) for m in x.finditer(plain)][:many] + doms:
         d = reg(_dom(d))
         if d not in FREE and not any(_one_firm(d, o) for o in sites):
             sites.append(d)

@@ -1,7 +1,7 @@
 """Several cards on one photo or page: nobody is dropped without a word, and people read as ONE card are flagged and kept
 out of bulk approve. Invented people only (tests/r18/gen_r18.py)."""
 
-import io, json, os, sys, time
+import io, json, os, random, string, sys, time
 import openpyxl
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -297,3 +297,12 @@ def test_the_guides_name_the_message_and_the_leftover_card():
             text = fh.read()
         assert "This photo seems to hold more than one card" in text and "rest of the photo" in text, p
         assert "One card per photo is safest" in text, p
+
+
+def test_a_text_full_of_addresses_does_not_keep_the_server_busy():
+    rnd = random.Random(1)
+    word = lambda n: "".join(rnd.choices(string.ascii_lowercase, k=n))
+    text = "\n".join(f"{word(9)}@{word(9)}.example.com" for _ in range(1500))
+    t = time.monotonic()
+    assert several_cards({}, text)
+    assert time.monotonic() - t < 3  # it took five times as long, for one card
