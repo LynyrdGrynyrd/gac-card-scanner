@@ -5,6 +5,7 @@ import pytest
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from PIL import Image
+from test_app import mk
 from test_r6_features import _free_port, _up
 
 MIN = 60
@@ -178,3 +179,80 @@ def test_phone_mode_switched_off_closes_at_once_even_then(env, phone, clock):
         assert not phone.running()
     finally:
         auth.set_setting("phone_mode_allowed", "1")
+
+
+def _card(env, batch, label, age=0):
+    cid = mk(env["ui"], env["store"], first_name="Pho", last_name="Ned")
+    env["ui"].set_meta(cid, batch=batch, batch_label=label)
+    c = env["store"].connect()
+    with c:
+        c.execute("UPDATE cards SET created=? WHERE id=?", (time.time() - age, cid))
+    c.close()
+
+
+def test_a_new_code_with_the_same_name_goes_on_in_the_same_batch(env, phone, clock, no_reading):
+    first = _start(env, phone, "Autumn Fair")
+    pc = _open(phone, first)
+    assert _send(pc, phone).status_code == 200
+    again = _start(env, phone, "autumn fair ")  # while the first code is live: its photo may not be read yet
+    assert again["batch"] == first["batch"]
+    _card(env, first["batch"], "Autumn Fair")
+    clock.ahead = 16 * MIN  # and after it has ended
+    phone._purge()
+    third = _start(env, phone, "Autumn Fair")
+    assert third["batch"] == first["batch"]
+    assert _send(_open(phone, third, pc), phone).status_code == 200
+    assert [(k["batch"], k["batch_label"]) for k in no_reading] == [(first["batch"], "Autumn Fair")] * 2
+
+
+def test_the_name_a_batch_got_from_the_scanner_counts_too(env, phone):
+    _card(env, "B-desktop", "Spring Fair")  # made on the Scan page, so the phone's batch becomes "(2)"
+    first = _start(env, phone, "Spring Fair")
+    assert next(iter(phone.TOKENS.values()))["batch_label"] == "Spring Fair (2)"
+    _card(env, first["batch"], "Spring Fair (2)")
+    phone.TOKENS.clear()
+    assert _start(env, phone, "Spring Fair")["batch"] == first["batch"]
+    assert next(iter(phone.TOKENS.values()))["batch_label"] == "Spring Fair (2)"
+
+
+def test_the_page_that_stayed_open_goes_on_in_its_batch(env, phone, clock, no_reading):
+    """The new code was made without a name; the phone's page still sends the name of the batch it was filling."""
+    first = _start(env, phone, "Lakeside Mixer")
+    pc = _open(phone, first)
+    assert _send(pc, phone, "Lakeside Mixer").status_code == 200
+    _card(env, first["batch"], "Lakeside Mixer")
+    clock.ahead = 16 * MIN
+    phone._purge()
+    second = _start(env, phone, "")
+    assert second["batch"] != first["batch"]
+    _open(phone, second, pc)
+    assert _send(pc, phone, "Lakeside Mixer").status_code == 200
+    assert no_reading[-1]["batch"] == first["batch"] and no_reading[-1]["batch_label"] == "Lakeside Mixer"
+
+
+def test_another_name_typed_on_the_phone_starts_its_own_batch(env, phone, no_reading):
+    """The batch that is there already keeps its name, so the cards of the new name must not go into it."""
+    first = _start(env, phone, "Harbor Lunch")
+    _card(env, first["batch"], "Harbor Lunch")
+    second = _start(env, phone, "Harbor Lunch")
+    assert second["batch"] == first["batch"]
+    pc = _open(phone, second)
+    assert _send(pc, phone, "Harbor Dinner").status_code == 200 and _send(pc, phone, "Harbor Dinner").status_code == 200
+    one, two = no_reading
+    assert one["batch"] == two["batch"] != first["batch"] and one["batch_label"] == "Harbor Dinner"
+    rev = env["ui"].auth.db().execute("SELECT id FROM users WHERE username='rev'").fetchone()[0]
+    owner = env["ui"].db().execute("SELECT user_id FROM batch_owners WHERE batch=?", (one["batch"],)).fetchone()
+    assert owner and owner[0] == rev
+
+
+def test_other_people_and_old_batches_are_not_joined(env, phone, clock):
+    first = _start(env, phone, "Winter Fair")
+    _card(env, first["batch"], "Winter Fair", age=13 * 3600)  # the same event again, another day
+    phone.TOKENS.clear()
+    second = _start(env, phone, "Winter Fair")
+    assert second["batch"] != first["batch"]
+    _card(env, second["batch"], "Winter Fair (2)")
+    phone.TOKENS.clear()
+    other = _start(env, phone, "Winter Fair", who="adm")
+    assert other["batch"] not in (first["batch"], second["batch"])
+    assert next(iter(phone.TOKENS.values()))["batch_label"] == "Winter Fair (3)"

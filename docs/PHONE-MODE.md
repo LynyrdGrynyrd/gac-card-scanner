@@ -4,6 +4,7 @@
 Wi-Fi; the phone opens a small page where you photograph the front (and optionally the back) of each card and tap
 **Send card to computer**. Cards land in this computer's job queue / review queue, in a batch of their own with the
 batch name typed on *Scan cards* ("(2)" is added if that name is taken), attributed to the person who showed the QR code.
+A new code from the same person with the same batch name goes on in the same batch, for 12 hours after its first card.
 
 **How long a code works:** 15 minutes, and each photo that arrives starts the 15 minutes again, up to 4 hours after the code
 was shown. When it has ended, the phone keeps the photo and says so: show a new code, scan it, go back to the first page

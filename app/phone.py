@@ -28,6 +28,7 @@ PORT = int(os.getenv("PHONE_PORT", "8766"))
 TTL = int(os.getenv("PHONE_TOKEN_MINUTES", "15")) * 60  # with no photo; each one that arrives starts it again
 MAX_TTL = max(TTL, int(os.getenv("PHONE_MAX_MINUTES", "240")) * 60)  # 2026-12: and then the code ends all the same
 GRACE = 5 * 60  # the listener answers this long after a code expired, or the phone gets the browser's own error page
+SAME_BATCH = 12 * 3600  # a new code goes on in a batch of that name (the Scan page does the same, views/upload.js)
 MAX_UPLOADS = int(os.getenv("PHONE_MAX_UPLOADS", "300"))  # per pairing
 RATE_PER_MIN = int(os.getenv("PHONE_RATE_PER_MIN", "20"))  # uploads per token per minute
 BAD_PER_MIN = 10  # wrong/expired token attempts per IP per minute
@@ -242,6 +243,29 @@ def _qr_svg(url):
     return "data:image/svg+xml;base64," + base64.b64encode(b.getvalue()).decode()
 
 
+def _own_batch(uid, label, live=None):
+    """(batch, name) of the phone batch this person is filling under this name, or None. 2026-12: every new code started a
+    batch of its own, so one event ended up as "Fair", "Fair (2)" and "Fair (3)". live: a pairing whose photos may not be read
+    yet, so there is no card to find the batch by."""
+    from . import store, ui
+
+    label = ui.clean_batch_label(label).lower()
+    if not label:
+        return None
+    rows = [(live["batch"], live["batch_label"])] if live else []
+    with contextlib.closing(store.connect()) as c:
+        rows += c.execute(
+            """SELECT m.batch, m.batch_label FROM card_meta m JOIN cards c ON c.id=m.card_id JOIN batch_owners o ON o.batch=m.batch
+               WHERE o.user_id=? AND m.batch LIKE 'phone-%' AND m.archived=0 AND m.batch_label IS NOT NULL
+               GROUP BY m.batch HAVING MIN(c.created)>? ORDER BY MAX(c.id) DESC""",
+            (uid, time.time() - SAME_BATCH),
+        ).fetchall()
+    # " (2)" was added by the scanner because another batch has the name (ui.unique_batch_label)
+    return next(
+        (tuple(r) for r in rows if re.sub(r" \(\d+\)$", "", r[1].lower()) == label or r[1].lower() == label), None
+    )
+
+
 @router.post("/api/phone/start")
 def phone_start(request: Request, body: dict = Body(default={})):
     if not allowed():
@@ -257,9 +281,14 @@ def phone_start(request: Request, body: dict = Body(default={})):
     if not label:
         label = f"Phone scans {u['initials']} " + time.strftime("%b %d %I:%M %p").replace(" 0", " ")
     with _LOCK:
+        live = None
         for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
-            TOKENS.pop(t)  # one live pairing per user
-        label = ui.unique_batch_label(label, batch, [v["batch_label"] for v in TOKENS.values()])
+            live = TOKENS.pop(t)  # one live pairing per user
+        own = _own_batch(u["id"], label, live if live and live["uploads"] else None)
+        if own:
+            batch, label = own
+        else:
+            label = ui.unique_batch_label(label, batch, [v["batch_label"] for v in TOKENS.values()])
         now = time.time()
         TOKENS[tok] = {
             "user": u["id"],
@@ -269,6 +298,7 @@ def phone_start(request: Request, body: dict = Body(default={})):
             "limit": now + MAX_TTL,
             "batch": batch,
             "batch_label": label,
+            "joined": bool(own),
             "uploads": 0,
             "times": [],
             "jobs": [],
@@ -548,6 +578,15 @@ async def p_upload(
 
         def rename():
             with _LOCK:
+                if not v["uploads"]:
+                    # the page stayed open over a new code and sends the name of the batch it was filling
+                    own = _own_batch(v["user"], batch_label.strip()[:60], v)
+                    if own:
+                        v["batch"], v["batch_label"] = own
+                        return
+                    if v.get("joined"):  # that batch has cards and keeps its name, so another name is another batch
+                        v["batch"] = "phone-" + secrets.token_hex(4)
+                        ui.claim_batch(v["batch"], {"id": v["user"]})
                 v["batch_label"] = ui.unique_batch_label(
                     batch_label.strip()[:60], v["batch"], [x["batch_label"] for x in TOKENS.values() if x is not v]
                 )
