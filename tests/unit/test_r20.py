@@ -409,8 +409,8 @@ def test_bulk_adds_as_new_when_updates_off(env):
         ui.log(cid, _rev_ini(ui), "scanned")
         orig = ui.approval_check
 
-        def fake(c, f, b):
-            if c["id"] == cid and not ui.meta(cid).get("crm_action"):
+        def fake(c, f, b, loaded):  # loaded = (cards, metas): the choice is noted there and stored with the approval
+            if c["id"] == cid and not loaded[1].get(cid, {}).get("crm_action"):
                 return ui.JSONResponse({"error": "x", "need": "crm_choice"}, 409)
             return None
 

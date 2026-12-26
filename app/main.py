@@ -124,7 +124,7 @@ async def api_scan(image: UploadFile = File(...), engine: str = Form("tesseract"
     if problem:
         return JSONResponse({"error": problem}, 422)
     cid = await run_in_threadpool(_ingest, data, engine)
-    return store.get(cid)
+    return await run_in_threadpool(store.get, cid)
 
 
 # The old server-rendered pages (/card/{id} form, /queue, /export.*, /sync/dry-run) were retired in round 4:

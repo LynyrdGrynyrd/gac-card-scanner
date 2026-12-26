@@ -100,7 +100,9 @@ def test_wipe_removes_uploads_and_reseeds(demo):
     open(os.path.join(ui.UP, "visitor.jpg"), "wb").write(b"x")
     st.add("t", "", {"first_name": "Visitor"}, "visitor.jpg")
     open(os.path.join(ui.EXP, "x.csv"), "w").write("x")
+    assert "Visitor" in repr(ui._active()) and "Visitor" in repr(ui._ROWS["data"])
     assert D.wipe() == 12
+    assert "Visitor" not in repr(ui._ROWS["data"]), "nor a copy in memory"
     assert not any(c["fields"].get("first_name") == "Visitor" for c in st.all_())
     assert "visitor.jpg" not in os.listdir(ui.UP) and os.listdir(ui.EXP) == []
     assert len(st.all_()) == 12

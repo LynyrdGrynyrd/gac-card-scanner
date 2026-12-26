@@ -129,6 +129,13 @@
 - **Colleagues who share the office's main phone line are no longer shown as already in MC Trade.** If the names are clearly different people, the shared number alone does not count. Names that are hard to read are still shown.
 - The MC Trade dry run (`mctrade-dryrun/dryrun.py`) compares names the way the scanner does: José and Jose are the same name, and names in Chinese or Cyrillic are compared properly. A nickname without the same email is now NEEDS REVIEW, not an update, and the report says MC Trade's own import would catch a double only when the first and last name are the same.
 
+### Faster with thousands of cards
+- **Approving many cards at once is much faster.** In a test with 2,000 cards, approving 20 took about 7 seconds; it now takes about a tenth of a second. Other people's saves no longer wait for that long.
+- **The review queue, an open card and the Export page open faster.** With 2,000 cards the batch list took about 3 seconds and the export check of all batches more than 1 second; both now take about 0.1 second or less. The difference is largest when several people work at the same time.
+- **An upload no longer makes everyone wait.** When somebody uploaded a photo while a long save was running, every page of every user could stand still until that save was done. The same is fixed for Cancel, the back of a card, phone uploads and the two MC Trade files in Settings.
+- **At most two uploaded photos are prepared at the same moment, for everyone together.** Before, five people uploading stacks of photos could start 15 at once and use about 2 GB of memory. The other photos wait their turn; none is refused. Set `GAC_PHOTO_PARALLEL` to change the number.
+- With "update existing contact" switched off, approving several cards at once adds people who are already in MC Trade as new. That choice is now saved only when the cards are really approved, and Undo takes it back. Before, it was already saved, with a History line, while the page was still asking you to confirm.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

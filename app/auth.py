@@ -393,7 +393,8 @@ async def _route(request: Request, call_next):
     if not u:
         if p.startswith("/api/") or request.method != "GET":
             return JSONResponse({"error": "Sign in to continue.", "need": "login"}, 401)
-        return RedirectResponse("/setup" if user_count() == 0 else "/login?next=" + quote(p, safe="/"), 303)
+        nobody = await run_in_threadpool(user_count) == 0
+        return RedirectResponse("/setup" if nobody else "/login?next=" + quote(p, safe="/"), 303)
     request.state.user = u
     if (p.startswith("/api/admin/") or p.startswith("/sync/")) and u["role"] != "admin":
         return JSONResponse({"error": "Admins only."}, 403)

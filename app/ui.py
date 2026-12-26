@@ -54,16 +54,21 @@ def _ob(n):
     return "in another batch" if n == 1 else "in other batches"  # v0.4.7 #9: '47 more in other batches'
 
 
+def _first_scans():
+    """{batch: initials that scanned its first card}. One grouped query (SQLite takes the other columns from the row with
+    the MIN): asking 'the first scan of THIS batch' once per row made the batch list slower with the square of the cards."""
+    return {
+        r[0]: r[1]
+        for r in db().execute("""SELECT m.batch, h.reviewer, MIN(h.id) FROM card_meta m
+          JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned' WHERE m.batch IS NOT NULL GROUP BY m.batch""")
+    }
+
+
 def own_batches(u):
     """v0.4.6 #1: the batches a person owns, by the same rule as the export check (exporting._batch_refused): the batch_owners
     row (user id); for a batch nobody claimed, the user whose initials scanned its first card."""
     owners = {r[0]: r[1] for r in db().execute("SELECT batch, user_id FROM batch_owners")}
-    # newest first, so each batch keeps the initials of its first scan
-    first = {
-        b_: rv_
-        for b_, rv_ in db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-          WHERE m.batch IS NOT NULL ORDER BY h.id DESC""")
-    }
+    first = _first_scans()
     by_ini = {}
     for r_ in auth.db().execute("SELECT id, initials FROM users"):
         by_ini.setdefault(str(r_[1] or "").upper(), []).append(r_[0])
@@ -113,18 +118,24 @@ def can_see(u, cid):
     return cid in _no_batch_mine(u)
 
 
-def panel_vis(c, vis, metas=None):
+def panel_vis(c, vis, metas=None, memo=None):
     """v0.4.7 #1: of the cards a reviewer may open (vis), the ones a card's panels may name: the same batch only.
-    A card with no batch names none (count only)."""
+    A card with no batch names none (count only). memo: a dict kept for one request (same vis, same metas), so a list
+    works this out once per batch and not once per card."""
     if vis is None:
         return None
     m_ = (metas or {}).get(c["id"]) or meta(c["id"]) or {}
     bx = m_.get("batch")
     if not bx:
         return {c["id"]}
-    if metas:
-        return {i for i in vis if ((metas.get(i) or {}).get("batch")) == bx} | {c["id"]}
-    return {i for i in vis if (meta(i) or {}).get("batch") == bx} | {c["id"]}
+    memo = {} if memo is None else memo
+    if ("panel", bx) not in memo:
+        if metas:
+            same = {i for i in vis if ((metas.get(i) or {}).get("batch")) == bx}
+        else:
+            same = {r[0] for r in db().execute("SELECT card_id FROM card_meta WHERE batch=?", (bx,))} & set(vis)
+        memo["panel", bx] = same
+    return memo["panel", bx] | {c["id"]}
 
 
 _TEXT_HAS_VALUES = {
@@ -1330,18 +1341,24 @@ def _dctx(others, metas):
     """One look-alike context per data fingerprint. Each request gets a context whose index and result cache belong to
     exactly the data it passed in (requests run in parallel threads: one request never reads or fills another's)."""
     now = time.time()
+    sig = getattr(others, "sig", None)  # a list from _active() brings its fingerprint, worked out when it was read
+    known = sig is not None
     with _DCL:  # the SAME list/dict objects within 3 s = one request; they are held here, so their ids can't be reused
-        hit = _DC["refs"].get(id(others))
+        hit = None if known else _DC["refs"].get(id(others))
         if hit and hit[0] is others and hit[1] is metas and hit[2] == len(others) and now - hit[3] < 3:
             return hit[4]
         ctx = _DC["ctx"]
-    sig = hashlib.sha1(
-        json.dumps(
-            [[o["id"], o["status"], o["fields"], [(metas.get(o["id"]) or {}).get(k_) for k_ in _DK]] for o in others],
-            sort_keys=True,
-            default=str,
-        ).encode()
-    ).hexdigest()
+    if not known:
+        sig = hashlib.sha1(
+            json.dumps(
+                [
+                    [o["id"], o["status"], o["fields"], [(metas.get(o["id"]) or {}).get(k_) for k_ in _DK]]
+                    for o in others
+                ],
+                sort_keys=True,
+                default=str,
+            ).encode()
+        ).hexdigest()
     if not ctx or ctx["sig"] != sig:
         # v0.4.5 #1 (skeptic C1, OOM at 4 GB): parallel requests each built their OWN index and result cache for the same data
         # (about 160 MB each, seconds of work each), so a few polling tabs piled up gigabytes. Now one builds; the rest wait and share it.
@@ -1350,24 +1367,36 @@ def _dctx(others, metas):
             if not ctx or ctx["sig"] != sig:
                 idx = {}
                 for o in others:
-                    for k_ in _bkeys(o["fields"], metas.get(o["id"]) or {}):
-                        idx.setdefault(k_, []).append(o)
+                    m_ = metas.get(o["id"]) or {}
+                    if m_.get("archived"):
+                        continue  # never a look-alike (_dupes), so the open card and the list share one index
+                    for k_ in _bkeys(o["fields"], m_):
+                        idx.setdefault(k_, []).append(o["id"])
                 ctx = {"sig": sig, "idx": idx, "res": {}}
                 with _DCL:
                     _DC["ctx"] = ctx
     with _DCL:
         _DC["refs"] = {k_: v for k_, v in _DC["refs"].items() if now - v[3] < 3}
-        _DC["refs"][id(others)] = (others, metas, len(others), now, ctx)
+        if not known:
+            _DC["refs"][id(others)] = (others, metas, len(others), now, ctx)
         _DC["ctx"] = ctx
     return ctx
 
 
 def _cands(c, others, metas, ctx):
-    seen = {}
+    seen = set()
     for k_ in _bkeys(c["fields"], metas.get(c["id"]) or {}):
-        for o in ctx["idx"].get(k_, ()):
-            seen[o["id"]] = o
+        seen.update(ctx["idx"].get(k_, ()))
+    if isinstance(others, _Loaded):  # newest first, like the list itself, without walking all the cards for each card
+        if "by_id" not in others.memo:
+            others.memo["by_id"] = {o["id"]: o for o in others}
+        return [others.memo["by_id"][i] for i in sorted(seen, reverse=True)]
     return [o for o in others if o["id"] in seen]  # same order as before
+
+
+def _alike(c, others, metas):
+    """The few cards that can share a photo, an email or a phone with card c, so _cross_batch need not read them all."""
+    return _cands(c, others, metas, _dctx(others, metas))
 
 
 _CRM_IX = {"rows": None, "ix": None}
@@ -1399,6 +1428,14 @@ def _crm_names(rows):
         return _CRM_NM["names"]
 
 
+def _updates_on(others):
+    """The admin setting 'update existing MC Trade contact': read once per request, not once per listed card."""
+    memo = getattr(others, "memo", {})
+    if "updates" not in memo:
+        memo["updates"] = auth.get_setting("mctrade_updates_enabled") == "1"
+    return memo["updates"]
+
+
 def dupes(c, others, metas):
     f = c["fields"]
     m = metas.get(c["id"]) or {}
@@ -1408,16 +1445,18 @@ def dupes(c, others, metas):
     # the card's OWN meta is part of the key: approval_check() changes it in place (kept_apart) before asking again
     ck = (
         c["id"],
-        c["status"],
+        c["status"]
+        == "rejected",  # all _dupes() asks of the status: 'pending' and 'would be approved' share one answer
         json.dumps(f, sort_keys=True, default=str),
         json.dumps([m.get(k_) for k_ in _DK], default=str),
     )
     if ck in ctx["res"]:
         r = copy.deepcopy(ctx["res"][ck])
-        r.update(crm=crm, meta=m, updates_enabled=auth.get_setting("mctrade_updates_enabled") == "1")
+        r.update(crm=crm, meta=m, updates_enabled=_updates_on(others))
         return r
     r = _dupes(c, _cands(c, others, metas, ctx), metas, crm)
     ctx["res"][ck] = copy.deepcopy({k_: v for k_, v in r.items() if k_ not in ("crm", "meta")})
+    r["updates_enabled"] = _updates_on(others)
     return r
 
 
@@ -1526,7 +1565,6 @@ def _dupes(c, others, metas, crm):
         "resolution": res,
         "crm_action": m.get("crm_action"),
         "meta": m,
-        "updates_enabled": auth.get_setting("mctrade_updates_enabled") == "1",
     }
 
 
@@ -1746,14 +1784,43 @@ def _ids10(ids, n=10):
     return t + (f" …and {len(ids) - n} more" if len(ids) > n else "")
 
 
+CHECKS_MAX = 5000
+
+
+def _field_checks(f, cards=None):
+    """The checks shown next to a card. They depend on its values alone, and working them out again was most of the time of
+    every list. So the answers are kept (next to the shared copy of the cards, _ROWS) per exact values: any edit,
+    confirmation or AI change is other values and is checked afresh. Only for showing: a save, an approval and an export run
+    the checks themselves."""
+    kept = getattr(cards, "checks", {})  # a plain list: nothing is kept
+    k = hashlib.sha1(json.dumps(f, default=str).encode()).digest()
+    r = kept.get(k)
+    if r is None:
+        from . import consistency, plausibility
+
+        r = {"errors": validate(f), "consistency": consistency.check(copy.deepcopy(f))[1], "hard": hard_errors(f)}
+        failed = "card" in r["hard"]
+        try:
+            r["confirmed"] = set(valid_confirmations(f))
+            r["hints"] = plausibility.check(json.loads(json.dumps(f)))
+        except Exception:
+            r["hints"], failed = [], True
+        if len(kept) >= CHECKS_MAX:
+            kept.clear()
+        if not failed:  # a check that failed is tried again the next time
+            kept[k] = r
+    return r
+
+
 def attention(c, d, cards=None, names=None):
     f = c["fields"]
     r = []
-    v = validate(f)
+    chk = _field_checks(f, cards)
+    v = chk["errors"]
     for k, msg in v.items():
         r.append({"code": "invalid", "field": k, "text": msg})
     # round 21 (datamanager/part-timer r20): hard problems are in To check as soon as the card opens, not only at Approve
-    hard = {k: m_ for k, m_ in hard_errors(f).items() if k not in v and not (k == "name" and "name" in v)}
+    hard = {k: m_ for k, m_ in chk["hard"].items() if k not in v and not (k == "name" and "name" in v)}
     for k, msg in hard.items():
         r.append({"code": "hard", "field": "first_name" if k == "name" else k, "text": "Blocks approval: " + msg})
     hard_f = {"first_name" if k == "name" else k for k in hard} | set(v)
@@ -1765,17 +1832,13 @@ def attention(c, d, cards=None, names=None):
     lows_ = [k for k in low_fields(f, _src) if k not in v and k not in hard_f]
     # round 13 (reviewer r11): decided cards keep their checks and hints (a rejected card no longer turns "Looks good")
     # re-checked live, so a fix by the reviewer clears it
-    from . import consistency
-
-    for fl in consistency.check(copy.deepcopy(f))[1]:
+    for fl in chk["consistency"]:
         r.append({"code": "consistency", "field": fl["fields"][0], "text": fl["text"]})
     try:
-        from . import plausibility
-
-        for sg in plausibility.check(json.loads(json.dumps(f))):
+        for sg in chk["hints"]:
             if sg.get("field") in hard_f:
                 continue  # round 21: never 'Suggestion' AND 'blocks' for one value
-            if sg.get("field") in valid_confirmations(f):
+            if sg.get("field") in chk["confirmed"]:
                 continue  # round 24 (coordinator r23): a confirmed value gets no second note
             if sg.get("field") in {x_.get("field") for x_ in r if x_.get("code") == "hint"}:
                 continue  # round 24 (newcomer r23 'CoffeeCo' twice): one note per field
@@ -1996,12 +2059,80 @@ def _ov(m):
         return {}
 
 
+class _Loaded(list):
+    """The cards of one request, newest first (_active). sig: fingerprint of the data they come from (_dctx). checks: see
+    _field_checks. memo: answers that hold for the whole request."""
+
+    def __init__(self, cards, rows):
+        super().__init__(cards)
+        self.sig = rows["sig"]
+        self.checks = rows["checks"]
+        self.memo = {}
+
+
+# Every list, open card, save and export reads both tables whole. sqlite3 gives up Python's lock at each row, so requests
+# of several people fought over it row by row (five people: ten times the work each), and each decoded every card again.
+# Now one decoded copy is shared. It is used only while SQLite's data_version says that no other connection has committed
+# since it was read; the connection asked never writes, so a change by any path (this app, a script, a restored file)
+# is seen by the next read.
+_ROWS = {"key": None, "conn": None, "ver": None, "data": None}
+_ROWSL = threading.Lock()
+
+
+def _read_rows(c, old=None):
+    """Both tables as connection c sees them. A card whose stored text is still that of `old` keeps its decoded fields."""
+    was = old["text"] if old else {}
+    metas = {r["card_id"]: dict(r) for r in c.execute("SELECT * FROM card_meta").fetchall()}
+    cards, text, sig = [], {}, hashlib.sha1()
+    for r in c.execute("SELECT * FROM cards ORDER BY id DESC").fetchall():
+        d = dict(r)
+        t = d["fields"]
+        had = was.get(d["id"])
+        d["fields"] = had[1] if had and had[0] == t else store.fields_of(t)
+        text[d["id"]] = (t, d["fields"])
+        m = metas.get(d["id"]) or {}
+        if not m.get("archived"):
+            sig.update(repr((d["id"], d["status"], t, [m.get(k) for k in _DK])).encode())
+        cards.append(d)
+    checks = old["checks"] if old else {}  # forget_cards() drops these too, also for a request that still runs
+    return {"cards": cards, "metas": metas, "text": text, "sig": sig.hexdigest(), "checks": checks}
+
+
+def _rows():
+    c = db()
+    # inside a transaction that has changed something, only its own connection sees those changes
+    changed = c.in_transaction and not (isinstance(c, store._TxConn) and c.total_changes == 0)
+    key = None if changed else store._ident(store.DB)
+    if key is None:
+        return _read_rows(c, _ROWS["data"])
+    with _ROWSL:  # one reads, the others wait for its copy
+        if _ROWS["key"] != key:  # first use, or another file
+            if _ROWS["conn"] is not None:
+                _ROWS["conn"].close()
+            _ROWS.update(key=None, conn=None, ver=None, data=None)
+            _ROWS.update(conn=store.connect(any_thread=True), key=key)
+        s = _ROWS["conn"]
+        if _ROWS["data"] is None or s.execute("PRAGMA data_version").fetchone()[0] != _ROWS["ver"]:
+            s.execute("BEGIN")  # the version and both tables from one moment
+            try:
+                ver = s.execute("PRAGMA data_version").fetchone()[0]
+                _ROWS.update(data=_read_rows(s, _ROWS["data"]), ver=ver)
+            finally:
+                s.rollback()
+        return _ROWS["data"]
+
+
 def _active(include_archived=False):
-    metas = all_metas()
-    cards = store.all_(None)
-    if not include_archived:
-        cards = [c for c in cards if not (metas.get(c["id"]) or {}).get("archived")]
-    return cards, metas
+    """(cards newest first, {card id: meta}). A request may set values on the cards, their fields and the metas it gets here
+    (approval_check does); the lists and dicts INSIDE the fields are shared with other requests, so never change those."""
+    d = _rows()
+    metas = {i: dict(m) for i, m in d["metas"].items()}
+    cards = (
+        c | {"fields": dict(c["fields"])}
+        for c in d["cards"]
+        if include_archived or not (metas.get(c["id"]) or {}).get("archived")
+    )
+    return _Loaded(cards, d), metas
 
 
 def _shown_conf(f, a, src=None):
@@ -2033,7 +2164,7 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
     card's OWN batch (the batch being reviewed). The reviewer's older batches count as 'another batch' too: shared logins
     own dozens of old batches, and those showed in full as "(someone else's card)"."""
     if vis is not None:
-        vis = panel_vis(c, vis, metas)
+        vis = panel_vis(c, vis, metas, getattr(cards, "memo", None))
     d = dupes(c, cards, metas)
     if vis is not None:
         d = scope_dupes(d, vis)
@@ -2077,7 +2208,7 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         "needs_admin": _na(m),
     }
     # round 23 (datamanager r22 M3): the chip never says OK on a blocked card
-    out["blocked"] = c["status"] == "pending" and bool(hard_errors(f))
+    out["blocked"] = c["status"] == "pending" and bool(_field_checks(f, cards)["hard"])
     if full:
         d = {k: v for k, v in d.items() if k not in ("meta", "_hidden", "_vis")}
         # v0.4.9 #5: 'Exported before' comes from the ONE 'Sent to MC Trade' record (MC Trade import files only): shown only
@@ -2146,7 +2277,7 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
             "version": card_version(c),
             "card": c | {"fields": f | {"confidence": calibrated_conf(f)}},
             "dupes": d,
-            "history": scrub_history(history(c["id"]), panel_vis(c, vis)),
+            "history": scrub_history(history(c["id"]), panel_vis(c, vis, metas)),
             "errors": validate(f),
             "low": _low_after_ai(
                 f, src if c["status"] == "pending" else {k: v for k, v in src.items() if not str(v).startswith("ai")}, m
@@ -2304,11 +2435,18 @@ def _trim_mem():
         pass
 
 
-def drop_caches():
-    """The memory guard (app.main._mem_watch): forget the look-alike caches and hand freed memory back."""
+def forget_cards():
+    """No copy of card details stays in memory (a delete on request, the memory guard); the next request reads them again."""
+    with _ROWSL:
+        _ROWS.update(ver=None, data=None)
     with _DCL:
         _DC["refs"] = {}
         _DC["ctx"] = None
+
+
+def drop_caches():
+    """The memory guard (app.main._mem_watch): forget the look-alike caches and hand freed memory back."""
+    forget_cards()
     _trim_mem()
 
 
@@ -2582,12 +2720,33 @@ async def create_job(
     allow_duplicate: str = Form(""),
     skip_ai: str = Form(""),
 ):
+    from starlette.concurrency import run_in_threadpool
+
     # when the request STARTED (app/bodylimit.py): FastAPI has read the whole photo before this line runs, which can take a
     # while on a slow Wi-Fi; Cancel stops what was on its way when it was pressed
     t0 = request.scope.get("gac_started") or time.time()
     data = await image.read()
     fname = image.filename or "photo"
-    u_ = request.state.user
+    # its database work can wait for another writer: never on the event loop, or everyone's page stands still meanwhile
+    batch = await run_in_threadpool(_upload_batch, batch, batch_label, request.state.user, t0)
+    if isinstance(batch, Response):
+        return batch
+    return await enqueue_upload(
+        data,
+        fname,
+        engine=engine,
+        batch=batch,
+        batch_label=batch_label,
+        allow_duplicate=allow_duplicate,
+        who=_who(request),
+        t0=t0,
+        skip_ai=skip_ai.strip().lower() in ("1", "true", "yes", "on"),
+        uid=request.state.user.get("id"),
+    )
+
+
+def _upload_batch(batch, batch_label, u_, t0):
+    """The batch a new upload of user u_ goes to (claimed for them), or the answer that refuses it."""
     if batch in ("__all__", "__none__", "all"):  # what the pages send for "every batch" and "no batch"
         return JSONResponse({"error": "This batch id is reserved. Start a new batch on Scan."}, 422)
     # v0.4.3 #8 (skeptic L2): no cards into another person's batch
@@ -2619,24 +2778,11 @@ async def create_job(
             batch = own_[0]
         else:
             batch = "B" + time.strftime("%Y%m%d") + "-" + hashlib.sha1(f"{u_.get('id')}|{lb_}".encode()).hexdigest()[:8]
-    batch = batch_for(batch, batch_label, _who(request))
-    from starlette.concurrency import run_in_threadpool
-
-    await run_in_threadpool(claim_batch, batch, u_)  # a write: on the event loop a busy database would stop every page
-    if _cancelled_since(_who(request), batch, t0):  # round 21: landed just after Cancel -> not scanned
+    batch = batch_for(batch, batch_label, u_["initials"])
+    claim_batch(batch, u_)
+    if _cancelled_since(u_["initials"], batch, t0):  # round 21: landed just after Cancel -> not scanned
         return JSONResponse(NOT_SCANNED, 409)
-    return await enqueue_upload(
-        data,
-        fname,
-        engine=engine,
-        batch=batch,
-        batch_label=batch_label,
-        allow_duplicate=allow_duplicate,
-        who=_who(request),
-        t0=t0,
-        skip_ai=skip_ai.strip().lower() in ("1", "true", "yes", "on"),
-        uid=u_.get("id"),
-    )
+    return batch
 
 
 def _cancelled_since(who, batch, t0=None):
@@ -2785,9 +2931,17 @@ def batch_label_for(batch, label):
     return _numbered_label(label, used)
 
 
-# 2026-12: at most two uploads are checked at once: each check is a child process that may use 1,200 MB (reader.py). A pool of
-# its own, because waiting on the shared request threads would leave none for other pages, and phone mode has its own event loop.
-_CHECKS = ThreadPoolExecutor(max_workers=2, thread_name_prefix="upload-check")
+# each uploaded file is opened in a reader child process of its own; several people uploading stacks at once started 15 or
+# more of them, and a difficult file may use 1,200 MB (reader.py). One limit for the whole app: the phone listener has its own
+# event loop, but shares this pool.
+PREP_POOL = ThreadPoolExecutor(
+    max_workers=max(1, int(os.environ.get("GAC_PHOTO_PARALLEL", "2"))), thread_name_prefix="photo-prep"
+)
+
+
+async def _in_prep_pool(fn, *args):
+    """Uploads over the limit wait here: none is refused, and none holds one of the threads that answer other requests."""
+    return await asyncio.get_running_loop().run_in_executor(PREP_POOL, fn, *args)
 
 
 async def enqueue_upload(
@@ -2812,9 +2966,10 @@ async def enqueue_upload(
         return JSONResponse({"error": "File is larger than 25 MB."}, 422)
     if not data:
         return JSONResponse({"error": "File is empty."}, 422)
-    batch_label = batch_label_for(batch, clean_batch_label(batch_label))
-    fname = textclean.clean(fname)  # a NUL in it stopped the reader process from starting (500)
     from starlette.concurrency import run_in_threadpool
+
+    batch_label = await run_in_threadpool(batch_label_for, batch, clean_batch_label(batch_label))
+    fname = textclean.clean(fname)  # a NUL in it stopped the reader process from starting (500)
 
     if not _part:
         from . import formats
@@ -2823,7 +2978,7 @@ async def enqueue_upload(
             # round 20 (skeptic H1): pages are COUNTED here (in the reader child, no rendering); one background job
             # then renders them one at a time and adds a card job per card as it goes (progress + Cancel work)
             try:
-                n = await asyncio.get_running_loop().run_in_executor(_CHECKS, reader.run_count, data)
+                n = await _in_prep_pool(reader.run_count, data)
             except reader.ReaderError as e:
                 return JSONResponse({"error": str(e)}, 422)
             return await run_in_threadpool(
@@ -2842,7 +2997,7 @@ async def enqueue_upload(
                 uid,
             )
         try:
-            parts = await asyncio.get_running_loop().run_in_executor(_CHECKS, reader.run_photo, data, fname)
+            parts = await _in_prep_pool(reader.run_photo, data, fname)
         except reader.ReaderError as e:
             return JSONResponse({"error": str(e)}, 422)
         if parts is not None and len(parts) > MAX_PARTS:
@@ -3473,16 +3628,22 @@ def read_again(jid, u):
 async def cancel_jobs(request: Request):
     """Round 19: Cancel on the Scan screen. Cards still waiting in line are dropped; cards already read (or being read) stay.
     Only your own jobs are cancelled (an admin may cancel anyone's)."""
+    from starlette.concurrency import run_in_threadpool
+
     try:
         body = await request.json()
     except Exception:
         body = None
     if not isinstance(body, dict):  # null, a list or a number was a 500
         body = {}
+    # job files, the job lock and the database (each can wait for others): never on the event loop
+    return await run_in_threadpool(_cancel_jobs, request.state.user, body)
+
+
+def _cancel_jobs(user, body):
     ids = body.get("ids")
     ids = [x for x in ids if isinstance(x, str)][:2000] if isinstance(ids, list) else []
-    user = request.state.user
-    me = _who(request)
+    me = user["initials"]
     n = 0
     bt = str(body.get("batch") or "")
     waiting = ("queued", "reading", "splitting")
@@ -3555,7 +3716,7 @@ async def cancel_jobs(request: Request):
             for j in _sess_jobs()
         ):
             break
-        await asyncio.sleep(0.25)
+        time.sleep(0.25)
     kept_ids = set()
     for jid in sess:  # jobs of an earlier server run are in the done records
         try:
@@ -3570,11 +3731,8 @@ async def cancel_jobs(request: Request):
         if cid_:
             kept_ids.add(int(cid_))
     kept_ids = {i for i in kept_ids if store.get(i)}
-    if n:  # round 20 (reviewer r19): Cancel leaves an audit row (off the event loop: a busy database must not stop the app)
-        from starlette.concurrency import run_in_threadpool
-
-        await run_in_threadpool(
-            log,
+    if n:  # round 20 (reviewer r19): Cancel leaves an audit row
+        log(
             None,
             me,
             "upload_cancelled",
@@ -4922,15 +5080,8 @@ def batches(request: Request, archived: bool = False):
     mine = _my_batches(ini)
     # round 15 (part-timer r14): 'own' = YOU scanned the batch's first card. The default batch (queue, export) is your newest
     # OWN batch, never one of someone else's that you only added a card to.
-    own = {
-        r[0]
-        for r in db().execute(
-            """SELECT m.batch FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-       WHERE m.batch IS NOT NULL AND h.id=(SELECT MIN(h2.id) FROM card_history h2 JOIN card_meta m2 ON m2.card_id=h2.card_id
-       WHERE m2.batch=m.batch AND h2.action='scanned') AND h.reviewer=?""",
-            (ini,),
-        )
-    }
+    firsts = _first_scans()
+    own = {b_ for b_, ini_ in firsts.items() if ini_ == ini}
     uid_ = request.state.user.get("id")  # v0.4.3 #8: ownership by user id; initials only for batches nobody claimed
     # v0.4.7 #8: the same rule as the badge and the queue
     ob_ = own_batches(request.state.user) if scoped(request.state.user) else None
@@ -4964,7 +5115,7 @@ def batches(request: Request, archived: bool = False):
                 r["ready"] = 0
                 continue
             if (vis_b is None or r["batch"] in vis_b) and time.time() - t0_ < 3:
-                sc_ = _ex.counts_for(sel_, ms_, "approved_new", False, waiting=_ex.waiting_ids(r["batch"]))
+                sc_ = _ex.counts_for(sel_, ms_, "approved_new", False, waiting=_ex.waiting_ids(r["batch"], (cs_, ms_)))
                 r["ready"] = sc_.get("rows", 0)
                 r["already"] = len(sc_.get("changed_ids") or []) + len(sc_.get("repeat_ids") or [])
             else:  # too many batches to build now: the cards not already in an import file
@@ -4978,12 +5129,10 @@ def batches(request: Request, archived: bool = False):
             u_["initials"]: (u_["display"] or u_["initials"])
             for u_ in auth.db().execute("SELECT initials, display FROM users")
         }
-        firsts = db().execute("""SELECT m.batch, h.reviewer FROM card_meta m JOIN card_history h ON h.card_id=m.card_id AND h.action='scanned'
-               WHERE h.id=(SELECT MIN(h2.id) FROM card_history h2 JOIN card_meta m2 ON m2.card_id=h2.card_id WHERE m2.batch=m.batch AND h2.action='scanned') GROUP BY m.batch""")
-        for b_, ini_ in firsts:
-            for r in out:
-                if r["batch"] == b_:
-                    r["owner"] = names.get(ini_, ini_)
+        for r in out:
+            if r["batch"] in firsts:
+                ini_ = firsts[r["batch"]]
+                r["owner"] = names.get(ini_, ini_)
     except Exception:
         pass
     nob, nobp = (
@@ -5377,12 +5526,15 @@ def _update(cid, request, body, internal=False):
                 409,
             )
     # EVERY approval (new or re-sent on an approved card) is checked
+    apart_ = bool(body.get("keep_apart") or body.get("dup_resolution") == "keep_both")
+    if st == "approved" or apart_:
+        # read once, before the first write: under the write lock the OTHER cards can't change while this one is saved
+        cs_, metas_ = _active()
     if st == "approved" and not body.get("merge_into"):
-        refused = approval_check(c, f2, body, changes)
+        refused = approval_check(c, f2, body, changes, loaded=(cs_, metas_))
         if refused is not None:
             return refused if internal else scrub_refusal(refused, request.state.user, c)
-    if body.get("keep_apart") or body.get("dup_resolution") == "keep_both":
-        cs_, metas_ = _active()
+    if apart_:
         strong = [
             x["card_id"]
             for x in dupes(c | {"fields": f2}, cs_, metas_)["queue"]
@@ -5456,8 +5608,7 @@ def _update(cid, request, body, internal=False):
         set_meta(cid, crm_action=body["crm_action"])
         # manager-r8 L-r8-5: this call sat inside the comment
         log(cid, rv, "mc_trade_choice", detail=body["crm_action"])
-    if body.get("keep_apart") or body.get("dup_resolution") == "keep_both":
-        cs_, metas_ = _active()
+    if apart_:
         ids = _keep_ids(c, f2, cs_, metas_, body)
         set_meta(cid, kept_apart=json.dumps(sorted(_kept(meta(cid)) | set(ids))), dup_resolution="keep_both")
         log(cid, rv, "duplicate_kept_both", detail={"cards": ids})
@@ -5581,9 +5732,10 @@ def _update(cid, request, body, internal=False):
         )
     # every approval past a cross-batch look-alike leaves a confirm row (also via 'none are the same person')
     if st == "approved":
-        cs_x, metas_x = _active()
         xb = [
-            x for x in _cross_batch(c | {"fields": f}, f, cs_x, metas_x) if {"same email", "same phone"} & set(x["why"])
+            x
+            for x in _cross_batch(c, f, _alike(c | {"fields": f}, cs_, metas_), metas_)
+            if {"same email", "same phone"} & set(x["why"])
         ]
         ka_ = _keep_apart_ids(body)
         xb_ = (
@@ -5722,8 +5874,9 @@ def _keep_apart_ids(body):
     return {int(x) for x in ka if str(x).isdigit()} if isinstance(ka, list) else set()
 
 
-def approval_check(c, f2, body, changes=None):
-    """The one validator for approving a card. Returns a JSONResponse refusing it, or None."""
+def approval_check(c, f2, body, changes=None, loaded=None):
+    """The one validator for approving a card. Returns a JSONResponse refusing it, or None.
+    loaded: what _active() gave this request, when the caller has it already (a bulk approve checks up to thousands of cards)."""
     cid = c["id"]
     hard = hard_errors(f2)
     if hard:  # list every problem at once; the hard ones can't be overridden
@@ -5747,7 +5900,7 @@ def approval_check(c, f2, body, changes=None):
         return JSONResponse(
             {"error": "Please fix: " + "; ".join(errs.values()), "need": "fix_or_override", "errors": errs}, 422
         )
-    cs, metas = _active()
+    cs, metas = loaded or _active()
     if body.get("dup_resolution") == "keep_both" or body.get("keep_apart"):
         metas.setdefault(cid, {})["kept_apart"] = json.dumps(
             sorted(_kept(metas.get(cid) or {}) | set(_keep_ids(c, f2, cs, metas, body)))
@@ -5785,7 +5938,7 @@ def approval_check(c, f2, body, changes=None):
         if (metas.get(cid) or {}).get("dup_resolution") == "keep_both"
         else [
             x
-            for x in _cross_batch(c, f2, cs, metas)
+            for x in _cross_batch(c, f2, _alike(c | {"fields": f2}, cs, metas), metas)
             if {"same email", "same phone"} & set(x["why"]) and x["card_id"] not in kept_ | ka_
         ]
     )
@@ -6160,16 +6313,16 @@ def save_correction(cid, final):
 # ---------------------------------------------------------------- back of the card (optional second photo)
 @router.post("/api/cards/{cid}/back")
 async def add_back(cid: CardId, request: Request, image: UploadFile = File(...), confirm_other_person: str = Form("")):
-    c = store.get(cid)
-    if not c:
+    from starlette.concurrency import run_in_threadpool
+    from . import formats
+
+    if not await run_in_threadpool(store.get, cid):
         raise HTTPException(404, "Card not found")
-    if meta(cid).get("archived"):
+    if (await run_in_threadpool(meta, cid)).get("archived"):
         return _archived_409(cid)
     data = await image.read()
     if not data or len(data) > MAX_BYTES:
         return JSONResponse({"error": "File is empty or larger than 25 MB."}, 422)
-    from starlette.concurrency import run_in_threadpool
-    from . import formats
 
     try:
         data = await run_in_threadpool(formats.normalize_photo, data)
@@ -6362,6 +6515,10 @@ def bulk(request: Request, body: dict = Body(...)):
     for k_ in ("confirm_cross_batch", "confirm_redecide"):
         if k_ in body:
             body[k_] = body[k_] is True
+    if body.get("dry_run") is True:
+        return _bulk(
+            request, body
+        )  # only reads (the real approval checks everything again): nobody's save waits for it
     with WRITE_LOCK, store.tx():
         try:
             return _bulk(request, body)
@@ -6415,8 +6572,9 @@ def _bulk(request, body):
                 },
                 409,
             )
-    todo, skipped, warnings = [], [], []
+    todo, skipped, warnings, as_new = [], [], [], set()
     vers = body.get("versions") if isinstance(body.get("versions"), dict) else {}
+    # read once for all cards (this used to happen again for each one): nothing is written before the last check
     cs, metas = _active()
     for i in ids:
         c = store.get(i)
@@ -6465,16 +6623,13 @@ def _bulk(request, body):
                 skipped.append({"id": i, "why": "; ".join(dict.fromkeys(_e.values()))[:300]})
                 continue
             # cross-batch look-alikes: approved, with a warning
-            ref = approval_check(c, c["fields"], {"confirm_cross_batch": True})
-            if (
-                ref is not None
-                and json.loads(ref.body).get("need") == "crm_choice"
-                and auth.get_setting("mctrade_updates_enabled") != "1"
-            ):
+            ref = approval_check(c, c["fields"], {"confirm_cross_batch": True}, loaded=(cs, metas))
+            if ref is not None and json.loads(ref.body).get("need") == "crm_choice" and not _updates_on(cs):
                 # round 20 (newcomer r19): with updating switched off there is no choice to make: bulk adds the person as new
-                set_meta(i, crm_action="create_new")
-                log(i, _who(request), "mc_trade_choice", detail="create_new")
-                ref = approval_check(store.get(i), c["fields"], {"confirm_cross_batch": True})
+                # (stored with the approval below: a dry run and a "nothing was changed yet" answer store nothing)
+                metas.setdefault(i, {})["crm_action"] = "create_new"
+                as_new.add(i)
+                ref = approval_check(c, c["fields"], {"confirm_cross_batch": True}, loaded=(cs, metas))
             if ref is not None:  # say WHICH check stopped it (newcomer r6: the old reason was vague)
                 rb = json.loads(ref.body)
                 need, oth = rb.get("need"), rb.get("other")
@@ -6513,7 +6668,11 @@ def _bulk(request, body):
             xb = (
                 []
                 if _mi.get("dup_resolution") == "keep_both"
-                else [x for x in _cross_batch(c, c["fields"], cs, metas) if x["card_id"] not in _kept(_mi)]
+                else [
+                    x
+                    for x in _cross_batch(c, c["fields"], _alike(c, cs, metas), metas)
+                    if x["card_id"] not in _kept(_mi)
+                ]
             )  # round 21
             if xb:
                 warnings.append(
@@ -6529,7 +6688,9 @@ def _bulk(request, body):
                     }
                 )
         todo.append(c)
-    W_, S_ = _bulk_scrub(warnings, skipped, vis_)  # v0.4.6 #1: what a reviewer is TOLD (the audit keeps the real ids)
+    W_, S_ = _bulk_scrub(
+        warnings, skipped, vis_, metas
+    )  # v0.4.6 #1: what a reviewer is TOLD (the audit keeps the real ids)
     # round 14 (coordinator r6): everything the ONE confirmation dialog needs, nothing changed
     if body.get("dry_run") is True:
         return {
@@ -6562,6 +6723,9 @@ def _bulk(request, body):
             f"Bulk {({'approved': 'approve', 'rejected': 'reject', 'pending': 'move to pending'})[st]} {len(todo)} {_s(len(todo), 'card')}",
         )
         for c in todo:
+            if c["id"] in as_new:
+                set_meta(c["id"], crm_action="create_new")
+                log(c["id"], rv, "mc_trade_choice", detail="create_new")
             nt = c.get("note")
             if st == "approved" and STALE_DUP.search(nt or ""):
                 nt = STALE_DUP.sub("", nt).strip(" |")
@@ -6586,13 +6750,14 @@ def _bulk(request, body):
     return {"updated": [c["id"] for c in todo], "skipped": S_, "warnings": [w_ for w_ in W_ if w_["id"] in done_ids]}
 
 
-def _bulk_scrub(warnings, skipped, vis_):
+def _bulk_scrub(warnings, skipped, vis_, metas=None):
     if vis_ is None:
         return warnings, skipped
+    memo = {}
     W, S = copy.deepcopy(warnings), copy.deepcopy(skipped)
     for w_ in W:  # v0.4.7 #1: 'another batch' is never named to a reviewer (their own older batches included)
         _c = store.get(w_["id"])
-        pv_ = panel_vis(_c, vis_) if _c else set()
+        pv_ = panel_vis(_c, vis_, metas, memo) if _c else set()
         n_ = len(w_["others"])
         w_["others"] = [o for o in w_["others"] if o in pv_]
         if n_ > len(w_["others"]):
@@ -6602,7 +6767,7 @@ def _bulk_scrub(warnings, skipped, vis_):
             s_["why"] = "an approved card in another batch looks like the same person (open it to confirm)"
         if s_.get("need") == "resolve_duplicate":
             _c = store.get(s_["id"])
-            pv_ = panel_vis(_c, vis_) if _c else set()
+            pv_ = panel_vis(_c, vis_, metas, memo) if _c else set()
             oth_ = s_.get("others") or []
             if any(o not in pv_ for o in oth_):
                 s_["others"] = [o for o in oth_ if o in pv_]
