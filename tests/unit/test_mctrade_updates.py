@@ -287,10 +287,17 @@ def test_a_locked_list_stops_the_export_until_it_is_free(env, crm, monkeypatch):
     ck = adm.get(f"/api/export/check?{q}").json()
     assert ck["rows"] == 0 and "can't be read" in ck["why"]
     assert adm.get(f"/api/export/summary?{q}").status_code == 409
+    sm = adm.get(f"/api/export/summary?{q}&kind=csv").json()  # the page asks this before a contacts list, too
+    assert sm["count"] == 1 and "to_check" not in sm and ck["xlsx_only"]
     assert adm.get(f"/api/export/csv?{q}&preview=1").status_code == 200  # a contacts list is not compared with MC Trade
     assert c.page()["dupes"]["crm"] == []  # no practice contacts instead
     info = crm_source.info()
-    assert not info["real"] and "can't be read" in info["source"] and "Test data" not in info["source"]
+    assert (
+        not info["real"]
+        and info["unreadable"]
+        and "can't be read" in info["source"]
+        and "Test data" not in info["source"]
+    )
     monkeypatch.setattr(crm_source, "parse", real_parse)  # free again; the file itself did not change
     assert c.decided() == "review" and not crm_source.real_checked()[1]
 

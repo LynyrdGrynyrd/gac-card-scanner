@@ -234,14 +234,13 @@ async function loadAdmin() {
     call("/api/admin/mctrade-contacts")
       .then(c => {
         ADMV.crm = c.version;
+        const chip = c.real ? ["ok", "Real contacts"] : ["low", c.unreadable ? "Can't be read" : "SAMPLE data"];
         $("#sCrm").innerHTML =
-          (c.real
-            ? `<span class="chip ok">Real contacts</span> ` + esc(c.source)
-            : `<span class="chip low">SAMPLE data</span> ` + esc(c.source)) +
+          `<span class="chip ${chip[0]}">${chip[1]}</span> ${esc(c.source)}` +
           (c.last_change
             ? ` · changed by <b>${esc(c.last_change.by)}</b>, ${esc(c.last_change.at)}. Ask them before replacing it.`
             : "");
-        $("#sCrmRemove").hidden = !c.real;
+        $("#sCrmRemove").hidden = !c.real && !c.unreadable;
       })
       .catch(notLoaded("#sCrm"));
     $("#sCrmFile").onchange = async e => {

@@ -1,5 +1,7 @@
 """The MC Trade question on the card with a real contacts list: who it may be, what the file does with the card, "add as new"
-as a person's choice, also on an approved card, and taking it back. Made-up people."""
+as a person's choice, also on an approved card, and taking it back; and what a list that can't be read stops. Made-up people."""
+
+import os
 
 import pytest
 from playwright.sync_api import expect
@@ -157,3 +159,41 @@ def test_updates_on_asks_at_approval_and_keeps_the_contact(admin, server):
     expect(page.locator("#toast")).to_contain_text("approved")
     assert _decision(page, "mct-c", bob) == "new"
     expect(_open(page, bob)).to_contain_text("Decision: add as a new contact")
+
+
+def test_a_damaged_list_stops_only_the_mc_trade_file(admin, server):
+    page = admin
+    (cid,) = _add(server, ADMIN["username"], "mct-d", 1, "Mct")
+    c = _db(server)
+    with c:
+        c.execute("UPDATE cards SET status='approved' WHERE id=?", (cid,))
+    c.close()
+    with open(os.path.join(server["data"], "mctrade_contacts.csv"), "w") as fh:
+        fh.write("damaged")
+    page.goto("/ui#export")
+    page.reload()
+    page.locator("#exBatch").select_option("mct-d")
+    expect(page.locator("#exWhy")).to_contain_text("The MC Trade contacts file can't be read right now")
+    expect(page.locator("#exGo")).to_be_disabled()
+    page.locator("summary", has_text="Format").click()
+    page.get_by_label("Spreadsheet (CSV)").check()
+    expect(page.locator("#exGo")).to_be_enabled()
+    expect(page.locator("#exWhy")).to_have_count(0)
+    page.locator("#exGo").click()
+    dlg = page.locator("#dlg[open]")
+    expect(dlg.get_by_role("heading")).to_have_text("Ready to save")
+    expect(dlg).to_contain_text("Cards1")
+    expect(dlg).not_to_contain_text("To check")
+    with page.expect_download() as dl:
+        dlg.get_by_role("button", name="Save").click()
+    with open(dl.value.path(), encoding="utf-8-sig") as fh:
+        assert "aldo@aldo-mct-d.example" in fh.read()
+
+    page.goto("/ui#admin")  # and the damaged file can be deleted there
+    page.get_by_role("button", name="Settings", exact=True).click()
+    expect(page.locator("#sCrm")).to_contain_text("Can't be read")
+    expect(page.locator("#sCrm")).not_to_contain_text("SAMPLE data")
+    page.locator("#sCrmRemove").click()
+    dlg.get_by_role("button", name="Remove and delete it").click()
+    expect(page.locator("#sCrm")).to_contain_text("SAMPLE data")
+    assert not os.path.exists(os.path.join(server["data"], "mctrade_contacts.csv"))

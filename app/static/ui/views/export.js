@@ -160,9 +160,10 @@ async function exportInfo() {
         "beforebegin",
         `<p class="alert bad" id="exOwner" role="status"><b>${eb === "" ? "All batches: this includes other people's cards." : `Not your batch: ${esc(bo_.owner || "someone else")} scanned it.`}</b> You will be asked before export.</p>`,
       );
+    const isX = (($("input[name=exKind]:checked") || {}).value || "xlsx") === "xlsx";
     // v0.4.9 #1 (data-manager): one plain line saying why nothing (or not everything) goes in the file, and what to do
     $("#exInfo").innerHTML =
-      (r.why ? `<span id="exWhy">${esc(r.why)}</span> ` : "") +
+      (r.why && (isX || !r.xlsx_only) ? `<span id="exWhy">${esc(r.why)}</span> ` : "") +
       (r.flagged && r.flagged.length
         ? `<span class="flag bad">To check: ${r.flagged.length} (${r.flagged
             .slice(0, 5)
@@ -236,8 +237,7 @@ async function exportInfo() {
           }),
       );
     // v0.4.8 #1: the big number is the rows really going into the import file (never "1 card ready" over an empty file)
-    const xl_ =
-      (($("input[name=exKind]:checked") || {}).value || "xlsx") === "xlsx" && typeof r.rows === "number" && r.count > 0;
+    const xl_ = isX && typeof r.rows === "number" && r.count > 0;
     const none_ = (xl_ && r.rows === 0) || (!r.count && r.sent_before > 0),
       admHeld = none_ && r.held > 0 && S.ME && S.ME.role === "admin";
     $$(".tile").forEach(t => (t.disabled = !r.count || r.duplicates.length > 0 || (none_ && !admHeld)));
@@ -572,14 +572,17 @@ async function tileExport(t) {
   // v0.4 #5: a summary sheet first ("12 new, 1 to check"); the counts come from the server's own export re-check
   let sum = null;
   try {
-    sum = await call(`/api/export/summary?status=${st}&batch=${encodeURIComponent($("#exBatch").value)}`);
+    sum = await call(`/api/export/summary?status=${st}&batch=${encodeURIComponent($("#exBatch").value)}&kind=${kind}`);
   } catch (e) {
     return checkFailed(t, e);
   }
   const stat = (l, n, w) => `<div class="stat"><span>${l}</span><b${w && n ? ' class="w"' : ""}>${n}</b></div>`;
   const sheet = sum
     ? (kind === "xlsx" ? stat("New contacts", sum.new) + stat("Updates", sum.updated) : stat("Cards", sum.count)) +
-      stat(kind === "xlsx" ? "Of these, to check" : "To check", sum.to_check, true) /* v0.4.7 #9: not a third group */ +
+      // v0.4.7 #9: not a third group. No number while the MC Trade contacts can't be read (CSV and vCard go on without it)
+      (sum.to_check === undefined
+        ? ""
+        : stat(kind === "xlsx" ? "Of these, to check" : "To check", sum.to_check, true)) +
       (kind === "xlsx" && sum.ready ? `<p class="small" id="exReady">${esc(sum.ready.text)}</p>` : "") +
       // v0.4.8 #1-3: cards already in an earlier import file are not in this one (MC Trade would add them twice); one plain line each
       (kind === "xlsx" && ((sum.changed_ids || []).length || (sum.repeat_ids || []).length)

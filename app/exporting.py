@@ -258,6 +258,7 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
         "sent_before": sent_before,
         "ready": (sc_ or {}).get("ready"),
         "why": why_,
+        "xlsx_only": bool(stop_),  # that line is about the MC Trade file: a CSV or vCard can still be made
         "duplicates": probs,
         "flagged": flagged,
         "same_names": same_names(sel),
@@ -1597,7 +1598,7 @@ def waiting_ids(batch="", loaded=None):
 
 
 @U.router.get("/api/export/summary")
-def export_summary(request: Request, status: str = "approved_new", batch: str = ""):
+def export_summary(request: Request, status: str = "approved_new", batch: str = "", kind: str = "xlsx"):
     """v0.4 #5: the counts for the export sheet ("12 new, 1 to check"), from the same server re-check the export runs.
     Counts only: no names, no file, nothing marked as exported."""
     if _filter_refused(status, request.state.user):
@@ -1612,7 +1613,12 @@ def export_summary(request: Request, status: str = "approved_new", batch: str = 
     u_ = request.state.user or {}
     # v0.4.8 #12: an admin also sees how many wait in ALL batches (one list across batches)
     na_all = len(waiting_ids("", loaded)) if u_.get("role") == "admin" else None
-    sc_ = counts_for(sel, metas, status, _inc(request), waiting=w_ if batch else None)
+    try:
+        sc_ = counts_for(sel, metas, status, _inc(request), waiting=w_ if batch else None)
+    except HTTPException:  # the contacts list can't be read. A CSV or vCard isn't compared with it: the count is enough
+        if kind not in ("csv", "vcf"):
+            raise
+        sc_ = {"count": len(sel)}
     return {
         "blocked": bool(probs),
         "needs_admin": len(w_),

@@ -259,6 +259,7 @@ def info():
         source = f"GAC's MC Trade contacts export ({os.path.basename(p)}, {len(r)} people)"
     return {
         "real": r is not None,
+        "unreadable": bad,
         "file": os.path.basename(p) if p else "",
         "people": len(r) if r is not None else 0,
         "loaded": ld,
