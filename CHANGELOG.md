@@ -40,6 +40,28 @@
 - When the AI reads another email, phone number or website than the scanner, or another house number or ZIP, the field shows **Check** and you see what the AI read. Before, most of these differences were dropped without a word. The scanned value stays until you change it.
 - **"Check again with AI" no longer clears a Check it should keep.** The mark goes away only where the AI read exactly what is on the card. If it read something else, or nothing, the mark stays. History says so too, instead of "no changes needed".
 
+### Duplicates, merging and Undo
+- **A new person on a shared mailbox is exported.** Colleagues often have one address such as info@ on their cards. Before, the second person was called "already exported" and never reached MC Trade. Now the name counts too: the same person is still left out, a clearly different person goes in with a "to check" note, and an unclear case waits under "To decide" until someone opens the card and answers.
+- Two colleagues who share one mailbox in the same batch can be marked **Different** and are both exported. Before, one of them had to be merged or rejected.
+- **Different** no longer switches off the "already exported" protection. If the same name with the same email was exported before, the card stays out of the next file, and the review page keeps saying so.
+- When a card looks like one in another batch, there are now two answers: **Different**, or **Same person: reject this copy**.
+- **A rejected bad scan no longer blocks the good one.** After you rejected a blurred photo and scanned the card again, the new card could not be approved, and "Same" rejected both. Now the rejected scan is only a hint, and nothing can be merged into a rejected card.
+- **Approving many cards at once leaves rejected cards and merged copies alone** and says why. To approve one of them, open it and press "Move back to pending" first.
+- Merging two cards keeps Credentials and Other address. The merge question also says when a value is not copied because it fails a check.
+- A card that is in an MC Trade file can't be rejected or merged away, even after it was moved back to pending.
+- **Deleting a card on request says what else changed.** If its details had been merged into another card, the message names that card, its history shows which details were removed, and it goes back to pending if it can no longer be approved. A merge that you had undone is left alone.
+- If somebody approved a card after your edit and you then undo the edit, the card goes back to pending and the message says so. Before, it stayed approved with the old value.
+- Undoing a mistaken Reject gives an "approve anyway" approval back with its reason, or says that the card needs to be approved again. An Undo that is too old now says that, instead of "in another batch".
+
+### Archive
+- **Archived batches can be brought back at any time.** An admin ticks "Show archived" in the Review queue and presses **Bring back**. Undo now also works after archiving several batches at once.
+- Before archiving, the question says how many approved cards were not exported yet and how many cards are still pending.
+
+### Export
+- **Include anyway** works for single cards: with several cards left out, choose which ones to send again.
+- When the check before an export fails, the page says so and saves nothing. Before, it showed an empty "Ready to save" box, and Save still exported the cards.
+- If an admin changes the group code, the phone format or the updates switch between the check and Save, the export stops and names the change. The counts on the Export page follow these settings at once.
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

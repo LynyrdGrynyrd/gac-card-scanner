@@ -170,6 +170,8 @@ def scope_dupes(d, vis):
     d["_hidden"] = hid
     d["hidden_n"] = len(hid)
     d["hidden_open"] = sum(1 for x in hid if not x.get("kept_apart"))
+    # 'Same person: reject this copy' is offered only while another copy is still there to keep
+    d["hidden_live"] = sum(1 for x in hid if not x.get("kept_apart") and x.get("other_status") != "rejected")
     return d
 
 
@@ -1482,7 +1484,7 @@ def _dupes(c, others, metas, crm):
         o = next((o for o in others if o["id"] == x["card_id"]), None)
         x["same_user"] = bool(_sc.get(c["id"])) and _sc.get(c["id"]) == _sc.get(x["card_id"])
         x["match"] = match_score(x)
-        x["strong"] = is_true_duplicate(x, m, metas.get(x["card_id"]) or {})
+        x["strong"] = is_true_duplicate(x, m, metas.get(x["card_id"]) or {}, f)
         x["kept_apart"] = (not x["strong"]) and (
             x["card_id"] in _kept(m)
             or c["id"] in _kept(metas.get(x["card_id"]) or {})
@@ -1495,7 +1497,9 @@ def _dupes(c, others, metas, crm):
         other_rej = (o or {}).get("status") == "rejected"
         x["blocking"] = (x["strong"] or x["same_batch"]) and not rej and not other_rej  # a rejected twin only warns
         # v0.4.3 #8: Same (merge) toward your own OLDER batch only on a strong match (same photo, email or phone)
-        x["can_same"] = x["same_user"] and x["same_batch"]  # v0.4.5 #3: Same (merge) only inside the current batch
+        # v0.4.5 #3: Same (merge) only inside the current batch. Never into a rejected card: a merge rejects this one, so
+        # the good rescan of a rejected photo would be lost with it
+        x["can_same"] = x["same_user"] and x["same_batch"] and not other_rej
         # v0.4.4 #1: both batches must have the same owner (user id), as the server checks
         if x["can_same"] and not x["same_batch"]:
             o1, o2 = batch_owner_id(m.get("batch")), batch_owner_id(om.get("batch"))
@@ -1639,6 +1643,11 @@ def merge_refusal(c, f2, tgt, user=None):
             "error": f"Card #{tgt['id']} was scanned by someone else. Use Different, or ask them.",
             "need": "merge_other_user",
         }
+    if tgt["status"] == "rejected":
+        return {
+            "error": f"Card #{tgt['id']} was rejected. Approve this one, or move #{tgt['id']} back to pending first.",
+            "need": "merge_rejected",
+        }
     hit = next(
         (
             x
@@ -1663,13 +1672,19 @@ def _kept(m):
         return set()
 
 
-def is_true_duplicate(x, m, om):
-    """Same photo, or same batch with the same email/phone: almost certainly the same card scanned twice.
-    These can't be cleared with 'keep both'; merge or reject one of them."""
+def is_true_duplicate(x, m, om, f):
+    """Same batch and the same photo, or the same email/phone under the same (or a very similar) name: almost certainly the
+    same card scanned twice. These can't be cleared with 'keep both'; merge or reject one of them.
+    Two clearly different names are two people: colleagues hand over cards with one office mailbox (info@ ...) or phone, and
+    merging or rejecting either would lose a contact. They stay a look-alike, so somebody still has to say 'Different'."""
     same_batch = bool(m.get("batch")) and m.get("batch") == om.get("batch")
-    if "same photo" in x.get("why", []):
+    why = x.get("why", [])
+    if "same photo" in why:
         return same_batch  # a deliberate "Scan it anyway" in another batch can be kept apart
-    return same_batch and any(w in ("email exact", "phone exact") for w in x.get("why", []))
+    if not same_batch or not any(w in ("email exact", "phone exact") for w in why):
+        return False
+    # 'name~' is mctrade_sync.match's own "similar name"; a card read without a name can't show that it is somebody else
+    return any(w.startswith("name~") for w in why) or not _nm(f) or not (x.get("name") or "").strip()
 
 
 WHY = {"email exact": "same email", "phone exact": "same phone", "same photo": "same photo uploaded"}
@@ -2052,22 +2067,18 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
         # when this person (this card, or the same email / same name at the same company) was in an earlier import file, so
         # the next file leaves them out. The file is named only when it was the viewer's own export; otherwise the date only.
         out["exported_elsewhere"] = []
-        if c["status"] == "pending":
+        if c["status"] in ("pending", "approved"):
             from . import exporting as _ex
 
             try:
-                ex_, own_ = _ex.sent_record(c, metas)
+                p_ = _ex.prior_export(c, metas) or {}
             except Exception:
-                ex_, own_ = None, False
-            if ex_:
-                ks_ = _ex.card_keys(c)
-                byid_ = {o["id"]: o for o in cards}
-                mid_ = (
-                    c["id"]
-                    if own_
-                    else next((i for i in sorted(ex_["ids"]) if i in byid_ and _ex.card_keys(byid_[i]) & ks_), None)
-                )
-                o_ = byid_.get(mid_) if mid_ else None
+                p_ = {}
+            # an approved card shows it only while a question is open that the next export would list as 'to decide'
+            if p_.get("held") and (c["status"] == "pending" or p_["ask"]):
+                ex_, own_ = p_["ex"], p_["own"]
+                mid_ = c["id"] if own_ else next(iter(p_["cards"]), None)
+                o_ = next((o for o in cards if o["id"] == mid_), None)
                 of_ = (o_ or {}).get("fields", {})
                 mine_ = bool(viewer and (ex_.get("user") or "") == viewer.get("username"))
                 x_ = {
@@ -2077,8 +2088,13 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
                     "last_ts": ex_.get("ts"),
                     "last_file": ex_.get("file") if mine_ or viewer is None else None,
                     "times": 1,
-                    "kept_apart": False,
+                    # marked Different, and still left out: one name with one address is one person (exporting.prior_export)
+                    "kept_apart": any(
+                        i in _kept(m) or c["id"] in _kept(metas.get(i) or {}) for i in ([] if own_ else p_["cards"])
+                    ),
                     "this_card": own_,
+                    "ask": bool(p_["ask"]),  # 'Different' would let this card into the next file
+                    "other_name": p_["kind"] == "ask",
                 }
                 if vis is not None and (
                     mid_ is None or mid_ not in vis or (metas.get(mid_) or {}).get("batch") != m.get("batch")
@@ -2086,12 +2102,10 @@ def enrich(c, cards, metas, full=False, names=None, vis=None, viewer=None):
                     x_ = {
                         "hidden": True,
                         "times": 1,
-                        "kept_apart": False,
                         "why": ["same person"],
                         "last_ts": ex_.get("ts"),
-                        "this_card": own_,
                         "last_file": x_["last_file"] if own_ else None,
-                    }
+                    } | {k: x_[k] for k in ("kept_apart", "this_card", "ask", "other_name")}
                 out["exported_elsewhere"] = [x_]
         out["dup_decided"] = m.get("dup_resolution") == "keep_both"
         # v0.4.4 #3 (reviewer: page 34 vs History 12): the page counts what History logged
@@ -4370,10 +4384,25 @@ def counts(request: Request, batch: str = ""):
     return out
 
 
+def _archived_batches():
+    """What can be brought back, newest first: every batch with archived cards ('__none__' = the cards without a batch)."""
+    return [
+        dict(r)
+        for r in db().execute(
+            """SELECT COALESCE(m.batch,'__none__') batch, MAX(m.batch_label) batch_label, COUNT(*) n, MIN(c.created) started
+       FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.archived=1 GROUP BY 1 ORDER BY started DESC"""
+        )
+    ]
+
+
 @router.get("/api/batches")
-def batches(request: Request):
-    """Batches, newest first. Round 7: per batch also 'ready' (approved and not yet exported, or changed after export: what
+def batches(request: Request, archived: bool = False):
+    """Batches, newest first. archived=1 (admins): the archived ones instead, for 'Bring back'. Round 7: per batch also 'ready' (approved and not yet exported, or changed after export: what
     'Approved, not yet exported' would export), 'approved', and 'mine' (the signed-in person scanned cards in it)."""
+    if archived:
+        if request.state.user["role"] != "admin":
+            return JSONResponse({"error": "Only an admin can bring back an archived batch."}, 403)
+        return _archived_batches()
     rows = db().execute("""SELECT m.batch, m.batch_label, COUNT(*) n, SUM(c.status='pending') pending, SUM(c.status='approved') approved,
        SUM(c.status='approved' AND (m.exported IS NULL OR m.reexport IS NOT NULL)) ready, MIN(c.created) started
        FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.archived=0 AND m.batch IS NOT NULL GROUP BY m.batch ORDER BY started DESC""")
@@ -4634,11 +4663,20 @@ def _version_problem(c, v, cid):
     return None
 
 
+def exported_stays(c):
+    """v0.4.4 #7 (data-manager L1): an exported card is in the MC Trade file; rejecting it here would not take it out. The
+    status doesn't matter: a card moved back to Pending first is in that file just the same. (A pending card that was only in
+    a contacts list, CSV or vCard, is not in MC Trade and may be rejected.)"""
+    if c["status"] == "approved" and meta(c["id"]).get("exported"):
+        return True
+    return c["status"] != "rejected" and c["id"] in sent_ids()
+
+
 def _archived_409(cid):
     """Round 14 (skeptic r12): an archived card is read-only everywhere (save, approve, reject, merge, back side, AI, bulk)."""
     return JSONResponse(
         {
-            "error": f"Card #{cid} is archived, so it can't be changed. Un-archive its batch first (Admin) if it needs work.",
+            "error": f"Card #{cid} is archived, so it can't be changed. An admin can bring its batch back: Review queue, Show archived.",
             "need": "archived",
         },
         409,
@@ -4806,14 +4844,8 @@ def _update(cid, request, body, internal=False):
             },
             409,
         )
-    if (
-        (st == "rejected" or body.get("merge_into"))
-        and c["status"] == "approved"
-        and meta(cid).get("exported")
-        and not internal
-    ):
-        # v0.4.4 #7 (data-manager L1): an exported card is in the MC Trade file; rejecting it here would not take it out.
-        # v0.4.12 (review F3): merging it into another card rejects it too, so the same rule applies to a merge.
+    # v0.4.12 (review F3): merging it into another card rejects it too, so the same rule applies to a merge.
+    if (st == "rejected" or body.get("merge_into")) and exported_stays(c) and not internal:
         return JSONResponse(
             {
                 "error": f"Card #{cid} was already exported, so it can't be rejected here. If it shouldn't be in MC Trade, remove it there and add a note on the card.",
@@ -4846,7 +4878,7 @@ def _update(cid, request, body, internal=False):
         if strong:
             r_ = JSONResponse(
                 {
-                    "error": f"Card #{strong[0]} is the same photo, or the same email/phone in the same batch: that's a duplicate scan, "
+                    "error": f"Card #{strong[0]} is the same photo, or the same name and email/phone in the same batch: that's a duplicate scan, "
                     "not a different person. Merge or reject one of them.",
                     "need": "true_duplicate",
                     "other": strong[0],
@@ -4924,14 +4956,7 @@ def _update(cid, request, body, internal=False):
         # v0.4.3 #6: the person may choose per field
         mk_ = body.get("merge_keep") if isinstance(body.get("merge_keep"), dict) else {}
 
-        def _bad(k, v):  # v0.4.5 #8: a value that fails a check (misread, garbled) is not copied into the note
-            try:
-                g_ = garbled_errors({k: v, "confirmed_ok": {}})
-                return bool(g_.get("name" if k == "first_name" else k))
-            except Exception:
-                return False
-
-        for k in ("first_name", "last_name", "title", "company", "website", "address", "department"):
+        for k in TEXT_FIELDS:  # every text field, so a new one can't be left out of a merge
             pk = merge_pick(tf, f, k)
             if pk and mk_.get(k) in ("src", "tgt") and f.get(k):
                 pk = mk_[k]
@@ -4940,11 +4965,11 @@ def _update(cid, request, body, internal=False):
                 if tf.get(k):
                     replaced[k] = tf[k]
                     # v0.4.4 #2 (data-manager M2, coordinator): the REPLACED value goes to the note too ('Regional Owner', the old address)
-                    if _merge_ws(tf[k]) != _merge_ws(f[k]) and not _bad(k, tf[k]):
+                    if _merge_ws(tf[k]) != _merge_ws(f[k]) and not _merge_unreadable(k, tf[k]):
                         unkept.append(f"{lab_}: {tf[k]}")
                 filled[k] = f[k]
                 tf[k] = f[k]
-            elif f.get(k) and tf.get(k) and _merge_ws(f[k]) != _merge_ws(tf[k]) and not _bad(k, f[k]):
+            elif f.get(k) and tf.get(k) and _merge_ws(f[k]) != _merge_ws(tf[k]) and not _merge_unreadable(k, f[k]):
                 unkept.append(f"{lab_}: {f[k]}")  # v0.4.3 #6: never dropped silently; it goes to the note
         for k in ("emails", "social"):
             add = [x for x in f.get(k, []) if x not in tf.get(k, [])]
@@ -5359,6 +5384,15 @@ def _merge_ws(v):
     return re.sub(r"[\s,.]+", " ", str(v or "")).strip().lower()
 
 
+def _merge_unreadable(k, v):
+    """v0.4.5 #8: a value that fails a check (misread, garbled) is not copied into the note of the kept card."""
+    try:
+        g_ = garbled_errors({k: v, "confirmed_ok": {}})
+        return bool(g_.get("name" if k == "first_name" else k))
+    except Exception:
+        return False
+
+
 def merge_pick(tf, sf, k):
     """Which value a merge keeps for field k: 'src' (this card's), 'tgt' (the target's) or None (nothing to take).
     Round 8 (part-timer r2): the target's value wins unless it is empty, or it is flagged (validation / hint) and the other
@@ -5434,7 +5468,7 @@ def merge_preview(cid: CardId, request: Request, body: dict = Body(...)):
     _sq = lambda v: re.sub(r"\s+|(?<=\w),(?=\s)", "", str(v or "").lower())
     _ws = lambda v: " ".join(str(v or "").replace(" ,", ",").split()).lower()
     out = []
-    for k in ("first_name", "last_name", "title", "company", "website", "address", "department"):
+    for k in TEXT_FIELDS:
         pk = merge_pick(tf, f, k)
         if pk == "tgt" and tf.get(k) and _ws(tf.get(k)) == _ws(f.get(k)):
             continue  # round 13: only extra spaces / capitals differ
@@ -5452,6 +5486,10 @@ def merge_preview(cid: CardId, request: Request, body: dict = Body(...)):
             else:
                 to_note = bool(tf.get(k))
             row = {"why": why, "to_note": to_note and pk == "tgt"}
+        elif f.get(k) and _ws(tf.get(k)) != _ws(f.get(k)):
+            # a value that fails a check never moves over; without this row the page would say 'nothing is lost'
+            pk = "tgt" if tf.get(k) else "none"
+            row = {"why": "not_kept", "to_note": bool(tf.get(k)) and not _merge_unreadable(k, f[k])}
         else:
             continue
         out.append({"field": k, "target": tf.get(k) or "", "this": f.get(k) or "", "keep": pk} | row)
@@ -5526,9 +5564,23 @@ def _req_ids(c, f2, cs, metas, body):
 
 
 def _keep_ids(c, f2, cs, metas, body):
+    from . import exporting
+
     q = dupes(c | {"fields": f2}, cs, metas)["queue"]
     want = _req_ids(c, f2, cs, metas, body)
-    return [x["card_id"] for x in q if x["card_id"] in want and not x["strong"]]
+    ids = [x["card_id"] for x in q if x["card_id"] in want and not x["strong"]]
+    # earlier exported cards that keep this one out of the next file until somebody says who it is: they may be archived,
+    # so in no look-alike list, but the same answer is about them
+    ask = (exporting.prior_export(c | {"fields": f2}, metas) or {}).get("ask") or []
+    picked = isinstance(body.get("keep_apart"), list)
+    return ids + [i for i in ask if i not in ids and (not picked or i in want)]
+
+
+def _reason_covers(cid, f):
+    """An 'approve anyway' that Undo gave back stands when its reason was given for the same problems. No reason ever covers
+    a hard error."""
+    errs = validate(f)
+    return bool(errs) and not hard_errors(f) and set(errs.values()) <= set(_ov(meta(cid)).get("problems") or [])
 
 
 def _recheck_approved(cid, f, rv, why):
@@ -5865,8 +5917,22 @@ def _bulk(request, body):
         if c["status"] != "pending" and not body.get("confirm_redecide"):
             skipped.append({"id": i, "why": f"already {c['status']}"})
             continue
+        # confirm_redecide covers a whole selection, so it can't mean "also the person who asked not to be contacted" or "also
+        # the copy whose details are on another card". Those are approved one at a time, after a move back to pending.
+        merged_ = str((metas.get(i) or {}).get("dup_resolution") or "").startswith("merged_into:")
+        if st == "approved" and (merged_ or c["status"] == "rejected"):
+            skipped.append(
+                {
+                    "id": i,
+                    "need": "merged" if merged_ else "rejected",
+                    "why": "merged into another card as a duplicate (open it to change that)"
+                    if merged_
+                    else "was rejected (to approve it, open it and move it back to pending first)",
+                }
+            )
+            continue
         # v0.4.12 (review F3): the one-card rule
-        if st == "rejected" and c["status"] == "approved" and meta(i).get("exported"):
+        if st == "rejected" and exported_stays(c):
             skipped.append(
                 {
                     "id": i,
@@ -6036,8 +6102,9 @@ def archive(request: Request, body: dict = Body(...)):
     if not isinstance(b, str) or not b:
         # fuzz 2026-10: batch: {} was a 500
         return JSONResponse({"error": "Choose the batch to archive (batch: its name)."}, 422)
+    dry = body.get("dry_run") is True
     if b == "__all__":
-        if body.get("confirm") != "CLEAR":
+        if body.get("confirm") != "CLEAR" and not dry:
             return JSONResponse({"error": "Type CLEAR (capital letters) to confirm archiving everything."}, 422)
         ids = [c["id"] for c in store.all_(None)]
     elif b == "__none__":
@@ -6051,6 +6118,15 @@ def archive(request: Request, body: dict = Body(...)):
         ids = [r[0] for r in db().execute("SELECT card_id FROM card_meta WHERE batch=?", (b,))]
     with WRITE_LOCK, store.tx():  # audit 2026-10 P1: like every other card change (snapshot, write, seal as one step)
         ids = [i for i in ids if not meta(i).get("archived")]
+        if dry:  # for the question: an archived card can't be exported, so say what never was, before it happens
+            sent_, st_ = sent_ids(), {i: (store.get(i) or {}).get("status") for i in ids}
+            return {
+                "would_archive": len(ids),
+                "not_exported": sum(
+                    1 for i in ids if st_[i] == "approved" and i not in sent_ and not meta(i).get("exported")
+                ),
+                "pending": sum(1 for i in ids if st_[i] == "pending"),
+            }
         try:
             if ids:
                 snapshot(ids, user, f"Archive {len(ids)} {_s(len(ids), 'card')}")
@@ -6066,6 +6142,35 @@ def archive(request: Request, body: dict = Body(...)):
             + ", ".join(f"#{i}" for i in ids[:200]),
         )
     return {"archived": len(ids)}
+
+
+@router.post("/api/batches/unarchive")
+def unarchive(request: Request, body: dict = Body(...)):
+    """Bring one archived batch back into the queue and the exports, any time later (Undo reaches back two hours only)."""
+    user = request.state.user
+    b = body.get("batch")
+    if user["role"] != "admin":
+        return JSONResponse({"error": "Only an admin can bring back an archived batch."}, 403)
+    if not isinstance(b, str) or not b:
+        return JSONResponse({"error": "Choose the batch to bring back (batch: its name)."}, 422)
+    with WRITE_LOCK, store.tx():
+        ids = [
+            r[0]
+            for r in db().execute(
+                "SELECT m.card_id FROM card_meta m JOIN cards c ON c.id=m.card_id WHERE m.archived=1 AND COALESCE(m.batch,'__none__')=? ORDER BY 1",
+                (b,),
+            )
+        ]
+        if not ids:
+            return JSONResponse({"error": "That batch has no archived cards."}, 404)
+        try:
+            snapshot(ids, user, f"Bring back {len(ids)} {_s(len(ids), 'card')}")
+            for i in ids:
+                set_meta(i, archived=0)
+                log(i, user["initials"], "unarchived", detail={"batch": b})
+        finally:
+            _seal()
+    return {"brought_back": len(ids)}
 
 
 # ---------------------------------------------------------------- undo
@@ -6116,6 +6221,22 @@ def _admin_undo_batch(user):
     return bs if len(bs) == 1 else {None}
 
 
+def _undo_since(user):
+    """The oldest action Undo still reaches. v0.4.9 #10: nothing from before this sign-in (a fresh sign-in shows no stale
+    "Undo Edit #…")."""
+    return max(time.time() - UNDO_WINDOW, float(user.get("_signed_in") or 0) - 1)
+
+
+def _undo_archiving(a):
+    """Did action `a` only put cards away (archive) or bring them back?"""
+    try:
+        snap = json.loads(a["snapshot"])
+    except Exception:
+        return False
+    flag = lambda x: bool(((x or {}).get("meta") or {}).get("archived"))
+    return bool(snap) and all("after" in s_ and flag(s_) != flag(s_["after"]) for s_ in snap)
+
+
 def _undo_pick(user, batch, aid=None, peek=False):
     """v0.4.5 #6 (skeptic L1: Undo reached back hours into other batches): the newest open action of this person from the
     last UNDO_WINDOW, and, when a batch is given, only one whose cards are all in that batch. Exported-since ones are closed.
@@ -6128,14 +6249,14 @@ def _undo_pick(user, batch, aid=None, peek=False):
         + (" AND id=?" if aid is not None else "")
         + " ORDER BY id DESC LIMIT 50"
     )
-    # v0.4.9 #10: nothing from before this sign-in (a fresh sign-in shows no stale "Undo Edit #…")
-    args = (user["id"], max(time.time() - UNDO_WINDOW, float(user.get("_signed_in") or 0) - 1)) + (
-        (aid,) if aid is not None else ()
-    )
-    for r in db().execute(q, args).fetchall():
+    args = (user["id"], _undo_since(user)) + ((aid,) if aid is not None else ())
+    for n, r in enumerate(db().execute(q, args).fetchall()):
         if allow is not None:
             bs = _undo_batches(r)
-            if not (bs and bs <= allow):
+            # "Archive all test data" spans batches, so there is no one batch to open for it: as an admin's newest action (or
+            # named by its number) it is offered everywhere: its dialog promises Undo. Any other action stays in its batch.
+            all_away = n == 0 and len(bs) > 1 and not scoped(user) and _undo_archiving(r)
+            if not (bs and bs <= allow) and not all_away:
                 continue
         if _undo_exported(r):
             if peek:
@@ -6232,7 +6353,10 @@ def undo(request: Request, body: dict = Body(default={})):
         "id" not in body
         and batch_
         and db()
-        .execute("SELECT 1 FROM actions WHERE user_id=? AND undone IS NULL AND refused IS NULL", (user["id"],))
+        .execute(
+            "SELECT 1 FROM actions WHERE user_id=? AND undone IS NULL AND refused IS NULL AND ts>=?",
+            (user["id"], _undo_since(user)),
+        )
         .fetchone()
         and not _undo_pick(user, batch_)
         and not _undo_pick(user, None)
@@ -6258,6 +6382,19 @@ def undo(request: Request, body: dict = Body(default={})):
     else:
         a = _undo_pick(user, batch_)
     if not a:
+        old_ = db().execute(
+            "SELECT * FROM actions WHERE user_id=? AND undone IS NULL AND refused IS NULL AND ts<? ORDER BY id DESC LIMIT 50",
+            (user["id"], _undo_since(user)),
+        )
+        if "id" not in body and batch_ and any(_undo_batches(r) == {batch_} for r in old_.fetchall()):
+            # there is one, here, but out of reach: "in another batch" sent people looking for it elsewhere
+            return JSONResponse(
+                {
+                    "error": f"Too old to undo: Undo works for {_undo_span()}, and only since you signed in. Open the card to change it.",
+                    "need": "too_old",
+                },
+                409,
+            )
         return JSONResponse({"error": f"Nothing to undo in this batch from the last {_undo_span()}."}, 404)
     if time.time() - a["ts"] > 24 * 3600:
         return JSONResponse({"error": "That action is more than a day old and can't be undone here."}, 409)
@@ -6267,12 +6404,13 @@ def undo(request: Request, body: dict = Body(default={})):
     CARD_COLS = ("status", "raw_text", "reviewer", "note", "decided")
     conflicts = {}
     restored = {}
+    later = {}  # {card id: who approved it after the action}
     # v0.4.3 #1 (skeptic M1): a card exported AFTER this action is in an MC Trade file already; undoing it here would make
     # the app disagree with that file silently. Refused: change it by hand (a later edit marks it for re-export).
     xp = _undo_exported(a)
     if xp:
         return _undo_refused(a, xp)
-    with WRITE_LOCK:
+    with WRITE_LOCK, store.tx():  # the restore and the check of the restored approvals are one step
         # v0.4.12 (review F5): again under the lock: an export that marked the cards while Undo waited counts
         xp = _undo_exported(a)
         if xp:
@@ -6342,32 +6480,58 @@ def undo(request: Request, body: dict = Body(default={})):
                     ),
                 )
                 restored[cid_] = done_
+                if (
+                    set(done_) & set(LABEL)
+                    and n_c.get("status") == "approved"
+                    and n_c.get("decided") != a_c.get("decided")
+                ):
+                    later[cid_] = n_c.get("reviewer") or "someone"
                 if conf_:
                     conflicts[cid_] = conf_
             c.execute("UPDATE actions SET undone=? WHERE id=?", (time.time(), a["id"]))
-    moved = [
-        s["card"]["id"]
-        for s in snap
-        if s["card"]["status"] == "approved"
-        and (store.get(s["card"]["id"]) or {}).get("status") == "approved"
-        and _recheck_approved(
-            s["card"]["id"],
-            store.get(s["card"]["id"])["fields"],
-            user["initials"],
-            "undo restored an approval that no longer passes the checks",
-        )
-    ]
+        moved = [
+            s["card"]["id"]
+            for s in snap
+            if s["card"]["status"] == "approved"
+            and restored.get(s["card"]["id"])  # an undone archive gave nothing back that needs a new check
+            and (store.get(s["card"]["id"]) or {}).get("status") == "approved"
+            and not _reason_covers(s["card"]["id"], store.get(s["card"]["id"])["fields"])
+            and _recheck_approved(
+                s["card"]["id"],
+                store.get(s["card"]["id"])["fields"],
+                user["initials"],
+                "undo restored an approval that no longer passes the checks",
+            )
+        ]
+        # approved after the action, with the values Undo has just taken away: nobody approved the card as it is now
+        later = {i: by for i, by in later.items() if store.get(i)["status"] == "approved"}
+        for i, by in later.items():
+            store.update(i, status="pending", reviewer=user["initials"], note=store.get(i).get("note"))
+            set_meta(i, override=None)
+            why_ = {"why": f"Undo changed it after {by} approved it", "problems": ["check it again"]}
+            log(i, user["initials"], "back_to_pending", "approved", "pending", why_)
     out = {
         "undone": a["label"],
         "cards": [s["card"]["id"] for s in snap],
-        "moved_to_pending": moved,
+        "moved_to_pending": moved + list(later),
         "restored": restored,
     }
+    notes = []
     if conflicts:
         out["kept_later_changes"] = conflicts
-        out["notice"] = "Some values were changed after that action, so they were kept: " + "; ".join(
-            f"#{i}: {', '.join(v)}" for i, v in conflicts.items()
+        notes.append(
+            "Some values were changed after that action, so they were kept: "
+            + "; ".join(f"#{i}: {', '.join(v)}" for i, v in conflicts.items())
+            + ("." if moved or later else "")
         )
+    if moved:  # the page shows the notice: without it "Undone" sounded as if the card was approved again
+        notes.append(
+            f"{', '.join('#' + str(i) for i in moved)} no longer {'passes' if len(moved) == 1 else 'pass'} the checks and went back to pending: open and approve again."
+        )
+    for i, by in later.items():
+        notes.append(f"#{i} was approved by {by} after that action, so it went back to pending: please check it again.")
+    if notes:
+        out["notice"] = " ".join(notes)
     return out
 
 

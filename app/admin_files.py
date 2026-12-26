@@ -490,6 +490,7 @@ def export_dryrun(request: Request, status: str = "approved_new", batch: str = "
         "",
         include_changed=_inc(request),
         waiting=_wids(batch) if batch else None,
+        vis=U.visible_ids(user),  # like the export itself: a reviewer's report names no card of another batch
         viewer=user,
     )
     body, comp, summ = res[0], res[3], res[4]

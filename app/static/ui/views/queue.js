@@ -92,6 +92,33 @@ $("#fDup").onchange = e => {
   pushQueueState();
   renderQueue();
 };
+// archiving can be taken back at any time, one batch at a time (Undo reaches back two hours only)
+async function archivedList() {
+  const el = $("#archBack");
+  if (!Q.arch || !S.ME || S.ME.role !== "admin") {
+    el.hidden = true;
+    return;
+  }
+  try {
+    const bs = await call("/api/batches?archived=1");
+    el.hidden = !Q.arch;
+    el.innerHTML = bs.length
+      ? `<b>Archived batches</b><ul class="small">${bs.map(b => `<li>${esc(b.batch === "__none__" ? "(no batch)" : b.batch_label || b.batch)} · ${plural(b.n, "card")} <button type="button" class="btn small" data-back="${esc(b.batch)}">Bring back</button></li>`).join("")}</ul>`
+      : "No archived batches.";
+  } catch (e) {
+    el.hidden = false;
+    el.textContent = "Couldn't list the archived batches: " + e.message;
+  }
+}
+$("#archBack").onclick = async e => {
+  const btn = e.target.closest("[data-back]");
+  if (!btn) return;
+  await busy(btn, "Bringing back…", async () => {
+    const x = await post("/api/batches/unarchive", {batch: btn.dataset.back});
+    toast(`${plural(x.brought_back, "card")} brought back to the queue and exports.`, 4500, true);
+    await loadQueue();
+  });
+};
 $("#fArch").onchange = e => {
   Q.arch = e.target.checked;
   Q.sel.clear();
@@ -262,6 +289,7 @@ async function loadQueue(force) {
     $("#fBatch").disabled = false;
     renderQueue();
     refreshCounts();
+    archivedList();
     // round 20 (coordinator r19): the list once showed Pending (0) / All (0) for a batch that has cards, until a reload.
     // If the batch list says it has cards but none came back, load it once more.
     const bn = (batches.find(b => b.batch === want) || {}).n || 0;
@@ -758,13 +786,32 @@ async function bulk_(status, btn, ids) {
 }
 $("#bulkApprove").onclick = e => bulk("approved", e.currentTarget);
 $("#bulkReject").onclick = e => bulk("rejected", e.currentTarget);
+// what an archive would hide from the exports, from the server; false = it could not be asked (nothing is archived then)
+async function archiveWarn(body) {
+  let d;
+  try {
+    d = await post("/api/batches/archive", {...body, dry_run: true});
+  } catch (e) {
+    toast("Not archived: " + e.message, 6000);
+    return false;
+  }
+  const w = [
+    d.not_exported && `${plural(d.not_exported, "approved card")} not exported yet`,
+    d.pending && `${plural(d.pending, "card")} still pending`,
+  ].filter(Boolean);
+  return w.length
+    ? `<p class="alert bad"><b>${w.join(", ")}.</b> Archived cards can't be exported until you bring them back.</p>`
+    : "";
+}
 $("#archiveBatch").onclick = async e => {
   const btn = e.currentTarget;
   const opt = $("#fBatch").selectedOptions[0];
   if (!Q.batch) return;
+  const warn = await archiveWarn({batch: Q.batch});
+  if (warn === false) return;
   const r = await ask({
     title: "Archive this batch?",
-    html: `<p><b>${esc(opt.textContent)}</b> will be hidden from the queue and exports. Nothing is deleted. Tick “Show archived” to see it.</p>`,
+    html: `<p><b>${esc(opt.textContent)}</b> will be hidden from the queue and exports. Nothing is deleted. Tick “Show archived” to see it or bring it back.</p>${warn}`,
     buttons: [
       {label: "Archive batch", cls: "primary", value: 1, primary: true},
       {label: "Cancel", value: null},
@@ -781,9 +828,11 @@ $("#archiveBatch").onclick = async e => {
 };
 $("#archiveAll").onclick = async e => {
   const btn = e.currentTarget;
+  const warn = await archiveWarn({batch: "__all__"});
+  if (warn === false) return;
   const r = await ask({
     title: "Archive all test data?",
-    html: "<p>Hides every card in the queue from the queue and exports. Nothing is deleted. Undo brings them back.</p>",
+    html: `<p>Hides every card in the queue from the queue and exports. Nothing is deleted. Undo brings them back; later, tick “Show archived” in the Review queue.</p>${warn}`,
     input: {label: "Type CLEAR to confirm", required: "Type CLEAR to confirm."},
     buttons: [
       {label: "Archive everything", cls: "danger", value: 1, needInput: true, primary: true},

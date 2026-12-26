@@ -64,7 +64,8 @@ def _open(page, cid):
 
 
 def test_different_then_approve_warns_exported_once(new_page, server):
-    """v0.4.9 #5: 'Exported before' only when THIS person was exported. Marked Different from the exported card: no dialog."""
+    """The same name with the same address was exported: Different closes the look-alike question, and Approve still says, in
+    ONE short dialog, that the next file leaves this person out (MC Trade would hold them twice)."""
     page = signed_in_admin(new_page)
     a = _scan_one(page, server, "s2_04_footer-row_light.jpg", "E2E v045 first")
     b = _scan_one(page, server, "s2_02_right_light.jpg", "E2E v045 second")
@@ -72,27 +73,22 @@ def test_different_then_approve_warns_exported_once(new_page, server):
     _set(server, b, fields=dict(CLEAN, title="Founder"))
     _open(page, b)
     expect(page.locator("#first_name")).not_to_have_value("")
-    diff = page.locator("#dDiff").count() and page.locator("#dDiff").is_visible()
-    if diff:
-        page.locator("#dDiff").click()
-        page.wait_for_timeout(800)
-        dl = page.locator("#dlg[open]")
-        if dl.count():
-            dl.get_by_role("button").filter(has_text="Different").first.click()
-            page.wait_for_timeout(800)
+    expect(page.locator("#rExported")).to_contain_text("This person will be left out of the next file.")
+    page.locator("#dDiff").click()
+    expect(page.locator("#toast")).to_contain_text("Marked different.")
+    expect(page.locator("#rExported")).to_contain_text("This person will be left out of the next file.")
     page.locator("#bApprove").click()
-    if not diff:  # the same person, exported before: ONE short dialog, Cancel is the default
-        dlg = page.locator("#dlg[open]")
-        expect(dlg.locator("h2")).to_have_text("Exported before")
-        expect(dlg).to_contain_text("This person will be left out of the next file.")
-        assert dlg.inner_text().count("Exported before") == 1
-        page.keyboard.press("Enter")
-        page.wait_for_timeout(800)
-        assert card_json(page, b)["status"] == "pending"
-        page.locator("#bApprove").click()
-        page.locator("#dlg[open]").get_by_role("button", name="Approve anyway").click()
+    dlg = page.locator("#dlg[open]")
+    expect(dlg.locator("h2")).to_have_text("Exported before")
+    expect(dlg).to_contain_text("This person will be left out of the next file.")
+    assert dlg.inner_text().count("Exported before") == 1
+    page.keyboard.press("Enter")  # Cancel is the default
+    page.wait_for_timeout(800)
+    assert card_json(page, b)["status"] == "pending"
+    page.locator("#bApprove").click()
+    page.locator("#dlg[open]").get_by_role("button", name="Approve anyway").click()
     page.wait_for_timeout(1500)
-    expect(page.locator("#dlg[open]")).to_have_count(0)  # no dialog (Different), or ONE dialog only
+    expect(page.locator("#dlg[open]")).to_have_count(0)  # ONE dialog only
     for _ in range(20):
         if card_json(page, b)["status"] == "approved":
             break

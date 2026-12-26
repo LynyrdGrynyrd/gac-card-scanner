@@ -261,6 +261,7 @@ def export_check(request: Request, status: str = "approved_new", batch: str = ""
         "count": len(sel),
         "rows": rows_,
         "held": len(held_),
+        "decide": (sc_ or {}).get("decide_ids") or [],  # so the page can link the cards it says are 'to decide'
         "sent_before": sent_before,
         "ready": (sc_ or {}).get("ready"),
         "why": why_,
@@ -420,7 +421,7 @@ def _file_people(path):
 
 def import_index():
     """v0.4.9 #2: THE 'Sent to MC Trade' record. Only MC Trade import files (IMPORT-ME, xlsx) count; a contacts list (CSV)
-    never does. -> (people {key: export}, cards {card id: export}); export = {id, file, ts, user, batch, ids, keys}.
+    never does. -> (people {key: [exports]}, cards {card id: export}); export = {id, file, ts, user, batch, ids, keys}.
     Exports made before v0.4.8 are read from their stored file (or, when the copy is gone, from the cards they listed)."""
     sig = tuple(U.db().execute("SELECT COUNT(*), MAX(id) FROM exports WHERE kind='xlsx'").fetchone())
     if _IDX_CACHE["sig"] == sig and _IDX_CACHE["val"] is not None:
@@ -476,7 +477,7 @@ def import_index():
         ex["ids"] = set(ids)
         ex["keys"] = keys
         for k in keys:
-            people.setdefault(k, ex)
+            people.setdefault(k, []).append(ex)  # every one: colleagues on one mailbox go out in different exports
         for i in ids:
             cards[i] = ex  # the LATEST import file a card was in
     _IDX_CACHE.update(sig=sig, val=(people, cards))
@@ -488,49 +489,140 @@ def sent_ids():
     return set(import_index()[1])
 
 
-def sent_record(c, metas, idx=None):
-    """v0.4.9 #2/#5: the earlier MC Trade import file this card or this PERSON was in, or None.
-    -> (export, own): own = this very card was in it. A look-alike the reviewer marked 'Different person' doesn't count."""
-    people, cards = idx if idx is not None else import_index()
-    if c["id"] in cards:
-        return cards[c["id"]], True
-    kept = U._kept(metas.get(c["id"]) or {})
-    now = card_keys(c)
+def _prior_kind(c, o, metas, shared):
+    """What an earlier exported card `o` with the same key says about card `c` (a key is an email, or name + company; a
+    mailbox like info@ belongs to a whole office, so an equal key is not yet the same person):
+    'same'   surely one person: the same photo, or the same name with a shared address (or phone, see mctrade_export.identical).
+    'likely' the same name at the same company, nothing else shared.
+    'ask'    the same address under another (or no) name: a misread name, or somebody else. A person must say.
+    'other'  only an office mailbox is shared and the names have nothing in common: another person."""
+    from . import mctrade_export as mx
+
+    h, f, g = (metas.get(c["id"]) or {}).get("sha256"), c["fields"], o["fields"]
+    if (h and h == (metas.get(o["id"]) or {}).get("sha256")) or mx.identical(f, g):
+        return "same"
+    na, nb = U._nm(f), U._nm(g)
+    if not na or not nb:
+        return "ask"
+    own = any(e.split("@")[0] not in mx.ROLE for e in shared)
+    ratio = mctrade_sync._name_ratio(na, nb)
+    if shared and (na == nb or (own and ratio > 0.85)):  # 0.85: mctrade_sync.match's own 'similar name'
+        return "same"
+    if na == nb:
+        return "likely"
+    if own or ratio > 0.6 or set(na.split()) & set(nb.split()) or not (" " in na and " " in nb):
+        return "ask"
+    return "other"
+
+
+def prior_export(c, metas, idx=None, seen=None):
+    """THE rule for "is this card, or this person, in MC Trade already?" (held_cards, sent_record and the review page).
+    None = no. Else {ex, own, kind, held, kept, cards, ask, email}: `ex` the earlier import file; own = this very card was in
+    it; kind, see _prior_kind (own cards: 'same'); cards = the earlier cards it is about; ask = the earlier cards an answer
+    'Different person' would still release it from; email = tied by an address.
+    held = it stays out of the next file. 'Different person' (kept) answers 'likely' and 'ask', never 'same': for a look-alike
+    in another batch that button is what lets a card be approved, so it can't also mean 'add this person a second time'.
+    seen = a dict shared by the calls of one request, so each earlier card is read once."""
+    people, sent = idx if idx is not None else import_index()
+    if c["id"] in sent:
+        no_ = {"kept": False, "cards": [], "ask": [], "email": False}
+        return {"ex": sent[c["id"]], "own": True, "kind": "same", "held": True} | no_
+    seen = {} if seen is None else seen
+
+    def card_(i):
+        if i not in seen:
+            o = store.get(i)
+            seen[i] = o and (o, card_keys(o))
+        return seen[i]
+
+    mine, m = card_keys(c), metas.get(c["id"]) or {}
+    apart = lambda i: i in U._kept(m) or c["id"] in U._kept(metas.get(i) or {})
+    hits = []
     # knot 5: once a record's stored file has expired, a name with 'ł' or 'ß' is only left in the form older versions stored
-    for k in sorted(now) + sorted(_old_name_keys(c) - now):
-        ex = people.get(k)
-        if not ex or (k not in now and ex["full"]):
-            continue
-        same = {i for i in ex["ids"] if i != c["id"]}
-        if same and same <= (kept | {i for i in same if c["id"] in U._kept(metas.get(i) or {})}):
-            continue
-        return ex, False
-    return None, False
+    old_ = _old_name_keys(c) - mine
+    for k in sorted(mine) + sorted(old_):
+        for ex in people.get(k) or []:
+            if k in old_ and ex["full"]:
+                continue
+            ids = sorted(i for i in ex["ids"] if i != c["id"])
+            # the cards the key came from, not the whole export
+            have = [i for i in ids if card_(i) and k in (_old_name_keys(card_(i)[0]) if k in old_ else card_(i)[1])]
+            for i in have:
+                o, ks = card_(i)
+                kind = _prior_kind(c, o, metas, {x[2:] for x in mine & ks if x.startswith("e:")})
+                hits.append((kind, apart(i), ex, [i], k.startswith("e:")))
+            if not have:
+                # the card that gave the key was changed since, so its name can't be compared: held as it always was
+                ek = ("edited since", ex["id"])
+                if ek not in seen:
+                    q = "SELECT card_id FROM card_history WHERE action IN ('edited','merged_from') AND ts>=?"
+                    seen[ek] = {r[0] for r in U.db().execute(q, (ex["ts"],))}
+                ids = [i for i in ids if i in seen[ek]] or ids
+                hits.append(("likely", bool(ids) and all(map(apart, ids)), ex, ids, k.startswith("e:")))
+    if not hits:
+        return None
+    order = ("same", "likely", "ask", "other")
+    held = lambda h_: h_[0] == "same" or (h_[0] != "other" and not h_[1])
+    hits.sort(key=lambda h_: (not held(h_), order.index(h_[0]), h_[2]["id"]))
+    kind, kept, ex, _ids, mail = hits[0]
+    of = lambda ok: sorted({i for h_ in hits if ok(h_) for i in h_[3]})
+    return {
+        "ex": ex,
+        "own": False,
+        "kind": kind,
+        "held": held(hits[0]),
+        "kept": kept,
+        "cards": of(lambda h_: h_[0] == kind and held(h_) == held(hits[0])),
+        "ask": of(lambda h_: h_[0] != "same" and held(h_)),
+        "email": mail,
+    }
 
 
-def held_cards(sel, metas, idx=None):
+def sent_record(c, metas, idx=None):
+    """v0.4.9 #2/#5: the earlier MC Trade import file that keeps this card out of the next one, or None.
+    -> (export, own): own = this very card was in it."""
+    p = prior_export(c, metas, idx)
+    return (p["ex"], p["own"]) if p and p["held"] else (None, False)
+
+
+def _priors(sel, metas, idx=None):
+    """{card id: prior_export()} of the cards that have one. An update of an existing profile is not a new row."""
+    idx = idx if idx is not None else import_index()
+    seen, out = {}, {}
+    for c in sel:
+        if (metas.get(c["id"]) or {}).get("crm_action") == "update_existing":
+            continue
+        p = prior_export(c, metas, idx, seen)
+        if p:
+            out[c["id"]] = p
+    return out
+
+
+def held_cards(sel, metas, idx=None, priors=None):
     """v0.4.8 #1/#2: cards that would be a second 'create new' in MC Trade, so they are not in the import file:
     'changed' = THIS card was in an import file and was edited since; 'repeat' = this card or this person is already in an
     earlier import file. -> (changed [(card, export)], repeat [(card, export)], csv_only {card id}).
     v0.4.9 #2: only import files count; a card sent only in a contacts list (CSV) is csv_only, never 'edited after export'."""
-    idx = idx if idx is not None else import_index()
+    priors = priors if priors is not None else _priors(sel, metas, idx)
     chg, rep, csv_only = [], [], set()
     for c in sel:
-        m = metas.get(c["id"]) or {}
-        if m.get("crm_action") == "update_existing":
-            continue  # an update of an existing profile is not a new row
-        ex, own = sent_record(c, metas, idx)
-        if ex:
-            (chg if own and m.get("reexport") else rep).append((c, ex))
-        elif m.get("exported"):
+        m, p = metas.get(c["id"]) or {}, priors.get(c["id"])
+        if p and p["held"]:
+            (chg if p["own"] and m.get("reexport") else rep).append((c, p["ex"]))
+        elif m.get("exported") and m.get("crm_action") != "update_existing":
             csv_only.add(c["id"])
     return chg, rep, csv_only
 
 
+def _day(ex):
+    """'Oct 28', or '' when the date is unknown."""
+    t = datetime.datetime.fromtimestamp(ex["ts"]) if ex and ex.get("ts") else None
+    return f"{t:%b} {t.day}" if t else ""  # no "%-d": it is glibc-only and raises on Windows
+
+
 def when_where(ex, user=None):
     """v0.4.9 #4: 'in an earlier export (Oct 28)'; the file name only for the viewer's OWN export."""
-    t = datetime.datetime.fromtimestamp(ex["ts"]) if ex and ex.get("ts") else None
-    d = f"{t:%b} {t.day}" if t else ""  # no "%-d": it is glibc-only and raises on Windows
+    d = _day(ex)
     own = bool(user and ex and (ex.get("user") or "") == (user.get("username") if isinstance(user, dict) else user))
     if own and ex.get("file"):
         return f"in {ex['file']} ({d})"
@@ -552,6 +644,9 @@ def build_export(
     vis=None,
     viewer=None,
 ):
+    """include_changed: an admin's choice to put cards exported before in anyway: True (all of them) or a set of card ids.
+    A card that waits for an answer ('to decide') is not one of them: 'Different' on the card is that answer."""
+
     def flag(c):
         m = metas.get(c["id"]) or {}
         ov = U._ov(m)
@@ -663,9 +758,24 @@ def build_export(
             return f"{m_[0]['name']} ({m_[0]['organization']})" if m_ else None
 
         # v0.4.8 #1/#2: cards already sent to MC Trade (edited since, or unchanged / the same person again) are not new rows
-        _chgp, _repp, _csv_only = held_cards(sel, metas)
-        _held_all = [(c, ex, "changed") for c, ex in _chgp] + [(c, ex, "repeat") for c, ex in _repp]
-        _held = [] if include_changed else _held_all
+        _prior = _priors(sel, metas)
+        _chgp, _repp, _csv_only = held_cards(sel, metas, priors=_prior)
+        _held_all = [(c, ex, "changed") for c, ex in _chgp] + [
+            (c, ex, "ask" if _prior[c["id"]]["kind"] == "ask" else "repeat") for c, ex in _repp
+        ]
+        _put_in = lambda i: include_changed is True or i in (include_changed or ())
+
+        def _tied(i, p):
+            # by card number only: another card's name in a file would outlive a delete on request of that card
+            d_ = _day(p["ex"])
+            return (
+                f"same {'email' if p['email'] else 'name and company'} as {_oth_list(i, p['cards'])}, exported"
+                f" {d_ or 'before'}"
+            )
+
+        # the same address under another name: neither 'already exported' nor new until somebody says who it is
+        _ask = [c for c, _x, k in _held_all if k == "ask"]
+        _held = [x for x in _held_all if x[2] != "ask" and not _put_in(x[0]["id"])]
         _chg = [c for c, _x, k in _held if k == "changed"]
         _rep = [c for c, _x, k in _held if k == "repeat"]
         _chg_ids = {c["id"] for c in _chg}
@@ -674,7 +784,7 @@ def build_export(
         # v0.4.9 #4: an earlier export is named by its date; the file name only when it is the viewer's own export
         _chg_files = {c["id"]: when_where(_x, viewer) for c, _x, _k in _held}
         res = mx.build(
-            [c for c in sel if c["id"] not in _held_ids],
+            [c for c in sel if c["id"] not in _held_ids | {x["id"] for x in _ask}],
             aff,
             style,
             U.hard_errors,
@@ -690,6 +800,13 @@ def build_export(
             w_ = CHANGED_WHY if k == "changed" else REPEAT_WHY
             res["left"].append((c, w_))
             res["decisions"][c["id"]] = (mx.LEFT, w_)
+        for c in _ask:
+            w_ = (
+                f"NEEDS REVIEW: {_tied(c['id'], _prior[c['id']])}, but under another name. "
+                "If this is somebody else, open the card and press Different. If it is the same person, reject this card"
+            )
+            res["left"].append((c, w_))
+            res["decisions"][c["id"]] = (mx.REVIEW, w_)
         hdr, source, rows, left, upd = res["headers"], res["source"], res["rows"], res["left"], res["updates"]
 
         def _xlsx(title, table):
@@ -794,9 +911,15 @@ def build_export(
                 _warn.setdefault(i, []).append("may already be in MC Trade")
         for i in xb_ids:
             _warn.setdefault(i, []).append("may match someone approved in another batch")
-        if include_changed:
-            for c_, _x, _k in _held_all:
+        for c_, _x, _k in _held_all:
+            if _k != "ask" and _put_in(c_["id"]):  # "Include all anyway" leaves the cards to decide out
                 _warn.setdefault(c_["id"], []).append("already exported: may be added twice")
+        # a person who shares an address with somebody exported earlier goes in as new, but never without a word:
+        # an import can't be undone
+        _going = _imp_ids | {x for ids_ in (res.get("merged") or {}).values() for x in ids_}
+        for i, p_ in sorted(_prior.items()):
+            if i in _going and not p_["held"]:
+                _warn.setdefault(i, []).append(_tied(i, p_) + (", marked different" if p_["kept"] else ""))
         _in_rows = {c_["id"] for c_, _ in rows}
         for i in sorted(_csv_only & _in_rows):
             _warn.setdefault(i, []).append(CSV_ONLY[0].lower() + CSV_ONLY[1:].rstrip("."))
@@ -1278,7 +1401,15 @@ def export_versions(sel):
     cv = hashlib.sha256(
         ",".join(f"{c['id']}:{U.card_version(c)}:{mv(c['id'])}" for c in sorted(sel, key=lambda c: c["id"])).encode()
     ).hexdigest()[:12]
-    return {"template": U.template_version(), "contacts": U.contacts_version(), "cards": cv}
+    # the admin settings that shape a row (group code, phone style) or decide its file (updates on or off): changed after the
+    # sign-off, the file would not be the one somebody looked at
+    st = json.dumps([auth.get_setting(k) for k in ("mctrade_affcode", "phone_format", "mctrade_updates_enabled")])
+    return {
+        "template": U.template_version(),
+        "contacts": U.contacts_version(),
+        "cards": cv,
+        "settings": hashlib.sha256(st.encode()).hexdigest()[:12],
+    }
 
 
 SUSPECT_WEB = re.compile(
@@ -1424,7 +1555,7 @@ _RCL = threading.Lock()
 
 def counts_for(sel, metas, status, include_changed=False, waiting=None):
     """v0.4.9 #1: THE count source (batch list, Export page, Save dialog, README, SUMMARY, dry run): summary_counts,
-    cached per exact card set + template + contacts + earlier import files + cards waiting for an admin."""
+    cached per exact card set + template + contacts + export settings + earlier import files + cards waiting for an admin."""
     v = export_versions(sel)
     sig = _IDX_CACHE["sig"] or tuple(
         U.db().execute("SELECT COUNT(*), MAX(id) FROM exports WHERE kind='xlsx'").fetchone()
@@ -1441,9 +1572,10 @@ def counts_for(sel, metas, status, include_changed=False, waiting=None):
         v["cards"],
         v["template"],
         v["contacts"],
+        v["settings"],
         tuple(sig),
         tuple(waiting or []),
-        bool(include_changed),
+        include_changed if isinstance(include_changed, bool) else tuple(sorted(include_changed)),
         len(sel),
         mh,
         hmax,
@@ -1478,8 +1610,14 @@ def why_line(sc, count):
 
 
 def _inc(request):
-    """v0.4.7 #2: an admin may put cards exported before back in the import file as new (the dialog's option)."""
-    return request.query_params.get("include_changed") == "1" and (request.state.user or {}).get("role") == "admin"
+    """v0.4.7 #2: an admin may put cards exported before back in the import file as new (the dialog's option): all of them
+    (include_changed=1, -> True) or only the ones ticked (include_ids=3,4, -> a set), so sending one again doesn't send the rest."""
+    if (request.state.user or {}).get("role") != "admin":
+        return False
+    if request.query_params.get("include_changed") == "1":
+        return True
+    ids = str(request.query_params.get("include_ids") or "").split(",")
+    return frozenset(int(x) for x in ids if re.fullmatch(r"[0-9]{1,10}", x)) or False
 
 
 MT = {
@@ -1524,7 +1662,7 @@ def do_export(kind: str, request: Request, status: str = "approved_new", batch: 
         return JSONResponse({"error": "No cards to export."}, 404)
     user = request.state.user
     if not preview:
-        seen_ = {k: request.query_params.get("seen_" + k) for k in ("template", "contacts", "cards")}
+        seen_ = {k: request.query_params.get("seen_" + k) for k in _DRIFT_WORDS}
         # round 17 (manager r16 L-1): refused rows name the cards
         _cl = ": cards " + ", ".join(f"#{c['id']}" for c in sel[:500])
         # round 17 (manager r16 M-1, skeptic L1): the sign-off versions are REQUIRED for a real export
@@ -1655,6 +1793,7 @@ _DRIFT_WORDS = {
     "template": "the MC Trade template",
     "contacts": "the MC Trade contacts file",
     "cards": "the cards (edited, approved or rejected)",
+    "settings": "the export settings (Admin → Settings)",
 }
 
 

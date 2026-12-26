@@ -80,9 +80,8 @@ def _hard_delete(cid, user):
     removed_exports = 0
     removed_merged = 0
     export_files = []
-    x0 = U.db()
-    x0.execute("PRAGMA secure_delete=ON")  # overwrite freed pages so the text can't be recovered from the file
-    with x0 as x:
+    with store.tx() as x:  # tx(): the helpers used for the cards it was merged into write in this transaction too
+        x.execute("PRAGMA secure_delete=ON")  # overwrite freed pages so the text can't be recovered from the file
         x.execute("DELETE FROM cards WHERE id=?", (cid,))
         x.execute("DELETE FROM card_meta WHERE card_id=?", (cid,))
         # Audit rows are KEPT for accountability (who scanned/edited/approved/exported it and when); only the personal
@@ -92,6 +91,7 @@ def _hard_delete(cid, user):
                 "UPDATE card_history SET detail=? WHERE id=?", (json.dumps(_redact(h["action"], h["detail"])), h["id"])
             )
         targets = {}  # card that received this card's details -> (merge time, values copied)
+        before, left = {}, {}  # those cards as they were; what each merge still leaves in them
         for h in x.execute(
             "SELECT id, card_id, ts, action, detail FROM card_history WHERE action IN ('merged_from','back_added')"
         ).fetchall():
@@ -101,7 +101,11 @@ def _hard_delete(cid, user):
                 continue
             if isinstance(dd, dict) and h["action"] == "merged_from" and dd.get("card") == cid and dd.get("added"):
                 # the contact details the merge copied over
-                removed_merged += _unmerge(x, h["card_id"], dd["added"], cid, dd.get("replaced") or {})
+                tid = h["card_id"]
+                before.setdefault(tid, store.get(tid))
+                if tid not in left:
+                    left[tid] = _merge_left(x, tid, cid)
+                removed_merged += _unmerge(x, tid, left[tid][h["id"]], cid, dd.get("replaced") or {})
                 pv = targets.get(h["card_id"])
                 targets[h["card_id"]] = (
                     min(h["ts"], pv[0]) if pv else h["ts"],
@@ -120,7 +124,8 @@ def _hard_delete(cid, user):
         while frontier:
             b_ = frontier.pop()
             for h in x.execute(
-                "SELECT card_id, ts, detail FROM card_history WHERE action='merged_from' AND ts>=?", (targets[b_][0],)
+                "SELECT id, card_id, ts, detail FROM card_history WHERE action='merged_from' AND ts>=?",
+                (targets[b_][0],),
             ).fetchall():
                 try:
                     dd = json.loads(h["detail"] or "{}")
@@ -132,8 +137,10 @@ def _hard_delete(cid, user):
                     or h["card_id"] == cid
                 ):
                     continue
-                carried = {k: v for k, v in dd["added"].items() if set(_vals({k: v})) & set(added_by[b_])}
+                kept_ = _merge_left(x, h["card_id"], b_)[h["id"]]
+                carried = {k: v for k, v in kept_.items() if set(_vals({k: v})) & set(added_by[b_])}
                 if carried:
+                    before.setdefault(h["card_id"], store.get(h["card_id"]))
                     removed_merged += _unmerge(x, h["card_id"], carried, b_)
                 targets[h["card_id"]] = (h["ts"], added_by[b_])
                 added_by[h["card_id"]] = added_by[b_]
@@ -185,6 +192,7 @@ def _hard_delete(cid, user):
                 (json.dumps([k for k in ppl if not mine(k) or others(k)]), e["id"]),
             )
         x.execute("DELETE FROM drafts WHERE card_id=?", (cid,))
+        merged_into, moved = _tell_kept_cards(cid, before, user["initials"])
         # the audit rows are part of the same transaction: no delete without its record, no record without the delete
         x.execute(
             "INSERT INTO card_history(card_id,ts,reviewer,action,from_status,to_status,detail) VALUES(?,?,?,?,?,?,?)",
@@ -216,6 +224,7 @@ def _hard_delete(cid, user):
             os.remove(q)
         except FileNotFoundError:
             pass
+    x0 = U.db()
     try:
         x0.execute("VACUUM")  # compacts the file so freed pages are gone; best-effort (the delete is already committed)
     except sqlite3.OperationalError as e:
@@ -235,7 +244,56 @@ def _hard_delete(cid, user):
         for jid in [k for k, j in U.JOBS.items() if (j.get("card") or {}).get("id") == cid]:
             U.JOBS.pop(jid, None)
     U.AI_WAIT.pop(cid, None)
-    return {"deleted": cid, "export_copies_deleted": removed_exports, "merged_details_removed": removed_merged}
+    return {
+        "deleted": cid,
+        "export_copies_deleted": removed_exports,
+        "merged_details_removed": removed_merged,
+        "merged_into": merged_into,
+        "moved_to_pending": moved,
+    }
+
+
+def _merge_left(x, tid, src):
+    """{history id of each merge of card src into card tid: the values it still leaves there}. After an Undo only those that
+    Undo kept because they were edited since. The rest is the card's own: the same number may have been typed in by hand."""
+    left, live = {}, []
+    for h in x.execute(
+        "SELECT id, action, detail FROM card_history WHERE card_id=? AND action IN ('merged_from','undo') ORDER BY id",
+        (tid,),
+    ).fetchall():
+        d = json.loads(h["detail"] or "{}")
+        if h["action"] == "merged_from" and d.get("card") == src:
+            left[h["id"]] = d.get("added") or {}
+            live.append(h["id"])
+        elif live and d.get("undid") == f"Merge card #{src} into #{tid}":
+            i = live.pop()
+            left[i] = {k: v for k, v in left[i].items() if k in (d.get("kept_later_changes") or [])}
+    return left
+
+
+def _tell_kept_cards(cid, before, rv):
+    """The cards that lost details because card cid, once merged into them, is deleted: a history row (without the values),
+    the approval check again, and the mark for the next import file. -> (cards that changed, those now back in pending)"""
+    changed, moved = [], []
+    for tid, old in before.items():
+        now = store.get(tid)
+        if not now:
+            continue
+        ks = [k for k, v in now["fields"].items() if v != old["fields"].get(k)]
+        if (now["note"] or "") != (old["note"] or ""):
+            ks.append("note")
+        if not ks:
+            continue
+        changed.append(tid)
+        U.log(tid, rv, "merged_details_removed", detail={"card": cid, "fields": ks})
+        why = f"details from deleted card #{cid} removed"
+        if now["status"] == "approved" and not U._reason_covers(tid, now["fields"]):
+            if U._recheck_approved(tid, now["fields"], rv, why):
+                moved.append(tid)
+        if tid in U.sent_ids():
+            U.set_meta(tid, reexport=time.time())
+            U.log(tid, rv, "reexport_needed", detail={"why": why})
+    return changed, moved
 
 
 def _listed_in_csv(stored, cid):
@@ -319,7 +377,8 @@ def _unmerge(x, tid, added, cid, replaced=None):
             f[k] = [e for e in f.get(k) or [] if e not in v]
             n += before - len(f[k])
             if isinstance(replaced.get(k), list):
-                f[k] = list(replaced[k]) + f[k]  # round 9: misread emails the merge replaced
+                # round 9: misread emails the merge replaced (unless somebody put one back since)
+                f[k] = [e for e in replaced[k] if e not in f[k]] + f[k]
         elif f.get(k) == v:
             f[k] = replaced.get(k, "")
             n += 1  # round 8: a merge may have replaced a flagged value

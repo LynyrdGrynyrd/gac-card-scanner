@@ -1,5 +1,5 @@
 """v0.4.6: a reviewer sees another person's look-alike only as a count (no link, no id), the toast names the real next step
-('Pick Different first.'), Different answers it, and the other card's page and photo are 404. Made-up cards only."""
+('Same person or different? Answer first.'), Different answers it, and the other card's page and photo are 404. Made-up cards only."""
 
 import os, re
 from playwright.sync_api import expect
@@ -55,7 +55,7 @@ def test_other_batch_lookalike_is_a_count_and_different_answers_it(new_page, ser
     _shot(rv, "01_count_only_lookalike")
     assert f"#{a}" not in box.inner_text() and not rv.locator(f'#rDupQ a[href="#review/{a}"]').count()
     rv.locator("#bApprove").click()
-    expect(rv.locator("#toast")).to_contain_text("Pick Different first.")
+    expect(rv.locator("#toast")).to_contain_text("Same person or different? Answer first.")
     _shot(rv, "02_pick_different_toast")
     rv.locator("#dDiff").click()
     expect(rv.locator("#toast")).to_contain_text("Marked different.")

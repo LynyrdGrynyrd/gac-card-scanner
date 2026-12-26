@@ -95,7 +95,7 @@ def test_v043_history_different_wording():
     assert "#17 may be the same person" in t and "different from 1 approved card in other batches" in t
 
 
-def test_v043_exported_elsewhere_kept_after_different(env):
+def test_v043_different_does_not_clear_a_same_person_repeat(env):
     ui, st, rev = env["ui"], env["store"], env["rev"]
     a = mk(ui, st, first_name="Kira", last_name="Dove", emails=["kd@v43x.example.com"])
     ui.set_meta(a, batch="v43xa", batch_label="v43xa")
@@ -105,13 +105,17 @@ def test_v043_exported_elsewhere_kept_after_different(env):
     b = mk(ui, st, first_name="Kira", last_name="Dove", emails=["kd@v43x.example.com"])
     ui.set_meta(b, batch="v43xb", batch_label="v43xb")
     ui.set_meta(b, kept_apart=json.dumps([a]), dup_resolution="keep_both")
-    # v0.4.9 #5: 'Different person' from the exported card -> this person was NOT exported before: no notice, not held
-    assert env["adm"].get(f"/api/cards/{b}").json()["exported_elsewhere"] == []
-    assert rev.get(f"/api/cards/{b}").json()["exported_elsewhere"] == []
+    # the same name with the same address is the same person: 'Different' closes the look-alike question, but the notice stays
+    # and the next file still leaves the card out (MC Trade would hold the person twice). Two people on one shared address:
+    # test_dup_export.py
+    x = env["adm"].get(f"/api/cards/{b}").json()["exported_elsewhere"][0]
+    assert x["card_id"] == a and x["kept_apart"] and not x["ask"]
+    x = rev.get(f"/api/cards/{b}").json()["exported_elsewhere"][0]
+    assert "card_id" not in x and x["kept_apart"] and not x["ask"]
     from app import exporting
 
     ex, own = exporting.sent_record(st.get(b), {b: ui.meta(b) or {}}, exporting.import_index())
-    assert ex is None
+    assert a in ex["ids"] and not own
 
 
 # ---- #4 possible MC Trade match: CSV Check note, preview/dry run list

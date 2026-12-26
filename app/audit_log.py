@@ -116,8 +116,16 @@ def _audit_text(action, frm, to, d):
         return f"put in a contacts list ({d.get('file')}), not sent to MC Trade"  # v0.4.9 #2
     if action == "merged_from":
         add = d.get("added") or {}
+        if d.get("removed_on_request"):
+            return f"merged details from card #{d.get('card')} (removed again: that card was deleted on request)"
         return f"merged details from card #{d.get('card')}" + (
             " (added " + ", ".join(U.LABEL.get(k, k.replace("_", " ")) for k in add) + ")" if add else ""
+        )
+    if action == "merged_details_removed":
+        return (
+            f"removed the details that came from card #{d.get('card')}, which was deleted on request ("
+            + ", ".join(U.LABEL.get(k, k.replace("_", " ")) for k in d.get("fields") or [])
+            + ")"
         )
     if action == "mc_trade_choice":
         return (
@@ -136,6 +144,8 @@ def _audit_text(action, frm, to, d):
         return f"moved back to pending ({d.get('why')}): " + "; ".join(d.get("problems") or [])
     if action == "archived":
         return "archived"
+    if action == "unarchived":
+        return "brought back from the archive"
     if action == "upload_cancelled":
         return (
             "stopped an upload: "
