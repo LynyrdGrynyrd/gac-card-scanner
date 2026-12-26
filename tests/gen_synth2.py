@@ -1,6 +1,8 @@
 """Richer synthetic benchmark: 48 cards with realistic fonts, layouts and photo effects. Fictional data (Faker, 555 numbers).
 Categories: left/center/right/two-column/vertical/footer-row/logo-band, dark/colored bg, all-caps, script name,
-credentials, extensions, PO boxes, suites, multi phone/email, toll-free, QR vCard, phone-photo (perspective, shadow, glare, blur)."""
+credentials, extensions, PO boxes, suites, multi phone/email, toll-free, QR vCard, phone-photo (perspective, shadow, glare, blur).
+--words FILE takes names, companies, titles, streets and cities from a JSON file instead (tests/unseen_words.json), so the set
+does not depend on Faker's word lists or on the lists below, which the reading rules were written with."""
 
 import argparse, json, os, random, math
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
@@ -83,15 +85,20 @@ def phone(fmt):
     return {0: f"({a}) 555-{b}", 1: f"{a}.555.{b}", 2: f"{a}-555-{b}", 3: f"+1 {a} 555 {b}"}[fmt]
 
 
-def make(i):
-    first, last = fk.first_name(), fk.last_name()
-    base = fk.last_name() if random.random() < 0.5 else fk.word().capitalize() + " " + fk.word().capitalize()
-    company = f"{base} {random.choice(SUFFIX)}"
-    dom = "".join(ch for ch in base.lower() if ch.isalnum())[:14] + random.choice(
+def make(i, words=None):
+    pick = lambda k: words[k][i % len(words[k])]
+    if words:
+        (first, last), (company, base), (city, st, zp), road = map(pick, ("names", "companies", "cities", "streets"))
+    else:
+        first, last = fk.first_name(), fk.last_name()
+        base = fk.last_name() if random.random() < 0.5 else fk.word().capitalize() + " " + fk.word().capitalize()
+        company = f"{base} {random.choice(SUFFIX)}"
+    dom = "".join(ch for ch in base.lower() if ch.isalnum())[: None if words else 14] + random.choice(
         [".com", ".com", ".net", ".org", ".co"]
     )
-    city, st, zp = random.choice(CITIES)
-    street = f"{random.randint(10, 9999)} {fk.street_name()} {random.choice(['St', 'Ave', 'Rd', 'Blvd', 'Dr', 'Pkwy'])}"
+    if not words:
+        city, st, zp = random.choice(CITIES)
+    street = f"{random.randint(10, 9999)} {road if words else fk.street_name()} {random.choice(['St', 'Ave', 'Rd', 'Blvd', 'Dr', 'Pkwy'])}"
     if random.random() < 0.3:
         street += f", Suite {random.randint(100, 950)}"
     if random.random() < 0.12:
@@ -109,18 +116,17 @@ def make(i):
             phones.append({"type": t_, "number": n_})
     if random.random() < 0.1:
         phones.append({"type": "work", "number": f"1-800-555-{random.randint(100, 199):04d}"})
-    emails = [
-        f"{first[0].lower()}{last.lower()}@{dom}" if random.random() < 0.5 else f"{first.lower()}.{last.lower()}@{dom}"
-    ]
+    box = "".join(ch for ch in last.lower() if ch.isalnum()) if words else last.lower()  # O'Dowd, van Houten
+    emails = [f"{first[0].lower()}{box}@{dom}" if random.random() < 0.5 else f"{first.lower()}.{box}@{dom}"]
     if random.random() < 0.15:
         emails.append(f"info@{dom}")
-    cred = random.choice(["", "", "", "", ", MBA", ", CPA", ", PhD", ", Esq."])
+    cred = pick("credentials") if words else random.choice(["", "", "", "", ", MBA", ", CPA", ", PhD", ", Esq."])
     c = dict(
         first_name=first,
         last_name=last,
-        title=random.choice(TITLES),
+        title=pick("titles") if words else random.choice(TITLES),
         company=company,
-        department=random.choice(DEPTS) if random.random() < 0.1 else "",
+        department=random.choice(words["departments"] if words else DEPTS) if random.random() < 0.1 else "",
         emails=emails,
         phones=phones,
         website=("www." if random.random() < 0.7 else "") + dom,
@@ -152,7 +158,8 @@ def addr_lines(c):
     return [", ".join(a[:-2]), ", ".join(a[-2:])]
 
 
-def render(i, c, layout, theme):
+def render(i, c, layout, theme, clear=False):
+    """clear: a vertical card's company goes below the logo, which otherwise covers its first letters (kept for synth2)"""
     W, H = (600, 1050) if layout == "vertical" else (1050, 600)
     bg, fg, acc = {
         "light": ((250, 249, 245), (25, 25, 35), (0, 90, 140)),
@@ -251,7 +258,7 @@ def render(i, c, layout, theme):
             for t in col:
                 yy = text(40 + k * 340, yy, t, font(sans, 20))
     elif layout == "vertical":
-        y = 60
+        y = 130 if clear else 60
         y = text(W // 2, y, comp, font(serif, 38), fill=acc, anchor="ma") + 60
         y = text(W // 2, y, name_t, font(serif if not script else SCRIPT[0], 40), anchor="ma")
         y = text(W // 2, y, c["title"], fT, anchor="ma")
@@ -282,7 +289,20 @@ def render(i, c, layout, theme):
     return im, dict(caps=caps, script=script, qr=qr)
 
 
-def photo(im, strength):
+def cut_off(k, W, H):
+    """True when the tilt k (PIL's PERSPECTIVE numbers) pushes part of the W x H card out of the picture: then some pixel on
+    the picture's edge shows a point of the card."""
+    w, h = W + 400, H + 400
+    edge = [(x, y) for x in range(0, w, 5) for y in (0, h)] + [(x, y) for x in (0, w) for y in range(0, h, 5)]
+    for x, y in edge:
+        q = k[6] * x + k[7] * y + 1
+        if 200 < (k[0] * x + k[1] * y + k[2]) / q < 200 + W and 200 < (k[3] * x + k[4] * y + k[5]) / q < 200 + H:
+            return True
+    return False
+
+
+def photo(im, strength, whole=False):
+    """whole: tilt again until the whole card is in the picture (not for synth2, whose photos stay as they are)"""
     W, H = im.size
     bgc = tuple(int(x) for x in np.random.randint(60, 160, 3))
     noise = np.random.rand(H + 400, W + 400, 1) * 40 - 20
@@ -290,16 +310,19 @@ def photo(im, strength):
     bg = Image.fromarray(bg).filter(ImageFilter.GaussianBlur(2))
     bg.paste(im, (200, 200))
     s = 0.06 * strength
-    coeffs = (
-        1 + random.uniform(-s, s),
-        random.uniform(-s, s),
-        random.uniform(-15, 15),
-        random.uniform(-s, s),
-        1 + random.uniform(-s, s),
-        random.uniform(-15, 15),
-        random.uniform(-2e-4, 2e-4) * strength,
-        random.uniform(-2e-4, 2e-4) * strength,
-    )
+    while True:
+        coeffs = (
+            1 + random.uniform(-s, s),
+            random.uniform(-s, s),
+            random.uniform(-15, 15),
+            random.uniform(-s, s),
+            1 + random.uniform(-s, s),
+            random.uniform(-15, 15),
+            random.uniform(-2e-4, 2e-4) * strength,
+            random.uniform(-2e-4, 2e-4) * strength,
+        )
+        if not whole or not cut_off(coeffs, W, H):
+            break
     bg = bg.transform(bg.size, Image.PERSPECTIVE, coeffs, Image.BICUBIC)
     bg = bg.rotate(random.uniform(-6, 6) * strength, resample=Image.BICUBIC, fillcolor=bgc, expand=True)
     a = np.array(bg, dtype=float)
@@ -318,9 +341,14 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=11)
     ap.add_argument("--output-dir", help="write a separate set of photo files and gt.json here")
+    ap.add_argument("--words", metavar="FILE", help="JSON with the words to print; one card per entry of its 'names'")
     args = ap.parse_args()
-    if args.seed != 11 and not args.output_dir:
-        ap.error("choose --output-dir for a held-out seed")
+    if (args.seed != 11 or args.words) and not args.output_dir:
+        ap.error("choose --output-dir for a held-out seed or other words")
+    words = None
+    if args.words:
+        with open(args.words, encoding="utf-8") as fh:
+            words = json.load(fh)
     OUT = args.output_dir or OUT
     os.makedirs(OUT, exist_ok=True)
     Faker.seed(args.seed)
@@ -329,15 +357,15 @@ if __name__ == "__main__":
     layouts = ["left", "center", "right", "two-column", "footer-row", "vertical", "logo-band"]
     themes = ["light", "light", "dark", "color", "cream"]
     gt = {}
-    for i in range(48):
-        c = make(i)
+    for i in range(len(words["names"]) if words else 48):
+        c = make(i, words)
         lay = layouts[i % len(layouts)]
         th = themes[(i // len(layouts)) % len(themes)] if i % 3 else "light"
-        im, flags = render(i, c, lay, th)
+        im, flags = render(i, c, lay, th, clear=bool(words))
         ph = i % 2 == 1
         if ph:
-            im = photo(im, 0.6 + 0.8 * random.random())
-        fn = f"s2_{i:02d}_{lay}_{th}{'_photo' if ph else ''}.jpg"
+            im = photo(im, 0.6 + 0.8 * random.random(), whole=bool(words))
+        fn = f"{'un' if words else 's2'}_{i:02d}_{lay}_{th}{'_photo' if ph else ''}.jpg"
         im.save(os.path.join(OUT, fn), quality=random.randint(70, 92))
         cats = (
             [lay, th]
