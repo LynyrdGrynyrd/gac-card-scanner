@@ -67,6 +67,18 @@ def test_a_turned_card_is_read_and_saved_upright(env, upright, turn):
     assert abs(x - ex) < 0.03 and abs(y - ey) < 0.03 and abs(w - ew) < 0.05  # the zoom shows the right place
 
 
+def test_the_second_reading_and_the_qr_code_get_the_upright_photo(monkeypatch):
+    seen = []
+    real, decode = ocr.hybrid_ocr, pipeline.qr.decode
+    monkeypatch.setattr(ocr, "hybrid_ocr", lambda data, crop=False: seen.append((crop, data)) or real(data, crop))
+    monkeypatch.setattr(pipeline.qr, "decode", lambda data: seen.append(("qr", data)) or decode(data))
+    sent = _jpg(G.card(0).rotate(90, expand=True))
+    pipeline.scan(sent, use_vlm=False)
+    assert [k for k, _ in seen] == [False, True, "qr"] and seen[0][1] == sent
+    for _, data in seen[1:]:
+        assert _same_picture(Image.open(io.BytesIO(data)), G.card(0))
+
+
 def test_the_direction_the_camera_stored_is_followed_first(env):
     """The phone says "turn me", but it lay flat on the table and guessed wrong: the card is still upside down. A PNG is
     saved as JPEG, under a name that says so."""
