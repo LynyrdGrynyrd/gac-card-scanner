@@ -556,6 +556,9 @@ def test_who_may_open_a_page_goes_by_the_path_the_routes_use(env, monkeypatch):
     assert anon.get(f"/api/cards/{cid}").status_code == 401
     assert env["rev"].get("/api/admin/users").status_code == 403
     assert env["rev"].get(f"/api/cards/{cid}").status_code == 404
+    assert (
+        env["rev"].post(f"/api/cards/{cid}/needs-admin", json={}).status_code == 404
+    )  # only the check before the route
     assert env["adm"].get(f"/api/cards/{cid}").status_code == 200
     monkeypatch.setenv("GAC_DEMO", "1")
     assert env["adm"].post("/api/admin/users", json={}).json()["error"] == "Disabled in the public demo."

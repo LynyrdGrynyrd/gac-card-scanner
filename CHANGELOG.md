@@ -265,6 +265,12 @@
 - **Two email addresses of different companies on one card show Check**, because the second one is often from a sticker or small print. If a card has a work and a private address, have a quick look and go on.
 - **Not read by the AI** marks cards that were scanned while the AI was off, in the Review queue and on the card. Before, they looked like cards it had read.
 
+### The demo, and Docker
+- **Trying the demo can no longer delete your cards.** Demo mode clears its data folder when it starts. It now refuses to start in a folder that belongs to a scanner in use, and says how to give it an empty folder. Before, starting it once in the normal folder deleted every card, photo and export there.
+- **The demo login ends with the demo.** If the demo was ever started in your scanner's folder, its login, whose password is public, kept working there. The next normal start switches it off. If somebody used that login for the only admin account, it stays on and asks for a new password.
+- Docker: when the scanner cannot read the https key or certificate, it stops and shows the command that fixes it. Before, it stopped with a Python error, or served plain http without a word when the whole `certs` folder was closed. The https steps are in HANDOFF.md.
+- The guide and the files for publishing a demo on the internet are removed: there is no hosted version. Demo mode stays, for trying the scanner on your own computer (docs/DEVELOPING.md, "Demo mode").
+
 ## v0.4.15 (2026-11-12)
 
 ### Fewer wrong details marked as sure

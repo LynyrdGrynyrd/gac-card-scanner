@@ -66,7 +66,7 @@ docker compose exec scanner python -m app.admin create-admin admin "Admin Name"
 Not needed on one computer, nor for "Scan with phone". When `certs/cert.pem` and `certs/key.pem` exist, `start.command`, `start.bat`, `scripts/serve.sh` and Docker serve https instead of http.
 1. Make the pair in the project folder: `python -m app.make_cert` (browsers warn once; good for 825 days), or with mkcert for no warning (command in `app/make_cert.py`).
 2. Docker: uncomment the `./certs:/srv/gac/certs:ro` line in `docker-compose.yml`. On Linux the key can only be read by the person who made it, and the container runs as user 10001: `sudo chown 10001 certs/key.pem`. If this is missing, the scanner does not start, and `docker compose logs scanner` says so. It never falls back to http by itself.
-3. Start the scanner again and open `https://localhost:8765`. Nothing renews the pair: make a new one before it runs out, and repeat step 2.
+3. Start the scanner again (Docker: `docker compose up -d`; a plain restart does not pick up the line from step 2) and open `https://localhost:8765`. Nothing renews the pair: make a new one before it runs out, and repeat step 2.
 
 Env (main ones): `SCAN_WORKERS` (default 1; OCR is CPU-heavy), `OCR_ENGINE` (hybrid default), `USE_VLM=1` (optional local VLM), `GAC_ALLOW_REMOTE_SETUP=1` (Docker first-run only), `CARD_CROP`, plus:
 - `SURE_CHECK=0`, `READ_CHECK=0`: switch off the rules that mark a doubtful field "Check" (`app/surecheck.py`: the card does not back the value up; `app/readcheck.py`: the text readers disagree). Values are the same either way.

@@ -85,7 +85,7 @@ a public server. Give it an empty data folder of its own:
 ```bash
 GAC_DEMO=1 GAC_DATA_DIR="$(mktemp -d)" .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8765   # login: demo / try-the-demo-2026
 ```
-On Windows (PowerShell):
+On Windows (PowerShell; close this window afterwards, or the next start from it opens the demo again):
 ```powershell
 $env:GAC_DEMO=1; $env:GAC_DATA_DIR="$env:TEMP\gac-demo"; .venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8765
 ```
