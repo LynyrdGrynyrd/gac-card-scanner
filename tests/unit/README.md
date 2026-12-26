@@ -50,6 +50,7 @@ Install the test tools once: `pip install -r requirements.lock.txt -r requiremen
   `python -m pytest -q tests/e2e` (~1 min; needs Tesseract). Starts the real app on a free port with a temp data folder:
   first-run admin, scan a photo, review/edit/approve, CSV export; a reviewer can't open Admin; J/K/A keys; no console errors. CI runs those three (`test_flows.py`) in WebKit too: `python -m playwright install webkit`, then
   `GAC_E2E_BROWSER=webkit python -m pytest -q tests/e2e/test_flows.py`. `test_while_working.py`: the pages on a slow or failing
-  network (reload and update during an upload, leaving a card during Approve, lost and late answers, a phone's code ending).
+  network (reload and update during an upload, leaving a card during Approve, lost and late answers, a phone's code ending). `test_merge_bulk_phone.py`: which value a merge keeps, Undo, Reject for
+  several cards, and connecting a phone from the Scan page.
 - **Accessibility:** `tests/e2e/test_accessibility.py`: axe-core (WCAG 2.2 A and AA) on the main screens in the light and the
   dark theme, and keyboard, focus, field errors and sizes; the colours of the theme as pairs: `test_v04_screens.py`
