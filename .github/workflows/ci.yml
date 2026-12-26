@@ -110,7 +110,7 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider tests/e2e
 
   docker:
-    # The container starts, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).
+    # The container starts, reads a card, and a backup can be restored in it (the data folder is a volume there, unlike everywhere else).
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -118,7 +118,7 @@ jobs:
         with:
           persist-credentials: false
       - run: docker compose build
-      - name: Restore a backup in the container
+      - name: Read a card and restore a backup in the container
         run: tests/docker_restore.sh
 
   lint:
