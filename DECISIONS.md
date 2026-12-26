@@ -39,3 +39,15 @@ The office laptop needs about 3 minutes per card for a read, so a reviewer reach
 **Out of scope:** other providers' quirks (one OpenAI-compatible endpoint), per-user keys, cost tracking, extra retries, a separate "test connection" button.
 
 **Review round 1 (outside review), same day:** the cloud request never follows a redirect (the key must not reach another host) and a 127.0.0.1 address never goes through a proxy; any change of the address needs the consent tick; the key file is written before the settings and a failure saves nothing; the address may not contain `?` or `#`, and the audit names only the host; the save-time check is OK only for a reply with a `choices` list. Wording: the image sent is the same one the local model gets (the cropped card unless an operator set `VLM_CROP=0`); `VLM_URL` is an operator setting that could already point off this computer, and the admin setting does not change that.
+
+## 2026-12-26: Cloud reading is taken over, with fixes, and stays off by default
+
+**Decision (owner):** yes, after the fixes below, off by default. The Chamber should agree before anyone switches it on.
+
+**Fixes:** every page says what is sent, when and to which service, and the privacy note says that this service has to be asked too when someone wants to be removed; the history of a card names the service, also after the card is deleted; when the service limits requests, the whole AI line waits and goes on by itself; unclear addresses are refused and the audit log names only the host; the old key comes back if the settings can't be saved; an unreadable key file is not called "no key"; the answer has a size limit; hidden photo comments are not sent; a restore never switches cloud reading on.
+
+**Changed from the 2026-11-20 entry:** the line "first_name is the given name only" goes only to the cloud service. What the AI on this computer is asked is unchanged, because its accuracy was measured with that text.
+
+**How a limit is recognised:** Google's page "API errors" (https://aistudio.google.com/docs/api-errors) names 429 (too many requests, quota) and 503 (overloaded) and says to wait and try again with growing pauses; `retryDelay` is `google.rpc.RetryInfo`. Retry-After is standard HTTP (RFC 9110).
+
+**Left out:** a list of allowed services, counting the cost, several services at once.
