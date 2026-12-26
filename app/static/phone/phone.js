@@ -51,7 +51,11 @@ async function take(side, photo) {
   wait[side] = false;
   setShot(side, blob);
 }
-const sendOff = () => ($("#send").disabled = sending || wait.front || wait.back || !shots.front);
+// no new photo while a card is on its way: when that fails, Send must find the same front and back again, not one of the next card
+function sendOff() {
+  for (const b of ["#bFront", "#bBack", "#bFile", "#snap", "#camApp"]) $(b).disabled = sending;
+  return ($("#send").disabled = sending || wait.front || wait.back || !shots.front);
+}
 function setShot(side, blob) {
   shots[side] = blob;
   const img = side === "front" ? $("#pFront") : $("#pBack");
@@ -236,8 +240,8 @@ $("#send").onclick = async () => {
         back: ids.length === 1 && !!back && !j.back_skipped,
       }),
     );
-    if (shots.front === front) setShot("front", null); // a photo taken meanwhile is the next card's
-    if (shots.back === back) setShot("back", null);
+    setShot("front", null);
+    setShot("back", null);
     target = "front";
     // a back can only go with ONE card: with several on the front photo (or a PDF) nobody knows whose it is
     const noBack = j.back_skipped ? " The back photo was not used: send a card with a back on its own." : "";

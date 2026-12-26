@@ -484,18 +484,31 @@ def test_send_waits_for_the_new_photo(browser):
         page.evaluate("() => goOn()")
         expect(send).to_be_enabled()
 
-        # the front of the next card, taken while this one is on its way, is still there afterwards
+
+def test_a_card_that_could_not_be_sent_stays_complete(browser):
+    """The front of the next card could be taken during the upload: when that failed, Send put it together with the old back."""
+    with _paired(browser) as (page, code, stop):
+        send, msg = page.get_by_role("button", name="Send card"), page.locator("#msg")
+        page.set_input_files("#fFront", os.path.join(CARDS, "card1_left.jpg"))
+        page.set_input_files("#fBack", os.path.join(CARDS, "card2_center.jpg"))
+        expect(page.locator("#pBack")).to_have_attribute("src", re.compile("blob:"))
+        expect(send).to_be_enabled()
+        shown = [page.locator(i).get_attribute("src") for i in ("#pFront", "#pBack")]
         up = Held(page, "**/m/api/upload")
         send.click()
         up.arrived()
-        page.set_input_files("#fFront", os.path.join(CARDS, "card1_left.jpg"))
-        page.wait_for_timeout(300)
-        page.evaluate("() => goOn()")
-        page.wait_for_timeout(300)
-        assert send.is_disabled()  # one at a time
+        photo = [page.locator(i) for i in ("#bFront", "#bBack", "#bFile", "#snap", "#camApp")]
+        for b in photo:
+            expect(b).to_be_disabled()
+        expect(send).to_be_disabled()
+        up.waiting.pop().abort()
+        expect(msg).to_contain_text("Can't reach the computer")
+        assert [page.locator(i).get_attribute("src") for i in ("#pFront", "#pBack")] == shown
+        for b in photo:
+            expect(b).to_be_enabled()
         up.let_go()
-        expect(page.locator("#msg")).to_contain_text("Card 1 sent")
-        expect(send).to_be_enabled()
-        assert page.locator("#pFront").get_attribute("src")
         send.click()
-        expect(page.locator("#msg")).to_contain_text("Card 2 sent")
+        expect(msg).to_contain_text("Card 1 sent")
+        expect(page.locator("#list li")).to_contain_text("Card 1 (front + back)")
+        expect(photo[0]).to_be_enabled()
+        assert send.is_disabled() and not page.locator("#pBack").get_attribute("src")
