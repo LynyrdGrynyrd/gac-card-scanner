@@ -103,6 +103,7 @@ def browser():
             if not exe or "Executable doesn't exist" not in str(e):
                 raise
             b = p.chromium.launch(executable_path=exe)
+        assert b.browser_type.name == name  # otherwise CI's run in Safari's engine could pass in Chromium
         yield b
         b.close()
 
