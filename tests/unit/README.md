@@ -25,7 +25,7 @@ Run: `python -m pytest -q tests/unit` (all data goes to a temporary folder, see 
 - **Admin settings, users, audit log:** `test_identity.py` (who owns what, command-line reset and list), `test_audit_p1_backend.py` (3), `test_r15ui.py` (2), `test_audit_p0.py` (1), `test_demo.py` (1), `test_dm1.py` (1), `test_r16.py` (1), `test_r17.py` (1), `test_r22.py` (1)
 - **Demo mode:** `test_demo.py` (all; also: a folder in use, the login after the demo), `test_identity.py` (2), `test_audit_p1_backend.py` (2), `test_desktop_v021.py` (1)
 - **Desktop app, launcher, packaging, CI:** `test_recovery.py` (the window "Backups and passwords", also `tests/e2e/test_recovery_window.py`; the daily version check), `test_audit_p1_backend.py` (4), `test_packaging_files.py` (what the build files say), `test_packaging_scripts.py` (the macOS check, the weekly security check and the start scripts, run for real), `test_r15ui.py` (3), `test_app.py` (2), `test_desktop_v021.py` (2), `test_r24.py` (2), `test_r5.py` (2), `test_r6.py` (2)
-- **Database version, upgrades, a database from a newer app:** `test_schema.py`
+- **Database version, upgrades, a database from a newer app:** `test_schema.py` (also: sign in, approve, export and delete with the oldest layout)
 - **Frontend static checks:** `test_desktop_v021.py` (3), `test_frontend_static.py` (2), `test_r8.py` (1)
 - **Front page and documents (links, anchors, pictures, accuracy figures in one place):** `test_front_page.py`
 - **Guides, help pages, privacy texts, licence notices (the texts match the app):** `test_guides.py`
