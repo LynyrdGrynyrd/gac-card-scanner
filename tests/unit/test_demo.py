@@ -253,9 +253,15 @@ def test_a_normal_start_leaves_other_accounts_alone(folder, monkeypatch):
 
 def test_the_only_admin_is_not_locked_out(folder, monkeypatch):
     """Somebody typed the login from the guide into the first setup: they are asked for a new password instead."""
-    from app import auth, demo as D
+    from app import auth, demo as D, main
 
     auth.create_user("demo", "Dana Emory", D.password(), "admin")
     auth.create_user("rae", "Rae Example", "her-own-password", "reviewer")
     assert _start_serving(monkeypatch)
-    assert _users()["demo"] == ("admin", 1, 1) and _sign_in("demo", D.password())
+    assert _users()["demo"] == ("admin", 1, 1)
+    c = Client(main.app)
+    assert c.post("/api/auth/login", json={"username": "demo", "password": D.password()}).status_code == 200
+    assert c.get("/api/admin/users").json()["need"] == "change_password"  # it stands in the guide
+    assert c.post("/api/me/password", json={"old": D.password(), "new": "her-own-password"}).status_code == 200
+    assert c.get("/api/admin/users").status_code == 200
+    assert _start_serving(monkeypatch) and _users()["demo"] == ("admin", 1, 0)

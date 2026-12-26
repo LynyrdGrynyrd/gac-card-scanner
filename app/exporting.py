@@ -1766,12 +1766,20 @@ MT = {
 
 
 @U.router.get("/api/export/{kind}")
+@U.router.post("/api/export/{kind}")
 def do_export(kind: str, request: Request, status: str = "approved_new", batch: str = "", preview: bool = False):
-    """preview=1: build and return the file(s) but change nothing (no 'exported' marks, no history, no stored copy)."""
+    """preview=1: build and return the file(s) but change nothing (no 'exported' marks, no history, no stored copy).
+    A real export is a POST (2026-12): it marks the cards as sent, so opening a link must not start one."""
     if kind == "dryrun":
         return U.export_dryrun(request, status, batch)  # same URL family; defined at the end of this module
     if kind not in MT:
         raise HTTPException(404)
+    if not preview and request.method == "GET":  # also a page that was open while the scanner was updated
+        return JSONResponse(
+            {"error": "Nothing was exported: reload the page, then export again.", "need": "reload"},
+            405,
+            headers={"Allow": "POST"},
+        )
     from . import demo
 
     if demo.enabled():

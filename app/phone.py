@@ -355,13 +355,18 @@ def phone_status(request: Request):
 
 @router.post("/api/phone/stop")
 def phone_stop(request: Request):
-    u = request.state.user
-    with _LOCK:
-        for t in [t for t, v in TOKENS.items() if v["user"] == u["id"]]:
-            TOKENS.pop(t)
+    end_pairings(request.state.user["id"])
     _SRV["ended"] = 0
     _purge()
     return {"ok": True, "listening": running()}
+
+
+def end_pairings(uid):
+    """2026-12: also when this person's password changes or the account is switched off: a phone went on adding cards."""
+    with _LOCK:
+        for t in [t for t, v in TOKENS.items() if v["user"] == uid]:
+            TOKENS.pop(t)
+            _SRV["ended"] = time.time()  # the listener stays for GRACE, so the phone is told to scan a new code
 
 
 def revoke_all():
@@ -487,12 +492,13 @@ def p_static(name: str):
 
 
 def _user_ok(v):
-    """Merge R7: the pairing only acts for a user who is STILL an active account, and only while phone mode is allowed."""
+    """Merge R7: the pairing only acts for a user who is STILL an active account, and only while phone mode is allowed. Nor
+    with a temporary password: a reset on the command line can't reach TOKENS."""
     try:
-        r = auth.db().execute("SELECT active FROM users WHERE id=?", (v["user"],)).fetchone()
+        r = auth.db().execute("SELECT 1 FROM users WHERE id=? AND active=1 AND must_change=0", (v["user"],)).fetchone()
     except Exception:
         r = None
-    return bool(r and r[0]) and allowed()
+    return bool(r) and allowed()
 
 
 def _expired():
