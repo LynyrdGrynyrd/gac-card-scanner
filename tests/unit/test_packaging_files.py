@@ -77,7 +77,7 @@ def test_ranges_hold_back_the_updates_that_do_not_fit():
 def test_ci_checks_the_lock_against_the_macos_we_promise():
     """2026-12: an OpenCV update needed macOS 15 while the README promises 14, and nothing noticed: CI and the release build
     on newer Macs. CI now asks PyPI for the files a Mac with the promised version can install."""
-    promised = re.search(r"Requires macOS (\d+)", read("README.md")).group(1)
+    promised = re.search(r"Apple silicon[^|]*macOS (\d+) or newer", read("README.md")).group(1)
     runs = [str(st.get("run", "")) for j in _workflow("ci.yml")[1]["jobs"].values() for st in j["steps"]]
     step = next((r for r in runs if "--platform macosx_" in r), "")
     assert f"--platform macosx_{promised}_0_arm64" in step and "-r requirements.lock.txt" in step
