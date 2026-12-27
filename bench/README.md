@@ -33,6 +33,28 @@ disappears there at the next run. The script knows the cards of the installed ap
 a card none of them has is removed, so give `--data-dir` every time if your data is somewhere else. The app itself does not
 clean the folder: delete `bench/real` when you no longer need it.
 
+## Estimate which cards would get an AI check
+
+The scanner normally queues all eligible photos when the local helper is on. These commands simulate a
+more selective approach. They leave the app and its queue unchanged.
+
+```bash
+.venv/bin/python bench/eval_bench.py tests/synth2_gt.json tests/synth2 --plan-ai --require-complete
+.venv/bin/python bench/score_my_cards.py --plan-ai --batch "Test cards"
+```
+
+The first command uses fictional cards. The second uses individually reviewed fronts from your archived batch.
+Neither needs the helper or makes new benchmark copies. Both print totals only.
+
+A non-QR card would get AI if the original OCR left either name part, the email or the phone empty, or if
+any of those fields needs review. The rule also includes clipped photos and errors that block the whole
+card. A disputed job title alone would skip AI. Selection never sees the approved answers or the AI result.
+
+Read the avoided calls alongside the **incorrect contacts** that would skip AI. The latter include omissions.
+**Unmarked wrong or extra values** counts all fields on those skipped cards, including non-contact fields
+such as the title. A skipped error tells you where the rule could miss a fix. Only a paired run can tell
+you whether the AI actually fixes it.
+
 ## Find out what the local AI fixes and breaks
 
 For an individually verified batch, start the helper on the scanner computer. Use the paired comparison instead
@@ -50,11 +72,43 @@ numbers, extensions and types together. **Whole** requires every scored field to
 correctly empty field counts as a match so a newly invented value counts as broken. Also check the number of
 wrong or extra values that would have appeared without a warning.
 
+The **Selective AI simulation** reuses the same successful pairs. The benchmark still calls the helper once
+per eligible front. It uses the assisted result for cards selected by the rule above and keeps the OCR result
+for the rest. **Missed** counts contact fixes that full AI would have made. **Breaks avoided** counts correct
+OCR contacts that full AI would have made wrong. Check both even when the total number correct stays flat.
+The time on avoided calls is the sum of the measured helper calls in this run. It excludes the second OCR
+pass, queue delays and staff review. Measure staff time separately before considering a workflow change.
+
 Use the default hybrid OCR engine for this test. The tool rejects `OCR_ENGINE=ollama` because that would use
 AI in both columns. QR contacts skip AI. The tool excludes missing photos and failed readings from both columns.
 A partial comparison returns 1 and a run without comparable pairs returns 2. Check the skipped counts before drawing
 conclusions. These scores cover machine reading only. They do not tell you whether a person had already started
 editing when the AI finished or how many minutes it saved.
+
+## View the totals in Admin → Quality
+
+Add `--json` to either in-memory command. Save the output to a new file on the scanner computer and open
+that file in **Admin → Quality**. For Windows, replace `.venv/bin/python` with `.venv\Scripts\python.exe`.
+
+```bash
+.venv/bin/python bench/score_my_cards.py --plan-ai --batch "Test cards" --json > plan.json
+.venv/bin/python bench/score_my_cards.py --compare-ai --batch "Test cards" --json > comparison.json
+```
+
+Each file contains one `gac-reading-v1` summary. Keep the numeric results separate from any command errors.
+The JSON contains no names, photos, identifiers, batch labels, folder paths or per-card results.
+
+| Key | Meaning |
+|---|---|
+| `schema`, `mode` | `gac-reading-v1` and either `plan-ai` or `compare-ai` |
+| `scored`, `printed` | Cards included in every method shown and the total number of expected, nonempty fields on those cards |
+| `excluded` | Counts for `qr`, `missing` photo files, `read_failed`, `ai_failed` and `other` exclusions such as bulk approvals or deleted photos |
+| `ocr`, `ai`, `selective` | Each has `right` printed fields, `whole` cards correct, `contact` matches, `unmarked` wrong or extra values, and `checked_right` correct printed fields marked for review. Only `ocr` appears in a plan. |
+| `plan` | `calls` and `avoided` sum to `scored`. `incorrect_contacts_skipped` and `unmarked_skipped` count the OCR problems that the policy would leave without an AI check. |
+
+The paired text report also includes fixes, breaks and helper time. Keep using the text command when
+you need that detail. A short trial on fictional photos can check the workflow but cannot establish
+real-world accuracy.
 
 ## Regression checks
 

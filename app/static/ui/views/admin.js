@@ -5,6 +5,7 @@ import {call, post} from "../core/api.js";
 import {toast} from "../ui/toast.js";
 import {ask, busy} from "../ui/dialog.js";
 import {aiHeader, aiWord} from "../header.js";
+import {loadQuality} from "./quality.js";
 
 /* ---------- admin ---------- */
 let adminTab = "users";
@@ -63,14 +64,16 @@ function fillSettings(st) {
 }
 async function loadAdmin() {
   if (!S.ME) return; // route() runs again once the signed-in user is known
+  const sections = ["users", "settings", "audit", "quality"];
   if (S.ME.role !== "admin") {
-    ["users", "settings", "audit"].forEach(t => ($("#t-" + t).hidden = true));
+    sections.forEach(t => ($("#t-" + t).hidden = true));
     $("#adminTabs").hidden = true;
     toast("Only admins can open the Admin page.");
     return;
   }
   $$("#adminTabs button").forEach(x => x.setAttribute("aria-pressed", x.dataset.t === adminTab));
-  ["users", "settings", "audit"].forEach(t => ($("#t-" + t).hidden = t !== adminTab));
+  sections.forEach(t => ($("#t-" + t).hidden = t !== adminTab));
+  if (adminTab === "quality") return loadQuality();
   if (adminTab === "users") {
     const us = await call("/api/admin/users");
     $("#uBody").innerHTML = us

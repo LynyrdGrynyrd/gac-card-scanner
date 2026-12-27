@@ -220,7 +220,7 @@
   <h1 id="h-a">Admin</h1>
 <!--ADMIN-BEGIN-->
   <div class="seg" role="group" aria-label="Admin sections" id="adminTabs">
-    <button type="button" data-t="users" aria-pressed="true">Reviewers</button><button type="button" data-t="settings" aria-pressed="false">Settings</button><button type="button" data-t="audit" aria-pressed="false">Audit log</button>
+    <button type="button" data-t="users" aria-pressed="true">Reviewers</button><button type="button" data-t="settings" aria-pressed="false">Settings</button><button type="button" data-t="audit" aria-pressed="false">Audit log</button><button type="button" data-t="quality" aria-pressed="false">Quality</button>
   </div>
   <div id="t-users" class="panel">
     <h2>Reviewers</h2>
@@ -300,6 +300,48 @@
       <p class="small">Hide all current cards, e.g. after training. They stay in the database.</p>
       <div class="btns"><button class="btn ghost" id="archiveAll">Archive all test data…</button></div>
     </div>
+  </div>
+  <div id="t-quality" hidden>
+    <div class="panel">
+      <h2>Review quality</h2>
+      <p>Find where staff made edits. An unchanged field can still be wrong. Check against the original cards to measure accuracy.</p>
+      <div class="quality-filters">
+        <div><label for="qualityScope">Show</label>
+          <select id="qualityScope"><option value="0">Active batches</option><option value="1">Archived batches</option></select>
+        </div>
+        <div><label for="qualityBatch">Batch</label><select id="qualityBatch"><option value="">All active batches</option></select></div>
+        <button type="button" class="btn" id="qualityRefresh">Refresh</button>
+      </div>
+      <p class="small" role="status" id="qualityStatus"></p>
+      <div id="qualityTotals" aria-live="polite" aria-atomic="true"></div>
+    </div>
+    <div id="qualityReport" class="quality-columns" hidden></div>
+    <details class="more" id="qualityRate">
+      <summary>Calculate verified contacts per staff-hour</summary>
+      <p>Count each verified person once. Add up everyone's time from scanning through corrections and checking the export. Two people working for 15 minutes each use 30 staff minutes.</p>
+      <div class="quality-inputs">
+        <div><label for="qualityContacts">Verified contacts</label><input id="qualityContacts" type="number" min="0" inputmode="numeric" autocomplete="off"></div>
+        <div><label for="qualityMinutes">Total staff minutes</label><input id="qualityMinutes" type="number" min="0" step="any" inputmode="decimal" autocomplete="off"></div>
+        <output id="qualityResult" for="qualityContacts qualityMinutes"></output>
+      </div>
+      <p class="small">These entries stay in this tab and clear when you change batches.</p>
+    </details>
+    <details class="more" id="qualityBench">
+      <summary>View an accuracy report</summary>
+      <p>Choose a JSON report from the local scoring tool. The scores describe the cards in that file, regardless of the batch selected above. This page reads the file in your browser and never uploads it.</p>
+      <div class="btns">
+        <label class="btn" for="scoreFile">Choose report…<input id="scoreFile" type="file" accept=".json,application/json" class="sr"></label>
+        <button class="btn ghost" type="button" id="scoreClear" hidden>Clear report</button>
+      </div>
+      <p role="status" id="scoreStatus"></p>
+      <div id="scoreView"></div>
+      <details class="more">
+        <summary>How to make a report</summary>
+        <p>In a source checkout, compare each card in a test batch with the paper original, correct it, approve it individually and archive the batch. In the project environment, replace the batch name below with yours.</p>
+        <code>python bench/score_my_cards.py --batch "Test cards" --plan-ai --json &gt; scores.json</code>
+        <p>Use <code>--compare-ai</code> instead of <code>--plan-ai</code> to compare the same cards with a running local AI helper. Both modes leave the live scan settings unchanged.</p>
+      </details>
+    </details>
   </div>
   <div id="t-audit" class="panel" hidden>
     <h2>Audit log</h2>

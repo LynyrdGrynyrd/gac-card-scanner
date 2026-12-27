@@ -2020,6 +2020,7 @@ def attention(c, d, cards=None, names=None):
                 "code": "low" if lows_ else "missing",
                 "field": (uncertain or miss)[0],
                 "fields": lows_,
+                "missing": miss,
                 "text": " · ".join(parts_) + ". Check the photo.",
             }
         )  # round 23: shorter

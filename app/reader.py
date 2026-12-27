@@ -70,6 +70,11 @@ def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None, again=T
         )
         res_f = os.path.join(td, "result.json")  # the answer comes back in a file (a windowed exe may have no stdout)
         env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", GAC_READER_OUT=res_f)
+        if args[0] == "ocr":
+            # RapidOCR 1.2.3 ignores the Python thread arguments. ONNX Runtime 1.32 reads these
+            # defaults before creating each model's pool. Keep overrides local to the worker.
+            env.setdefault("ORT_INTRA_OP_NUM_THREADS", env.get("OCR_THREADS", "2"))
+            env.setdefault("ORT_INTER_OP_NUM_THREADS", "1")
         kw = (
             {
                 "preexec_fn": _limiter(mem_mb),

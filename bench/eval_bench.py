@@ -1,5 +1,5 @@
 """Benchmark: per-field + per-category accuracy.
-Usage: python bench/eval_bench.py [gt.json img_dir] [--show] [--only=FILE] [--vlm|--vlm-live] [--totals [--details FILE]]
+Usage: python bench/eval_bench.py [gt.json img_dir] [--show] [--only=FILE] [--vlm|--vlm-live|--plan-ai] [--totals [--details FILE]]
        [--min-printed COUNT] [--min-cards COUNT] [--max-unmarked COUNT] [--min FIELD=COUNT ...] [--min-overall PCT]
 (no paths: tests/synth2_gt.json tests/synth2). Exit code 1 when a limit is not met, 2 when no card could be scored.
 2026-12: the table at the end counts only values PRINTED on the card, because a field that is empty on the card gave a point
@@ -29,6 +29,7 @@ FIELDS = [
 ]
 # the values a reviewer checks: a phone counts once, right when its number and type are ("phone_types" repeats every wrong phone)
 VALUES = [k for k in FIELDS if k != "phone_types"]
+CONTACT = ("first_name", "last_name", "emails", "phones")
 
 
 def n(s):
@@ -75,10 +76,6 @@ def one_to_one(gl, fl, eq):
     return True
 
 
-def type_ok(x, y):
-    return x["type"] == y["type"] or (x["type"] == "home" and y["type"] == "work")
-
-
 def compare(f, g):
     r = {}
     for k in ["first_name", "last_name", "title", "company", "department", "website", "address"]:
@@ -87,7 +84,7 @@ def compare(f, g):
     gp, fp = g.get("phones", []), f.get("phones") or []
     r["phones"] = one_to_one(gp, fp, lambda x, y: ph_eq(x["number"], y["number"]))
     r["phone_types"] = r["phones"] and one_to_one(
-        gp, fp, lambda x, y: ph_eq(x["number"], y["number"]) and type_ok(x, y)
+        gp, fp, lambda x, y: ph_eq(x["number"], y["number"]) and x["type"] == y["type"]
     )
     return r
 
@@ -115,6 +112,43 @@ def marked(f):
     return out | ({"first_name", "last_name"} if "name" in out else set())
 
 
+def would_check(f, marks):
+    """One candidate policy for non-QR cards. Only use signals present before seeing the answers or AI."""
+    return (
+        (f.get("photo") or {}).get("note") == "clipped"
+        or "card" in marks
+        or any(k in marks or not f.get(k) for k in CONTACT)
+    )
+
+
+class AIPlan:
+    """Only count eligible cards. Never keep a reading, picture or answer here."""
+
+    def __init__(self):
+        self.calls = self.skips = self.wrong_contacts = self.unmarked = 0
+
+    def add(self, check, contact_ok, unmarked):
+        if check:
+            self.calls += 1
+        else:
+            self.skips += 1
+            self.wrong_contacts += not contact_ok
+            self.unmarked += unmarked
+
+    def report(self):
+        print("\nSelective AI simulation. Check missing or flagged contact details, clipped photos and card errors.")
+        eligible = self.calls + self.skips
+        if not eligible:
+            print("No eligible non-QR cards")
+            return
+        print(f"Would call AI {self.calls}   Would avoid {self.skips} of {eligible} calls on eligible cards")
+        if self.skips:
+            print(
+                f"On cards that would skip AI   Incorrect contacts {self.wrong_contacts}   "
+                f"Unmarked wrong or extra values {self.unmarked}"
+            )
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="per-field accuracy of pipeline.scan against a ground-truth JSON")
     ap.add_argument("gt", nargs="?", default=os.path.join(ROOT, "tests", "synth2_gt.json"))
@@ -123,6 +157,9 @@ def main(argv=None):
     ap.add_argument("--only", action="append", default=[])
     ap.add_argument("--vlm", action="store_true")
     ap.add_argument("--vlm-live", action="store_true")
+    ap.add_argument(
+        "--plan-ai", action="store_true", help="estimate which cards would get AI from OCR only, totals only"
+    )
     ap.add_argument(
         "--min", action="append", default=[], metavar="FIELD=COUNT", help="fail when FIELD has fewer correct cards"
     )
@@ -149,6 +186,12 @@ def main(argv=None):
     ap.add_argument("--reader", action="store_true", help="use the same isolated OCR worker as an upload")
     ap.add_argument("--require-complete", action="store_true", help="fail if any requested card could not be scored")
     a = ap.parse_args(argv)
+    if a.plan_ai:
+        if a.vlm or a.vlm_live or os.getenv("OCR_ENGINE") == "ollama":
+            ap.error("--plan-ai needs OCR only. Omit --vlm and --vlm-live and set OCR_ENGINE=hybrid")
+        if a.show or a.details:
+            ap.error("--plan-ai prints totals only. Omit --show and --details")
+        a.totals = True
     if a.reader and (a.vlm or a.vlm_live):
         ap.error("the upload reader uses OCR only")
     mins = {}
@@ -181,6 +224,7 @@ def run(a, mins, details):
     missing, no_cache, no_ai = [], [], []
     durations, peaks = [], []
     complete_cards = contact_matches = checked_right = 0
+    plan, qr = AIPlan(), 0
     for fn, g in gt.items():
         if a.only and fn not in a.only:
             continue
@@ -214,7 +258,15 @@ def run(a, mins, details):
             no_ai.append(fn)  # read by the rules alone: not a score of the AI
         r = compare(f, g)
         marks = marked(f)
-        for k, v in judge(f, g).items():
+        contact = all(r[k] for k in ("first_name", "last_name", "emails", "phone_types"))
+        scores = judge(f, g)
+        if a.plan_ai:
+            if (f.get("sources") or {}).get("qr"):
+                qr += 1
+            else:
+                unmarked = sum(k not in marks and v in ("wrong", "extra") for k, v in scores.items())
+                plan.add(would_check(f, marks), contact, unmarked)
+        for k, v in scores.items():
             count[k][v] += 1
             count[k]["unmarked"] += v in ("wrong", "extra") and k not in marks
             checked_right += v == "right" and k in marks
@@ -222,7 +274,7 @@ def run(a, mins, details):
         cf = f.get("confidence", {})
         ck = {"first_name": "name", "last_name": "name", "phone_types": "phones"}
         complete_cards += all(r.values())
-        contact_matches += all(r[k] for k in ("first_name", "last_name", "emails", "phone_types"))
+        contact_matches += contact
         for k, v in r.items():
             c = cf.get(ck.get(k, k))
             if c is not None or not v:
@@ -301,6 +353,9 @@ def run(a, mins, details):
         print(f"Cards left out, photo or saved AI answer missing: {len(missing) + len(no_cache)}")
     if no_ai:
         print(f"Cards the AI gave no answer for, read without it: {len(no_ai)}")
+    if a.plan_ai:
+        print(f"OCR only. No AI calls made.   QR skipped {qr}")
+        plan.report()
     fails = [f"{k} {tot[k][0]} < {c}" for k, c in mins.items() if tot[k][0] < c]
     for name, got, least in (
         ("printed values right", all_["right"], a.min_printed),

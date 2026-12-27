@@ -6,14 +6,15 @@
 2. With the Python the start script made:   .venv/bin/python bench/score_my_cards.py   (Windows: .venv\\Scripts\\python.exe
    bench\\score_my_cards.py). Add --ai to include the local AI, which must be running.
 
-Use --compare-ai to see what the AI fixes and breaks on the same photos. It prints totals without making new copies.
+Use --plan-ai to estimate which cards would get AI without using the helper. Use --compare-ai to see what the AI
+fixes and breaks on the same photos and simulate checking only selected cards. Both print totals without new copies.
 
 The ordinary score reads the app's database without changing it, copies the photos and the approved values to bench/real (git ignores that
 folder), reads every photo again with the code of this copy and prints totals only, so they are safe to send to someone.
 The copies stay for the next run, also after the app has deleted its photos. A card deleted from the app is removed here at the
 next run; the app itself does not clean bench/real, so delete that folder when you no longer need it."""
 
-import argparse, contextlib, importlib.util, io, json, os, re, shutil, sqlite3, sys, tempfile
+import argparse, contextlib, importlib.util, io, json, os, re, shutil, sqlite3, sys, tempfile, time
 from collections import Counter
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -58,22 +59,35 @@ def drop_deleted(known):
     return len(photos)
 
 
-def _result(fields, gt):
-    r = eval_bench.compare(fields, gt)
-    r["phones"] = r.pop("phone_types")  # number, extension and type together
-    contact = all(r[k] for k in ("first_name", "last_name", "emails", "phones"))
-    marks = eval_bench.marked(fields)
-    unmarked = sum(k not in marks and v in ("wrong", "extra") for k, v in eval_bench.judge(fields, gt).items())
-    return dict(r, Contact=contact, Whole=all(r.values())), unmarked
+def _result(fields, gt, marks):
+    scores = eval_bench.judge(fields, gt)  # phones include the extension and type
+    # Correctly absent fields count as matches in Contact and Whole, never as printed values.
+    r = {k: scores.get(k, "right") == "right" for k in eval_bench.VALUES}
+    contact = all(r[k] for k in eval_bench.CONTACT)
+    whole = all(r.values())
+    stats = {
+        "right": sum(v == "right" for v in scores.values()),
+        "whole": int(whole),
+        "contact": int(contact),
+        "unmarked": sum(k not in marks and v in ("wrong", "extra") for k, v in scores.items()),
+        "checked_right": sum(k in marks and v == "right" for k, v in scores.items()),
+    }
+    return dict(r, Contact=contact, Whole=whole), stats
 
 
-def compare_ai(folder, records, *, missing=0):
-    """Same approved front, same scoring rules, one local model call. Never save predictions or photos."""
-    from app import pipeline, vlm
+def compare_ai(folder, records, *, missing=0, other=0, plan_only=False, json_file=None):
+    """One call per eligible front unless only planning. Never save predictions or photos."""
+    from app import pipeline
+
+    if not plan_only:
+        from app import vlm
 
     counts = {k: [0, 0, 0, 0] for k in [*eval_bench.VALUES, "Contact", "Whole"]}
-    unmarked = [0, 0]
-    failed = skipped = pairs = read_failures = 0
+    ocr, ai, selective = (Counter(right=0, whole=0, contact=0, unmarked=0, checked_right=0) for _ in range(3))
+    failed = skipped = pairs = read_failures = printed = 0
+    plan = eval_bench.AIPlan()
+    fixes = breaks = 0
+    avoided_seconds = 0.0
     for rec in records:
         try:
             with open(os.path.join(folder, "uploads", os.path.basename(rec["image"])), "rb") as photo:
@@ -86,14 +100,27 @@ def compare_ai(folder, records, *, missing=0):
             continue
         try:
             original = pipeline.scan(data, use_vlm=False)
+            fields = original["fields"]
+            if (fields.get("sources") or {}).get("qr"):
+                skipped += 1
+                continue
+            marks = eval_bench.marked(fields)
+            check = eval_bench.would_check(fields, marks)
+            a, before = _result(fields, rec["gt"], marks)
+            printed_here = sum(bool(rec["gt"].get(k)) for k in eval_bench.VALUES)
         except Exception:
             read_failures += 1  # A reader error can contain card details. Only report the count.
             continue
-        if "qr" in original["fields"].get("sources", {}):
-            skipped += 1
+        if plan_only:
+            plan.add(check, a["Contact"], before["unmarked"])
+            ocr.update(before)
+            printed += printed_here
+            pairs += 1
             continue
         try:
+            started = time.perf_counter()
             answer = vlm.extract(data, original["text"])
+            elapsed = time.perf_counter() - started
         except Exception:
             answer = None  # A model error can include card text. Report counts only.
         if not isinstance(answer, dict) or not answer or answer.get("_error"):
@@ -101,33 +128,77 @@ def compare_ai(folder, records, *, missing=0):
             continue
         try:
             assisted = pipeline.scan(data, use_vlm=False, vlm_result=answer)["fields"]
+            if "vlm_error" in (assisted.get("sources") or {}):
+                failed += 1
+                continue
+            b, after = _result(assisted, rec["gt"], eval_bench.marked(assisted))
         except Exception:
             read_failures += 1
             continue
-        if "vlm_error" in assisted.get("sources", {}):
-            failed += 1
-            continue
         pairs += 1
-        a, before = _result(original["fields"], rec["gt"])
-        b, after = _result(assisted, rec["gt"])
-        unmarked[0] += before
-        unmarked[1] += after
+        printed += printed_here
+        plan.add(check, a["Contact"], before["unmarked"])
+        ocr.update(before)
+        ai.update(after)
         for k, nums in counts.items():
             nums[0] += a[k]
             nums[1] += b[k]
             nums[2] += b[k] and not a[k]
             nums[3] += a[k] and not b[k]
+        # Replay on the very same successful pairs, using OCR unchanged on cards we would skip.
+        selective.update(after if check else before)
+        fixes += check and b["Contact"] and not a["Contact"]
+        breaks += check and a["Contact"] and not b["Contact"]
+        if not check:
+            avoided_seconds += elapsed
+    status = 2 if not pairs else int(bool(missing or failed or read_failures))
+    if json_file is not None:
+        # Fixed keys and counts only. Never export card-level data, batch names, paths or raw errors.
+        report = {
+            "schema": "gac-reading-v1",
+            "mode": "plan-ai" if plan_only else "compare-ai",
+            "scored": pairs,
+            "printed": printed,
+            "excluded": {
+                "qr": skipped,
+                "missing": missing,
+                "read_failed": read_failures,
+                "ai_failed": failed,
+                "other": other,
+            },
+            "ocr": ocr,
+            "plan": {
+                "calls": plan.calls,
+                "avoided": plan.skips,
+                "incorrect_contacts_skipped": plan.wrong_contacts,
+                "unmarked_skipped": plan.unmarked,
+            },
+        }
+        if not plan_only:
+            report.update(ai=ai, selective=selective)
+        print(json.dumps(report), file=json_file)
+    # Human-readable totals go to the normal output stream (discarded by the JSON CLI).
     print(
-        f"Comparable photos {pairs}   QR skipped {skipped}   Missing photos {missing}   "
-        f"Read failures {read_failures}   AI failures {failed}"
+        f"{'OCR' if plan_only else 'Comparable'} photos {pairs}   QR skipped {skipped}   "
+        f"Missing photos {missing}   Read failures {read_failures}   "
+        + ("No AI calls made" if plan_only else f"AI failures {failed}")
     )
-    if pairs:
+    if plan_only:
+        plan.report()
+    elif pairs:
         print("Correct per photo, including expected blanks. Contact requires name, emails, phone numbers and types.")
         print(f"{'Field':14s} {'OCR':>6s} {'OCR+AI':>8s} {'Fixed':>7s} {'Broken':>7s}")
-        for k, (ocr, ai, fixed, broken) in counts.items():
-            print(f"{k:14s} {ocr:6d} {ai:8d} {fixed:7d} {broken:7d}")
-        print(f"Unmarked wrong or extra values   OCR {unmarked[0]}   OCR+AI {unmarked[1]}")
-    return 2 if not pairs else int(bool(missing or failed or read_failures))
+        for k, (base, assisted, fixed, broken) in counts.items():
+            print(f"{k:14s} {base:6d} {assisted:8d} {fixed:7d} {broken:7d}")
+        print(f"Unmarked wrong or extra values   OCR {ocr['unmarked']}   OCR+AI {ai['unmarked']}")
+        plan.report()
+        print(
+            f"Correct contacts {selective['contact']}   Whole cards right {selective['whole']}   Unmarked wrong or extra values {selective['unmarked']}"
+        )
+        print(f"AI contact fixes kept {fixes}   Missed {counts['Contact'][2] - fixes}")
+        print(f"Correct OCR contacts broken {breaks}   Breaks avoided {counts['Contact'][3] - breaks}")
+        print(f"Time spent on calls this policy would avoid {avoided_seconds:.1f}s (helper time only)")
+    return status
 
 
 def main(argv=None):
@@ -137,10 +208,28 @@ def main(argv=None):
         "--data-dir", help="the scanner's data folder (default: the installed app's, else the one of this copy)"
     )
     modes = ap.add_mutually_exclusive_group()
-    modes.add_argument("--compare-ai", action="store_true", help="compare with and without local AI, totals only")
+    modes.add_argument("--plan-ai", action="store_true", help="estimate selective AI calls with OCR alone, totals only")
+    modes.add_argument(
+        "--compare-ai", action="store_true", help="compare OCR, full and selective local AI, totals only"
+    )
     modes.add_argument("--ai", action="store_true", help="read with the local AI too (it must be running)")
+    ap.add_argument(
+        "--json", action="store_true", help="with --plan-ai or --compare-ai, emit only a JSON summary for Admin Quality"
+    )
     a = ap.parse_args(argv)
-    if a.compare_ai and os.getenv("OCR_ENGINE") == "ollama":
+    if a.json:
+        if not (a.plan_ai or a.compare_ai):
+            ap.error("--json requires --plan-ai or --compare-ai")
+        # Even a reader's debug print could include a name. Reserve stdout for the fixed report.
+        output = sys.stdout
+        with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+            return _run(ap, a, json_file=output)
+    return _run(ap, a)
+
+
+def _run(ap, a, *, json_file=None):
+    in_memory = a.compare_ai or a.plan_ai
+    if in_memory and os.getenv("OCR_ENGINE") == "ollama":
         ap.error("the comparison needs an OCR baseline. Set OCR_ENGINE=hybrid and try again")
     # All of them are looked at, whichever holds the batch: a copy may only go when the card is in none of them. Once the app
     # has deleted its photos, the copy is the only one left. For the same reason a database that can't be read stops the run.
@@ -154,7 +243,7 @@ def main(argv=None):
     same = lambda x: bool(x) and x.strip().casefold() == a.batch.strip().casefold()
     folder = next((d for d in dirs or found if any(same(x) for _, x in found[d])), None)
     details = os.path.join(OUT, "details.txt")
-    if not a.compare_ai:
+    if not in_memory:
         os.makedirs(OUT, exist_ok=True)
     with contextlib.suppress(FileNotFoundError):
         os.remove(details)  # the last run's list may name a card that is deleted now
@@ -172,7 +261,7 @@ def main(argv=None):
         for label in sorted(set(batch.values())):  # "Test cards" and "test cards" can both exist
             X.main(
                 ["--data-dir", folder, "--db", db, "--out", OUT, "--batch", label, "--reviewed-only"]
-                + (["--dry-run"] if a.compare_ai else []),
+                + (["--dry-run"] if in_memory else []),
                 keep=known,
                 extracted=extracted,
                 label_only=True,
@@ -181,12 +270,14 @@ def main(argv=None):
     print("\n".join(x for x in said.getvalue().splitlines() if x.startswith(("Approved cards usable", "  skipped"))))
     # Cached copies can outlive an approval or the photo in the scanner. Score only this extraction.
     only = [rec["name"] for rec in extracted]
+    missing = skipped[X.MISSING_PHOTO]
+    opts = dict(missing=missing, other=sum(skipped.values()) - missing, plan_only=a.plan_ai, json_file=json_file)
     times = [rec["review_ms"] / 1000 for rec in extracted if "review_ms" in rec]
     if times:
         print(f"Visible time on final approval visit: {X.review_timing(times)}")
     if not only:
-        if a.compare_ai and skipped[X.MISSING_PHOTO]:
-            return compare_ai(folder, extracted, missing=skipped[X.MISSING_PHOTO])
+        if in_memory and (missing or a.json):
+            return compare_ai(folder, extracted, **opts)
         ap.error(f'no cards to score. Scan them into a batch named "{a.batch}" and approve each one on its own page')
     if os.name == "nt":  # start.bat adds this folder for the app only
         os.environ["PATH"] += os.pathsep + r"C:\Program Files\Tesseract-OCR"
@@ -207,9 +298,12 @@ def main(argv=None):
                 ap.error("--compare-ai requires the AI helper on this computer")
             if not vlm.available():
                 ap.error("the local AI is not running; start it, or leave out the AI option")
-        if a.compare_ai:
-            print(f"Comparing {len(only)} photos with and without local AI (minutes per card) ...", flush=True)
-            return compare_ai(folder, extracted, missing=skipped[X.MISSING_PHOTO])
+        if in_memory:
+            if a.plan_ai:
+                print(f"Planning AI checks for {len(only)} photos with OCR alone ...", flush=True)
+            else:
+                print(f"Comparing {len(only)} photos with and without local AI (minutes per card) ...", flush=True)
+            return compare_ai(folder, extracted, **opts)
         print(
             f"Reading {len(only)} photos again{' with the AI (minutes per card)' if a.ai else ' (a few seconds each)'} ...",
             flush=True,

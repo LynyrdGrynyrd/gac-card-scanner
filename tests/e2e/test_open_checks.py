@@ -47,6 +47,45 @@ def _add(server, user, batch, n, first, **marks):
     return ids
 
 
+def test_jump_to_flagged_fields_and_edit_only_one(new_page, server):
+    page = signed_in_admin(new_page)
+    hints = {
+        "needs_review": ["title", "emails", "phones", "department"],
+        "department": "Operations",
+        "phone_note": "extension",
+        "website": "",
+        "boxes": {"emails.0": [0.2, 0.3, 0.35, 0.04], "department": [0.4, 0.5, 0.25, 0.04]},
+    }
+    (cid,) = _add(server, ADMIN["username"], "jump-checks", 1, "Brook", c0={"person": hints})
+    page.goto(f"/ui#review/{cid}")
+    wait_card(page, cid)
+    expect(page.locator("#x_phone_note")).to_have_count(0)
+    summary = page.locator("#rRisk")
+    expect(summary).to_contain_text("Check the extension")
+
+    def jump(label):
+        return summary.get_by_role("button", name="Go to " + label, exact=True)
+
+    jump("Phone").click()
+    expect(page.locator("#phones")).to_be_focused()
+    jump("Website").click()
+    expect(page.locator("#website")).to_be_focused()
+    jump("Department").click()
+    expect(page.locator("#x_department")).to_be_focused()
+    expect(page.locator("#rImg")).to_have_attribute("data-zoom", "department")
+    jump("Job title").click()
+    expect(page.locator("#rDirty")).to_be_hidden()
+    page.locator("#title").fill("Manager")
+    expect(jump("Job title")).to_have_count(0)
+    jump("Email").press("Enter")
+    expect(page.locator("#emails")).to_be_focused()
+    expect(page.locator("#rImg")).to_have_attribute("data-zoom", "emails.0")
+    expect(page.locator("#title")).to_have_value("Manager")
+    expect(page.locator("#rDirty")).to_be_visible()
+    expect(jump("Website")).to_be_visible()
+    assert card_json(page, cid)["status"] == "pending"
+
+
 def _approve_selected(page):
     page.locator("#selAll").check()
     page.locator("#bulkApprove").click()

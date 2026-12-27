@@ -298,6 +298,7 @@ async function openCard(id, opts = {}) {
     "overall_confidence",
     "ocr_conf",
     "fallback_reason",
+    "phone_note",
     "edited",
   ];
   $$("#fields .f.extra").forEach(e => e.remove());
@@ -629,21 +630,30 @@ function recomputeDirty() {
   if (!S.dirty && S.cur) dropDraft(S.cur.id);
   return S.dirty;
 }
-// reviewer/part-timer r8: the reasons a card needs checking are shown ON the fields, not only as a tooltip in the list
+// Use the same focus path as a click in the form, including any matching crop on the photo.
+function riskField(key) {
+  const id = key === "name" ? "first_name" : key;
+  return $$("#fields [data-c]").find(el => el.id === id || el.dataset.extra === key);
+}
+function riskJump(key) {
+  const field = riskField(key);
+  const label = esc(LABEL[key] || key);
+  return field
+    ? `<button type="button" class="riskJump" data-jump="${esc(field.id)}" aria-label="Go to ${label}">${label}</button>`
+    : label;
+}
+$("#rRisk").addEventListener("click", event => {
+  const id = event.target.closest("button[data-jump]")?.dataset.jump;
+  const field = id && document.getElementById(id);
+  if (!field || !$("#fields").contains(field)) return;
+  field.focus({preventScroll: true});
+  field.scrollIntoView({block: "center"});
+});
+
+// A grouped reminder should survive editing just one of its fields.
 function markRisks(d) {
   $$("#fields .fhint").forEach(x => x.remove());
   $$("#fields .f.hinted").forEach(x => x.classList.remove("hinted"));
-  const FID = {
-    name: "first_name",
-    emails: "emails",
-    phones: "phones",
-    title: "title",
-    company: "company",
-    website: "website",
-    address: "address",
-    first_name: "first_name",
-    last_name: "last_name",
-  };
   // round 21: duplicates live in the one duplicate box, but only while that box shows them (a rejected card, or a rejected twin, keeps its hint here)
   const rej_ = d.status === "rejected",
     dupQShown =
@@ -654,23 +664,37 @@ function markRisks(d) {
   // round 23 (coordinator r22): a field that already has a red block shows no extra soft line about the same thing
   const hk = Object.keys(d.hard || {}).map(k => (k === "name" ? "first_name" : k)),
     hardF = new Set(hk.concat(hk.some(k => k === "emails" || k === "website") ? ["emails", "website"] : []));
+  const showField = key =>
+    !hardF.has(key === "name" ? "first_name" : key) &&
+    !dirtyIds.has(riskField(key)?.id) &&
+    !(key === "name" && dirtyIds.has("no_person"));
   const items =
     d.status !== "pending"
       ? []
-      : (d.attention || [])
-          .filter(a => !(a.field && hardF.has(a.field === "name" ? "first_name" : a.field)))
-          .filter(
-            a =>
-              !["invalid", "hard", "dup_queue", "override", "reexport"].includes(a.code) &&
-              !(
-                a.code === "dup_other" &&
-                dupQShown &&
-                !/rejected/.test(a.text || "")
-              ) /* v0.4.9 #8: "Seen before" once (the box) */ &&
-              !(a.code === "dup_crm" && dupCShown),
-          );
+      : (d.attention || []).filter(
+          a =>
+            !["invalid", "hard", "dup_queue", "override", "reexport"].includes(a.code) &&
+            !(
+              a.code === "dup_other" &&
+              dupQShown &&
+              !/rejected/.test(a.text || "")
+            ) /* v0.4.9 #8: "Seen before" once (the box) */ &&
+            !(a.code === "dup_crm" && dupCShown),
+        );
+  const lines = [];
   items.forEach(a => {
-    const el = a.field && document.getElementById(FID[a.field] || a.field);
+    if ((a.code === "low" || a.code === "missing") && a.missing) {
+      const low = a.fields.filter(k => !a.missing.includes(k) && showField(k));
+      const missing = a.missing.filter(showField);
+      const parts = [];
+      if (low.length) parts.push("Hard to read: " + low.map(riskJump).join(", "));
+      if (missing.length) parts.push("Missing: " + missing.map(riskJump).join(", "));
+      if (parts.length) lines.push(parts.join(" · ") + ". Check the photo.");
+      return;
+    }
+    if (a.field && !showField(a.field)) return;
+    const el = a.field && riskField(a.field);
+    lines.push((el ? riskJump(a.field) + " · " : "") + esc(a.text));
     const box = el && el.closest(".f");
     if (!box) return;
     box.classList.add("hinted");
@@ -683,9 +707,9 @@ function markRisks(d) {
   }); // v0.4.1 #8   // v0.4.9 #8: no stray "Ask an admin." on a suggestion
   $$("#fields [data-softconfirm]").forEach(b => (b.onclick = () => doConfirm(b.dataset.softconfirm, d.id)));
   const r = $("#rRisk");
-  r.hidden = !items.length;
-  r.innerHTML = items.length
-    ? `<b>To check (${items.length}):</b><ul>${items.map(a => `<li${a.field && FID[a.field] ? ` data-f="${esc(FID[a.field])}"` : ""}>${esc(a.text)}</li>`).join("")}</ul>`
+  r.hidden = !lines.length;
+  r.innerHTML = lines.length
+    ? `<b>To check (${lines.length}):</b><ul>${lines.map(line => `<li>${line}</li>`).join("")}</ul>`
     : "";
 }
 $("#bDiscard") &&
@@ -732,26 +756,11 @@ $("#rForm").addEventListener("input", e => {
   else if (e.target.id === "no_person")
     names.forEach(x => (x.value = ORIG[x.id] || "")); // ticked by mistake
   else if (names.includes(e.target) && e.target.value.trim()) $("#no_person").checked = false;
-  // round 17 (part-timer r16 #5): a field's own warning (e.g. "StSuite looks like two words") is about the OLD value: it goes
-  // as soon as the field is edited; Save re-checks the card and shows it again only if it still applies
-  {
-    // the tick answers what is said about the name
-    const f_ = e.target.id === "no_person" ? names[0].closest(".f") : e.target.closest && e.target.closest(".f");
-    if (f_ && f_.querySelector(".fhint")) {
-      f_.querySelectorAll(".fhint").forEach(x => x.remove());
-      f_.classList.remove("hinted");
-      const lab = f_.querySelector("label")?.getAttribute("for") || "";
-      $$("#rRisk li[data-f]").forEach(li => {
-        if (li.dataset.f === lab) li.remove();
-      });
-      const n_ = $$("#rRisk li").length,
-        b_ = $("#rRisk b");
-      if (!n_) $("#rRisk").hidden = true;
-      else if (b_) b_.textContent = `To check (${n_}):`;
-    }
-  }
+  // Hide a hint while its saved value is changed. Restore it if the reviewer types the old value back.
+  const wasDirty = dirtyIds.has(e.target.id);
   S.lastInput = Date.now();
   recomputeDirty();
+  if (S.cur && (wasDirty !== dirtyIds.has(e.target.id) || e.target.id === "no_person")) markRisks(S.cur);
   clearTimeout(keepDraft.t);
   {
     const id_ = S.cur && S.cur.id;
