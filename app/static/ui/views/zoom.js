@@ -24,7 +24,7 @@ function keyFor(el) {
     const i = el.value.slice(0, el.selectionStart ?? 0).split("\n").length - 1;
     return "phones." + i;
   }
-  return KEY[el.id] || null;
+  return KEY[el.dataset.extra || el.id] || null;
 }
 function zoomTo(el) {
   const img = $("#rImg"),

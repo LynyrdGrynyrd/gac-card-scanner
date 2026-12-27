@@ -156,6 +156,31 @@ echo "No known vulnerabilities found" >&2
 needs_shell = pytest.mark.skipif(WINDOWS, reason="runs on GitHub's Linux computers only")
 
 
+@needs_shell
+@pytest.mark.parametrize("installed", [True, False])
+def test_bundle_tesseract_only_installs_missing_cmake(tmp_path, installed):
+    """Use a disposable build folder and stop at the first download. Never run Homebrew."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name in ("uname", "mkdir", "rm"):
+        (bin_dir / name).symlink_to(shutil.which(name))
+    write(bin_dir / "sysctl", "#!/bin/sh\necho 2\n", 0o755)
+    write(bin_dir / "curl", "#!/bin/sh\nexit 72\n", 0o755)
+    write(bin_dir / "brew", '#!/bin/sh\necho "$@" > "$LOG"\n', 0o755)
+    if installed:
+        write(bin_dir / "cmake", "#!/bin/sh\nexit 0\n", 0o755)
+    log = tmp_path / "brew.log"
+    script = os.path.join(ROOT, "packaging", "macos", "bundle_tesseract.sh")
+    run = subprocess.run(
+        [shutil.which("bash"), script], cwd=tmp_path, env=dict(os.environ, PATH=str(bin_dir), LOG=str(log))
+    )
+    assert run.returncode == 72
+    if installed:
+        assert not log.exists()
+    else:
+        assert log.read_text().strip() == "install cmake"
+
+
 def audit(tmp_path, *lists, **env):
     write(tmp_path / "bin" / "pip-audit", FAKE_AUDIT, 0o755)
     names = []

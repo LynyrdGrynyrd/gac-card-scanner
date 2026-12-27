@@ -165,8 +165,10 @@ def test_axe_finds_nothing_on_the_main_screens(page, new_page, theme):
     page.keyboard.press("Escape")
     # Admin: every tab, the change-password dialog, a message with a button
     page.goto("/ui#admin")
-    for tab in ("Reviewers", "Settings", "Audit log"):
+    for tab in ("Reviewers", "Settings", "Audit log", "Quality"):
         page.locator("#adminTabs button", has_text=tab).click()
+        if tab == "Quality":
+            expect(page.locator("#qualityReport")).to_be_visible()
         open_all(page, "#v-admin")
         expect(page.locator("#adminTabs button", has_text=tab)).to_have_attribute("aria-pressed", "true")
         check(page, "admin, " + tab)

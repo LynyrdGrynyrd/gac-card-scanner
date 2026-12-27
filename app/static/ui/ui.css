@@ -1114,6 +1114,141 @@ table.plain tbody tr {
 }
 #adminTabs {
   margin-bottom: 12px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+#t-quality {
+  font-variant-numeric: tabular-nums;
+}
+#t-quality h3 {
+  margin: 0;
+}
+#t-quality p {
+  margin: 10px 0;
+  line-height: 1.45;
+}
+#qualityStatus:empty {
+  display: none;
+}
+.quality-filters,
+.quality-inputs {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1fr) minmax(0, 3fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+.quality-inputs {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr);
+}
+.quality-inputs output {
+  padding: 12px 0;
+  color: var(--teal-d);
+  font-weight: bold;
+}
+.quality-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 16px 0 0;
+}
+.quality-stats div {
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: var(--tint);
+}
+.quality-stats dd {
+  color: var(--teal-d);
+  font-size: 1.6rem;
+  font-weight: bold;
+  margin: 4px 0 0;
+}
+.quality-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+.quality-bars {
+  list-style: none;
+  padding: 0;
+}
+.quality-bars li {
+  display: grid;
+  grid-template-columns: 6.5em 1fr 3em;
+  gap: 10px;
+  align-items: center;
+  margin: 6px 0;
+}
+.quality-bars strong {
+  text-align: right;
+}
+.quality-bars meter {
+  width: 100%;
+  height: 1.2em;
+  border: none;
+  border-radius: 1em;
+  background: transparent;
+}
+.quality-bars meter::-webkit-meter-bar {
+  background: var(--fill);
+  border: 0;
+}
+.quality-bars meter::-webkit-meter-optimum-value {
+  background: var(--teal-d);
+}
+.quality-bars meter::-moz-meter-bar {
+  background: var(--teal-d);
+}
+#qualityBench code {
+  overflow-wrap: anywhere;
+}
+#qualityBench .btn:focus-within {
+  outline: 3px solid var(--teal-d);
+  outline-offset: 3px;
+}
+#scoreView table {
+  width: 100%;
+  min-width: 44rem;
+  overflow-wrap: normal;
+  border-collapse: collapse;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+#scoreView :is(td, th) {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+#scoreView th:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+}
+#scoreView td {
+  white-space: nowrap;
+}
+#qualityBench > summary,
+#qualityRate > summary {
+  font-size: 1rem;
+  min-height: 44px;
+}
+@media (min-width: 721px) {
+  #qualityTotals .quality-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 720px) {
+  .quality-filters,
+  .quality-inputs,
+  .quality-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .quality-filters .btn {
+    justify-content: center;
+  }
+  .quality-stats dd {
+    font-size: 1.25rem;
+  }
 }
 .toastbtn {
   background: none;
@@ -1316,6 +1451,27 @@ h1[tabindex="-1"]:focus {
 #rRisk ul {
   margin: 0.3em 0 0 1.2em;
   padding: 0;
+}
+#rRisk .riskJump {
+  min-height: 28px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--teal-d);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+#rRisk .riskJump:is(:hover, :focus-visible) {
+  background: #e1f3f4;
+}
+@media (pointer: coarse) {
+  #rRisk .riskJump {
+    min-height: 44px;
+  }
 }
 
 /* round 9 (reviewer r9): per-field unsaved marker */

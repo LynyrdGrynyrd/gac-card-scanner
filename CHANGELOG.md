@@ -2,7 +2,16 @@
 
 ## Unreleased
 
+### Review and pilot results
+- After you save a card, Approve and Reject stay disabled until the card is ready. A quick click can no longer land on a button that looks ready but ignores the decision.
+- Select a field in **To check** to move to it and zoom in when the photo has a matching crop. Editing one field leaves the other reminders in place. Restoring the original value brings its reminder back.
+- **Admin → Quality** shows where staff edited approved cards, how many bulk approvals carried a Check and how long individual approvals took. Choose an active or archived batch and calculate verified contacts per staff-hour.
+- Open an accuracy report in the Quality tab to compare the scanner with local AI. The report stays in your browser. Edit counts alone cannot tell you how many cards were right.
+- The [accuracy tool](bench/README.md) can estimate how many AI checks could be skipped and replay that choice on the same photos. This leaves scanning preferences unchanged. Phone types must now match exactly, including home and work.
+- The photo reader uses fewer processing threads by default on supported systems to reduce the time spent waiting for a scan.
+
 ### Reading business cards
+- If the scanner misses a small QR code, it can retry on a sharpened close-up. Clear codes read on the first pass skip the extra processing. Retake a photo if part of the code is outside the frame.
 - The review screen explains when a phone extension appears cut off, a label is in doubt or the cropped photo shows a different number. A field at the edge of a clipped photo can need a check even when both readers agree.
 - Missing contact details appear once in the review summary. A missing phone reminder now appears beside the phone field.
 - The scanner checks tiny email periods against the photo. It can restore a split mailbox or a missing website dot when other text on the card confirms the reading. Recovered contact details stay marked for review.

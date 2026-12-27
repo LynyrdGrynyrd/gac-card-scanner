@@ -205,7 +205,28 @@ fields without a review warning, median and p95 latency, and the reader's highes
 report also groups visible time on the final individual approval visit by OCR engine. Older approvals and bulk approvals have no
 timing sample.
 
-Engines and libraries already tried, with results: [OSS-SURVEY.md](../OSS-SURVEY.md).
+For prior measurements and a list of engines already tried, see [OSS-SURVEY.md](../OSS-SURVEY.md).
+
+### Compare CPU settings on the same photos
+
+The default OCR worker uses two threads per ONNX operator. The pinned RapidOCR 1.2.3 ignores its Python thread
+arguments, so each worker passes the limits through the
+[ONNX Runtime 1.32 environment variables](https://github.com/microsoft/onnxruntime/blob/v1.32.0/onnxruntime/core/util/thread_utils.cc#L179-L205).
+Existing `ORT_INTRA_OP_NUM_THREADS` and `ORT_INTER_OP_NUM_THREADS` settings take precedence. The older 1.23.2 runtime bundled
+on Intel Macs ignores these variables. `SCAN_WORKERS` controls how many cards may run at once, separately.
+
+With both native variables unset, compare automatic sizing (`0`) with the default (`2`). Use the same otherwise idle
+computer, repeat in reverse order and compare median and p95 seconds per card, peak memory and the accuracy totals.
+Try `1` if other work needs CPU time. Use `--reader` to include the app's worker startup and thread settings.
+
+```bash
+OCR_THREADS=0 .venv/bin/python bench/eval_bench.py --reader --require-complete --totals
+OCR_THREADS=2 .venv/bin/python bench/eval_bench.py --reader --require-complete --totals
+```
+
+In a fresh PowerShell window set `$env:OCR_THREADS = "0"`, run
+`.venv\Scripts\python.exe bench\eval_bench.py --reader --require-complete --totals`, then set
+`$env:OCR_THREADS = "2"` and repeat the command. Close that window after testing.
 
 ## Building the installers
 `.github/workflows/release.yml` builds the Windows installer (PyInstaller onedir + bundled UB-Mannheim Tesseract + Inno Setup)

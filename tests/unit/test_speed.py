@@ -619,6 +619,7 @@ def off_loop(env, monkeypatch):
 def test_uploads_and_cancel_keep_the_event_loop_free(env, off_loop, monkeypatch):
     """An upload during a long save froze the whole server for up to 30 seconds: it waited for the database on the event loop."""
     from conftest import Client, new_user
+    from app import bodylimit
 
     # the module the shared clients run: two older tests import app.main a second time and leave that copy as 'app.main'
     # on the package, so 'from app import main' can be another one
@@ -631,9 +632,14 @@ def test_uploads_and_cancel_keep_the_event_loop_free(env, off_loop, monkeypatch)
     r2 = rc.post("/api/jobs", files=up(), data={"batch": r.json()["batch"], "batch_label": "Speed loop"})
     assert r2.status_code == 200 and r2.json()["batch"] == r.json()["batch"], r2.text
     ids = [r.json()["job"], r2.json()["job"]]
+    started = time.time()
     c = rc.post("/api/jobs/cancel", json={"ids": ids, "batch": r.json()["batch"], "all_waiting": True})
     assert c.json() == {"cancelled": 2, "kept": 0, "kept_ids": []}
-    late = rc.post("/api/jobs", files=up(), data={"batch": r.json()["batch"], "batch_label": "Speed loop"})
+    # The photo was already on its way when Cancel was pressed. Processing the reply and making
+    # the next JPEG can take longer than the half-second grace period on a busy runner.
+    with monkeypatch.context() as patch:
+        patch.setattr(bodylimit, "time", types.SimpleNamespace(time=lambda: started))
+        late = rc.post("/api/jobs", files=up(), data={"batch": r.json()["batch"], "batch_label": "Speed loop"})
     assert late.status_code == 409 and late.json()["cancelled"] is True
     other = two.post("/api/jobs", files=up(), data={"batch": r.json()["batch"]})
     assert other.status_code == 403 and other.json()["need"] == "not_your_batch"

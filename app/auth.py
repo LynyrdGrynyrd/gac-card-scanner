@@ -773,6 +773,29 @@ def get_settings():
     return {k: get_setting(k) for k in DEFAULTS}
 
 
+@router.get("/api/admin/quality")
+def quality_report(batch: str = "", archived: bool = False):
+    from . import review_quality, ui
+
+    return review_quality.summary(ui.db(), batch, archived)
+
+
+@router.get("/api/admin/quality/batches")
+def quality_batches(archived: bool = False):
+    """Labels only. Loading the dashboard should not run the queue's per-batch export checks."""
+    from . import ui
+
+    return [
+        dict(row)
+        for row in ui.db().execute(
+            """SELECT coalesce(m.batch,'__none__') batch, max(m.batch_label) batch_label
+               FROM cards c LEFT JOIN card_meta m ON m.card_id=c.id
+               WHERE coalesce(m.archived,0)=? GROUP BY m.batch ORDER BY min(c.created) DESC""",
+            (int(archived),),
+        )
+    ]
+
+
 @router.get("/api/admin/backup-status")
 def backup_status():
     """Round 11 (manager-r10 L-r10-1): the same-disk backup warning is shown in Admin > Settings, not only in the server log."""
