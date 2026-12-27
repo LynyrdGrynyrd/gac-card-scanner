@@ -2,8 +2,10 @@
 
 import shutil
 from pathlib import Path
-from playwright.sync_api import expect
+
+from axe_playwright_python.sync_playwright import Axe
 from conftest import ADMIN, ROOT
+from playwright.sync_api import expect
 from test_flows import card_json, signed_in_admin, wait_card
 from test_open_checks import _add
 from test_v045 import _db
@@ -27,10 +29,10 @@ def test_compare_front_review_then_edit(new_page, server):
     wait_card(page, first)
     before = card_json(page, first)
 
-    def answer(items):
+    def answer(items, agreed=()):
         page.route(
             f"**/api/cards/{first}/compare",
-            lambda r: r.fulfill(json={"suggestions": items, "version": before["version"]}),
+            lambda r: r.fulfill(json={"suggestions": items, "agreed": agreed, "version": before["version"]}),
             times=1,
         )
 
@@ -55,8 +57,28 @@ def test_compare_front_review_then_edit(new_page, server):
     expect(page.locator("#title")).to_have_value("Owner")
     expect(page.locator("#compareResults canvas")).to_be_visible()
     _shot(page, "compare-views")
+    # The main screen audit opens the panel without photos. Check the populated
+    # panel too, including the proposed value and its source on the result card.
+    for theme in ("dark", "light"):
+        page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+        result = Axe().run(
+            page,
+            context="#compareFront",
+            options={"runOnly": ["color-contrast"], "resultTypes": ["violations"]},
+        )
+        assert not result.response["violations"], (theme, result.response["violations"])
     page.locator("#title").fill("My edit")
     expect(page.locator("#compareResults button")).to_have_count(0)
+    answer(
+        [
+            {"field": "company", "value": "Pines Inc", "photos": [2]},
+            {"field": "emails", "value": "single@example.com", "photos": [3]},
+        ],
+        agreed=["company"],
+    )
+    go.click()
+    expect(page.locator("#compareResults")).to_contain_text("Photo 2 only. The other photo supports the current value.")
+    expect(page.locator("#compareResults")).to_contain_text("Photo 3 only. Check the original")
     page.locator("#compareMethod").select_option("alternatives")
     expect(page.locator("#comparePreviews img")).to_have_count(0)
     answer(

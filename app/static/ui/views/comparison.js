@@ -174,7 +174,11 @@ function show(v, answer) {
     const source = item.photos
       ? item.photos.length === 2
         ? "Photos 2 and 3 agree"
-        : "Photo " + item.photos[0]
+        : "Photo " +
+          item.photos[0] +
+          (answer.agreed?.includes(k)
+            ? " only. The other photo supports the current value."
+            : " only. Check the original before using this reading.")
       : item.reason || item.source;
     row.append(
       element("strong", label),

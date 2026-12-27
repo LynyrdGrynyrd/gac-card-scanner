@@ -2300,11 +2300,16 @@ label.chk {
 
 #compareFront {
   margin: 0.65rem 0;
-  border: 1px solid #c2d9dd;
-  background: #f4fafa;
+  border: 1px solid var(--line);
+  background: var(--tint);
   border-radius: 8px;
   color: var(--ink);
   min-width: 0;
+}
+/* When comparing, keep the action bar below the fields so it cannot cover
+   a choice or the name inputs as previews and results expand. */
+#compareFront[open] ~ .actions {
+  position: static;
 }
 #compareFront summary {
   padding: 0.7rem 0.9rem;
@@ -2351,7 +2356,7 @@ label.chk {
   padding: 0.8rem;
   border-radius: 7px;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--card);
   margin-top: 0.6rem;
 }
 #compareResults small {
