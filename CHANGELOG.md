@@ -10,6 +10,7 @@
 - The photo reader uses fewer processing threads by default on supported systems to reduce the time spent waiting for a scan.
 
 ### Reading business cards
+- If the scanner misses a small QR code, it can retry on a sharpened close-up. Clear codes read on the first pass skip the extra processing. Retake a photo if part of the code is outside the frame.
 - The review screen explains when a phone extension appears cut off, a label is in doubt or the cropped photo shows a different number. A field at the edge of a clipped photo can need a check even when both readers agree.
 - Missing contact details appear once in the review summary. A missing phone reminder now appears beside the phone field.
 - The scanner checks tiny email periods against the photo. It can restore a split mailbox or a missing website dot when other text on the card confirms the reading. Recovered contact details stay marked for review.

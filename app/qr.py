@@ -12,27 +12,69 @@ from .textclean import clean
 TEXT_MAX, PHONE_MAX, LIST_MAX = 1000, 60, 50
 
 
+def _code_crop(gray):
+    """One sharpened close-up of a small, dense square. The decoder still has to read the entire code."""
+    if gray.width * gray.height > 4_000_000:
+        return None  # bound extra full-frame work on phone originals
+    import cv2
+    import numpy as np
+
+    img = np.asarray(gray)
+    # A soft QR still has many adjacent light/dark transitions. Join nearby edges,
+    # then ignore the long thin bands we usually get from lines of text.
+    edges = cv2.absdiff(img, cv2.blur(img, (9, 9)))
+    mask = cv2.dilate(cv2.threshold(edges, 52, 255, cv2.THRESH_BINARY)[1], np.ones((7, 7), np.uint8))
+    best = None
+    for shape in cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(shape)
+        if min(w, h) < 72 or max(w, h) > 480 or max(w, h) > 1.6 * min(w, h):
+            continue
+        area = cv2.contourArea(shape)
+        if area >= 0.45 * w * h and (best is None or area > best[0]):
+            best = area, x, y, w, h
+    if not best:
+        return None
+    _, x, y, w, h = best
+    pad = round(max(w, h) * 0.15)  # preserve the blank margin around the code
+    region = img[max(0, y - pad) : y + h + pad, max(0, x - pad) : x + w + pad]
+    sharp = cv2.addWeighted(region, 4, cv2.GaussianBlur(region, (0, 0), 1), -3, 0)
+    return cv2.resize(sharp, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
+
+
 def decode(data: bytes):
     try:
         import zxingcpp
     except Exception:
         return []
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("RGB")
-    out = []
-    g = ImageOps.autocontrast(ImageOps.grayscale(img))
-    big = g.resize((g.width * 2, g.height * 2), Image.LANCZOS)
-    # 2026-11: the QR family only (QR, Micro QR, rMQR). With every barcode type on, a 12 MP photo with no code spent 0.8-2.8 s here (more than the OCR).
-    # shortcut: Data Matrix / Aztec / PDF417 and 1D codes are not read, add a format here if a real card carries one.
-    # rMQR by name: zxing-cpp 2.x does not count it under QRCode
+    # Only QR formats. On 12 MP photos, checking other barcode types took longer than OCR.
     fmts = zxingcpp.barcode_formats_from_str("QRCode,MicroQRCode,RMQRCode")
-    for im in (img, g, big, big.point(lambda v: 255 if v > 140 else 0), big.point(lambda v: 255 if v > 100 else 0)):
-        for r in zxingcpp.read_barcodes(im, formats=fmts):
-            t = clean(r.text)
+
+    def read(image, **options):
+        out = []
+        for code in zxingcpp.read_barcodes(image, formats=fmts, **options):
+            t = clean(code.text)
             if t and t not in out:
                 out.append(t)
-        if out:
-            break
-    return out
+        return out
+
+    # Keep the original order. Allocate each enlargement only after the previous read fails.
+    with Image.open(io.BytesIO(data)) as src:
+        img = ImageOps.exif_transpose(src).convert("RGB")
+    if out := read(img):
+        return out
+    gray = ImageOps.autocontrast(ImageOps.grayscale(img))
+    del img
+    if out := read(gray):
+        return out
+    big = gray.resize((gray.width * 2, gray.height * 2), Image.LANCZOS)
+    if out := read(big):
+        return out
+    for cutoff in (140, 100):
+        if out := read(big.point(lambda v: 255 if v > cutoff else 0)):
+            return out
+    del big
+    crop = _code_crop(gray)
+    return [] if crop is None else read(crop, try_rotate=False, try_downscale=False, try_invert=False)
 
 
 US = {"us", "usa", "unitedstates", "unitedstatesofamerica"}

@@ -105,3 +105,32 @@ def test_decode_searches_for_qr_codes_only(monkeypatch):
     monkeypatch.setattr(zxingcpp, "read_barcodes", lambda im, **kw: seen.append(kw.get("formats")) or real(im, **kw))
     assert qr.decode(_qr_photo("https://example.com")) == ["https://example.com"]
     assert seen and all(f == zxingcpp.barcode_formats_from_str("QRCode,MicroQRCode,RMQRCode") for f in seen)
+
+
+def test_small_soft_code_on_a_photographed_card():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    name = "s2_27_logo-band_light_photo.jpg"
+    expected = json.loads((root / "synth2_gt.json").read_text(encoding="utf-8"))[name]
+    (text,) = qr.decode((root / "synth2" / name).read_bytes())
+    found = qr.parse_vcard(text)
+    for field in ("first_name", "last_name", "emails", "phones"):
+        assert found[field] == expected[field]
+
+
+def test_retry_does_not_allocate_a_crop_for_large_or_blank_images():
+    from PIL import Image
+
+    assert qr._code_crop(Image.new("L", (1000, 800), 255)) is None
+    assert qr._code_crop(Image.new("L", (2001, 2000))) is None
+
+
+def test_readable_codes_skip_enlargement(monkeypatch):
+    import pytest
+    from PIL import Image
+
+    data = _qr_photo("https://example.com")
+    monkeypatch.setattr(Image.Image, "resize", lambda *a, **kw: pytest.fail("unnecessary enlargement"))
+    assert qr.decode(data) == ["https://example.com"]
