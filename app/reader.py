@@ -61,7 +61,9 @@ def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None, again=T
             fh.write(data)
         out = os.path.join(td, "out")
         os.mkdir(out)
-        rest = [args[0], src, *[str(a) for a in args[1:]]] + ([out] if args[0] not in ("count", "ocr") else [])
+        rest = [args[0], src, *[str(a) for a in args[1:]]] + (
+            [out] if args[0] not in ("count", "ocr", "review") else []
+        )
         # v0.3: in the desktop app (PyInstaller) there is no 'python -m': the app's own exe runs the reader (launcher --gac-reader)
         argv = (
             [sys.executable, "--gac-reader", *rest]
@@ -70,7 +72,7 @@ def _call(args, data, key=None, mem_mb=None, timeout=None, profile=None, again=T
         )
         res_f = os.path.join(td, "result.json")  # the answer comes back in a file (a windowed exe may have no stdout)
         env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", GAC_READER_OUT=res_f)
-        if args[0] == "ocr":
+        if args[0] in ("ocr", "review"):
             # RapidOCR 1.2.3 ignores the Python thread arguments. ONNX Runtime 1.32 reads these
             # defaults before creating each model's pool. Keep overrides local to the worker.
             env.setdefault("ORT_INTRA_OP_NUM_THREADS", env.get("OCR_THREADS", "2"))
@@ -406,6 +408,11 @@ def run_ocr(data, engine=None, key=None, *, profile=None, vlm_result=None):
     )
 
 
+def run_review(data, mode):
+    """Temporary second reading under the same time and memory limits as an ordinary scan."""
+    return _call(["review", mode], data, mem_mb=OCR_MEM_MB, timeout=OCR_TIMEOUT)
+
+
 def run_count(data):
     return _call(["count"], data)["pages"]
 
@@ -446,6 +453,14 @@ def _main(argv):
             parts = formats.page_parts(im, stem, i + 1, n)
             del im
             return _write_parts(parts, out)
+        if mode == "review":
+            if argv[2] == "alternatives":
+                from . import pipeline
+
+                return pipeline.scan(data, use_vlm=False, review=True)
+            from . import multilingual
+
+            return {"suggestions": multilingual.suggest(data, argv[2])}
         if mode == "ocr":
             from . import pipeline
 

@@ -90,7 +90,7 @@ def read_enough(f):
     return "qr" in (f.get("sources") or {}) or bool(f.get("first_name") and (f.get("emails") or f.get("phones")))
 
 
-def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
+def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None, *, review=False):
     r = ocr.run_ocr(data, engine)
     photo = r.get("photo") or {}  # how the photo was taken: turned (degrees clockwise to upright), blurred, small
     if photo.get("turn"):  # the crop, the QR code and the AI get the upright photo, as it is stored (ui.ingest)
@@ -222,4 +222,14 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
         f["boxes"] = {}
     if photo:
         f["photo"] = photo
+    if review:
+        # Only requested from Review. Keep proposals out of stored fields, exports and the original scan.
+        from . import review_suggestions
+
+        options = review_suggestions.suggest(f, lines0 or [], skip=qr_fields)
+        if photo.get("turn"):
+            # The original shown on screen hasn't been turned a second time.
+            for option in options:
+                option["box"] = None
+        return {"suggestions": options}
     return {"engine": r["engine"], "text": r["text"], "fields": f}

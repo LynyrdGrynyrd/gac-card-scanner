@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Review and pilot results
+- On a pending card, **Check another reading** compares one or two more photos of the front. See where the views agree, check the crops and choose each change. The scanner keeps no extra photos with the card.
+- **Email and company on this photo** uses two small local models to find other printed readings, including employers split across two lines. Choices only enter the form when you select them.
+- Optional [Japanese and Korean readings](docs/LANGUAGES.md) can show names, organizations, roles, departments and addresses in the printed script.
 - After you save a card, Approve and Reject stay disabled until the card is ready. A quick click can no longer land on a button that looks ready but ignores the decision.
 - Select a field in **To check** to move to it and zoom in when the photo has a matching crop. Editing one field leaves the other reminders in place. Restoring the original value brings its reminder back.
 - **Admin → Quality** shows where staff edited approved cards, how many bulk approvals carried a Check and how long individual approvals took. Choose an active or archived batch and calculate verified contacts per staff-hour.

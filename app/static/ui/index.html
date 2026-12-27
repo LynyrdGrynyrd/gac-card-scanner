@@ -132,6 +132,35 @@
       <div id="rRisk" class="alert" role="status" hidden></div>
       <div id="rWarn" class="alert info" hidden></div>
       <div id="rCons" class="alert" role="status" hidden></div>
+      <details id="compareFront" hidden>
+        <summary>Check another reading</summary>
+        <div class="compareControls">
+          <label for="compareMethod">What to check</label>
+          <select id="compareMethod">
+            <option value="photos">Compare front photos</option>
+            <option value="alternatives">Email and company on this photo</option>
+            <option value="jpn" disabled>Japanese on this photo</option>
+            <option value="kor" disabled>Korean on this photo</option>
+          </select>
+          <div id="comparePhotos">
+            <p class="small">Use one or two more views of the same front. Keep the full name in frame. These photos are only used for this check.</p>
+            <div class="row">
+              <button type="button" class="btn small" id="compareTake">Take photo</button>
+              <button type="button" class="btn small" id="compareChoose">Choose photos…</button>
+              <input type="file" id="compareCamera" hidden accept="image/*" capture="environment" aria-label="Take another front photo">
+              <input type="file" id="compareFiles" hidden multiple accept="image/*,.heic,.heif" aria-label="Choose more front photos">
+            </div>
+            <div id="comparePreviews"></div>
+          </div>
+          <p class="small" id="comparePacks" hidden></p>
+          <div class="row">
+            <button type="button" class="btn primary small" id="compareGo">Compare photos</button>
+            <button type="button" class="link" id="compareClear">Clear</button>
+          </div>
+          <p class="small" id="compareStatus" role="status"></p>
+          <div id="compareResults"></div>
+        </div>
+      </details>
       <div class="grid2" id="fields">
         <div class="f"><label for="first_name">First name <span class="req">*</span></label><input id="first_name" maxlength="1000" data-c="name"></div>
         <div class="f"><label for="last_name">Last name</label><input id="last_name" maxlength="1000" data-c="name"></div>

@@ -110,6 +110,12 @@ The paired text report also includes fixes, breaks and helper time. Keep using t
 you need that detail. A short trial on fictional photos can check the workflow but cannot establish
 real-world accuracy.
 
+## Build a practice set and evaluate review choices
+
+- [Generate fictional cards](card_factory.md) as transcripts, clean images and camera views. Keep each design family in its own split.
+- [Train the local email and employer models](review_suggestions.md) and count useful and incorrect proposals on held-out fictional layouts. The reviewer must choose a value before the form changes.
+- [Check optional Japanese and Korean OCR](../docs/LANGUAGES.md) against printed names and labels in their original script.
+
 ## Compare a clean card with camera photos
 
 Run `.venv/bin/python bench/eval_views.py bench/real/views.json` with the OCR environment. Keep both
