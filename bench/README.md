@@ -110,6 +110,65 @@ The paired text report also includes fixes, breaks and helper time. Keep using t
 you need that detail. A short trial on fictional photos can check the workflow but cannot establish
 real-world accuracy.
 
+## Build a practice set and evaluate review choices
+
+- [Generate fictional cards](card_factory.md) as transcripts, clean images and camera views. Keep each design family in its own split.
+- [Train the local email and employer models](review_suggestions.md) and count useful and incorrect proposals on held-out fictional layouts. The reviewer must choose a value before the form changes.
+- [Check optional Japanese and Korean OCR](../docs/LANGUAGES.md) against printed names and labels in their original script.
+
+## Compare a clean card with camera photos
+
+Run `.venv/bin/python bench/eval_views.py bench/real/views.json` with the OCR environment. Keep both
+the photos and the answer file in a private folder. It prints aggregate counts only, with the optional AI
+off. The tool makes no database entries or new photo copies. Use a JSON list with one row per underlying
+card. Paths are relative to the manifest folder and must stay in it. For example
+
+```json
+[
+  {
+    "reference": "renders/card-01.png",
+    "views": ["photos/card-01-desk.jpg", "photos/card-01-tilted.jpg"],
+    "expected": {
+      "name": ["Sam Woods"],
+      "emails": ["sam@oak.example"],
+      "phones": ["330-555-0101 ext 3"],
+      "company": ["Oak Supply"],
+      "title": []
+    }
+  }
+]
+```
+
+- Use lists of printed strings for `name`, `company`, `title`, `department`, `address`, `emails`, `phones` and
+  `website`. Omit an unannotated field. Use an empty list only after checking nothing was printed there.
+  The example scores a guessed title as a false fill and leaves the website unscored.
+- The paired benchmark compares first and last names together, combines both address slots and ignores
+  phone types. It keeps phone extensions, normalizes US +1 and preserves email punctuation. It ignores
+  web schemes and leading www, keeping domain punctuation and path case. Other text uses the standard
+  benchmark's normalization. Use the standard benchmark for phone labels and approval checks.
+- `exact` counts matching lists on labeled fields. `recovered_items` counts how many individual labeled
+  values were found, including partial lists. Repeating a value cannot satisfy a different expected item.
+  Where public labels omit printed values, focus on recovery. Extra readings need manual verification.
+- `lost` and `gained` count exact matches that disappeared or appeared between a reference and **each**
+  photo. More photos give a card more weight. Keep a card's views, reverse side and augmented versions
+  together when splitting train and test sets. The tool rejects byte-identical images, missing views and
+  incomplete scans. Detect near duplicates separately.
+- `three_photos` compares each card's first camera photo with a vote from the first three in manifest
+  order. Only the second and third returning the same nonempty list can replace the first reading.
+  The reference has no vote. Shorter groups are excluded. `whole_first` and `whole_vote` require
+  all supplied fields correct, including confirmed absences. Report label coverage alongside these
+  totals. `broken` counts lost correct fields. `new_wrong` includes those plus changes from a wrong
+  guess or blank to another error. This is an offline experiment. The scanner still uses one photo.
+
+## Test the QR path in isolation
+
+`.venv/bin/python bench/qr_robustness.py` creates 12 contact payloads from three fictional identities,
+then renders each under ten conditions, including a deliberately clipped code. The JSON report separates
+payload parsing, exact QR decoding and correct contact fields. The views are repeated observations.
+This check exercises the code reader and contact parser. The full pipeline tests also cover the merge
+with printed fields. No external QR targets are visited.
+
+
 ## Regression checks
 
 Use `--min-contacts` on `eval_bench.py` to set a floor for correct contact details. Pair `--max-unmarked` with

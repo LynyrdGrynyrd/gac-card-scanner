@@ -4654,6 +4654,29 @@ def merged_copies(cid):
     return [r[0] for r in rows]
 
 
+@router.get("/api/reading-languages")
+def reading_languages():
+    from . import multilingual
+
+    return {"languages": multilingual.languages()}
+
+
+@router.post("/api/cards/{cid}/compare")
+def compare_readings(
+    cid: CardId,
+    request: Request,
+    version: str = Form(...),
+    mode: str = Form(...),
+    images: list[UploadFile] | None = File(None),
+):
+    """Temporary front views for Review. Only the regular Save path can change a card."""
+    from . import comparison
+
+    return JSONResponse(
+        comparison.review(cid, version, request.state.user, mode, images or []), headers={"Cache-Control": "no-store"}
+    )
+
+
 @router.get("/api/cards/{cid}")
 def card_route(cid: CardId, request: Request):
     out = card(cid, getattr(request.state, "user", None))

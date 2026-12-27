@@ -7,6 +7,7 @@ import {hideToast, toast} from "../ui/toast.js";
 import {ask, busy} from "../ui/dialog.js";
 import {doUndo, refreshCounts, refreshUndo, refreshView} from "../header.js";
 import {STATUS, confBar} from "./queue.js";
+import {appendCrop, resetComparison, showComparison} from "./comparison.js";
 import {setBoxes, wireZoom, zoomReset} from "./zoom.js";
 
 /* ---------- review ---------- */
@@ -71,6 +72,7 @@ let visitId = null,
   visibleSince = null,
   visibleMs = 0;
 function endReviewVisit() {
+  resetComparison();
   visitId = null;
   visibleSince = null;
   visibleMs = 0;
@@ -95,36 +97,7 @@ function showEmailEvidence(evidence, image, deleted) {
     caption.textContent = line.readings.join(" / ");
     panel.append(caption);
     if (!deleted && line.box?.length === 4) {
-      const crop = document.createElement("canvas");
-      crop.setAttribute("aria-label", "Email line on the original card");
-      crop.setAttribute("role", "img");
-      crop.hidden = true;
-      panel.append(crop);
-      const draw = () => {
-        if (!crop.isConnected || !image.naturalWidth || !image.naturalHeight) return;
-        const [x, y, w, h] = line.box;
-        const width = w * image.naturalWidth,
-          height = h * image.naturalHeight;
-        if (!(width > 0 && height > 0)) return;
-        crop.width = Math.min(1000, Math.max(1, Math.round(width)));
-        crop.height = Math.min(200, Math.max(1, Math.round((height * crop.width) / width)));
-        crop
-          .getContext("2d")
-          .drawImage(
-            image,
-            x * image.naturalWidth,
-            y * image.naturalHeight,
-            width,
-            height,
-            0,
-            0,
-            crop.width,
-            crop.height,
-          );
-        crop.hidden = false;
-      };
-      if (image.complete) draw();
-      else image.addEventListener("load", draw, {once: true});
+      appendCrop(panel, image, line.box, "Email line on the original card");
     }
   }
 }
@@ -423,6 +396,7 @@ async function openCard(id, opts = {}) {
   $$("#rForm input[id], #rForm textarea[id]").forEach(el => {
     if (el.type !== "file") ORIG[el.id] = fieldVal(el);
   });
+  showComparison(d, ORIG);
   let restore = keep;
   if (!restore) {
     try {

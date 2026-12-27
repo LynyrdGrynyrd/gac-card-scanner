@@ -2297,3 +2297,88 @@ label.chk {
 #emailEvidence p {
   overflow-wrap: anywhere;
 }
+
+#compareFront {
+  margin: 0.65rem 0;
+  border: 1px solid var(--line);
+  background: var(--tint);
+  border-radius: 8px;
+  color: var(--ink);
+  min-width: 0;
+}
+/* When comparing, keep the action bar below the fields so it cannot cover
+   a choice or the name inputs as previews and results expand. */
+#compareFront[open] ~ .actions {
+  position: static;
+}
+#compareFront summary {
+  padding: 0.7rem 0.9rem;
+  color: var(--teal-d);
+  font-weight: 700;
+  cursor: pointer;
+}
+.compareControls {
+  padding: 0 0.9rem 0.8rem;
+  overflow-wrap: anywhere;
+}
+.compareControls select {
+  width: 100%;
+  min-width: 0;
+  margin: 0.25rem 0 0.5rem;
+}
+#compareStatus:empty {
+  display: none;
+}
+#comparePreviews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+#comparePreviews > div {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 100%;
+  font-size: 0.88rem;
+}
+#comparePreviews img {
+  object-fit: contain;
+  width: 9rem;
+  max-width: 100%;
+  height: 6rem;
+  border-radius: 4px;
+}
+#compareResults > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 0.35rem;
+  padding: 0.8rem;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  margin-top: 0.6rem;
+}
+#compareResults small {
+  font-size: 0.91rem;
+  color: var(--grey);
+}
+#compareResults span {
+  font-size: 1.1rem;
+  font-weight: 700;
+}
+#compareResults canvas {
+  max-width: 100%;
+  height: auto;
+}
+#comparePreviews img {
+  cursor: zoom-in;
+}
+#comparePreviews .expanded {
+  width: 100%;
+}
+#comparePreviews .expanded img {
+  width: 100%;
+  height: auto;
+  cursor: zoom-out;
+}
