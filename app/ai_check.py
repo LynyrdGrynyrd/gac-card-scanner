@@ -377,6 +377,7 @@ _AI_META = (
     "fallback_reason",
     "sources",
     "email_evidence",
+    "phone_note",
     "consistency",
     "consistency_notes",
     "suggestions",

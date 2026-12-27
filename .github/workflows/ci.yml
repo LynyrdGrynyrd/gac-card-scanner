@@ -173,8 +173,8 @@ jobs:
     # Allow a drop of one whole card, one contact, three printed values and one card per field. Allow one extra
     # wrong value without a Check and four more correct printed values with a Check. This limits extra review work.
     # December 26, 2026     Printed     Whole    Contacts   Unmarked errors    Correct with Check
-    # synth2               382/387     43/48    45/48      0                  36
-    # unseen               261/293     19/36    28/36      5                  46
+    # synth2               382/387     43/48    45/48      0                  34
+    # unseen               261/293     19/36    28/36      5                  45
     # After an improvement, apply the same margins and update these results in the same pull request.
     # Never lower a limit just to get a change through.
     # tests/unseen says how the app reads cards nobody wrote rules for. Don't adjust a rule to its cards and don't copy its
@@ -197,10 +197,10 @@ jobs:
       - name: Full pipeline on synth2 (48 cards the rules were developed on)
         run: >-
           python bench/eval_bench.py tests/synth2_gt.json tests/synth2 --require-complete
-          --min-printed 379 --min-cards 42 --min-contacts 44 --max-unmarked 1 --max-checked-right 40
+          --min-printed 379 --min-cards 42 --min-contacts 44 --max-unmarked 1 --max-checked-right 38
           --min first_name=47 --min last_name=46 --min title=47 --min company=47 --min department=47 --min emails=45
           --min phones=47 --min phone_types=47 --min website=46 --min address=46
       - name: Full pipeline on unseen (36 cards no rule is adjusted to)
         run: >-
           python bench/eval_bench.py tests/unseen_gt.json tests/unseen --require-complete --totals
-          --min-printed 258 --min-cards 18 --min-contacts 27 --max-unmarked 6 --max-checked-right 50
+          --min-printed 258 --min-cards 18 --min-contacts 27 --max-unmarked 6 --max-checked-right 49

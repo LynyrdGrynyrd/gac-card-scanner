@@ -8,7 +8,7 @@ least one of the two passes, and *disputed* when one reader saw it and the other
 What that means differs per field. Share of wrong values among the disputed ones, on generated cards (rules only):
 name 9 in 10, website, company and address about half, phone 1 in 7 (Tesseract misreads digits PP-OCR has right). So:
 * name: marked when it is not backed, also when the second reader saw nothing at all;
-* phone: marked only when PP-OCR itself read it differently on the two passes;
+* phone: marked for inconsistent numbers, labels, extensions and incomplete extension markers;
 * title, company, department, website, address: marked when disputed. For a website also when the two passes found
   different ones.
 Emails have their own rule (email_evidence.py). Switch off with READ_CHECK=0."""
@@ -140,27 +140,40 @@ def _phone_doubt(f, passes, cropped):
         return (re.sub(r"^1(?=\d{10}$)", "", digits(phone)), number.get("type") or "work", ext[1] if ext else "")
 
     # Two passes can agree on every digit of a switchboard while disagreeing about who it reaches.
-    other = {detail(phone) for phone in cropped.get("phones") or []}
-    for p in f.get("phones") or []:
+    phones = f.get("phones") or []
+    numbers = {detail(p)[0] for p in phones}
+    alternate = cropped.get("phones") or []
+    other = [detail(phone) for phone in alternate]
+    if numbers and any(p.get("valid") and detail(p)[0] not in numbers for p in alternate):
+        return "number"
+    for p in phones:
         current = detail(p)
-        if current not in other and any(alt[0] == current[0] for alt in other):
-            return True
+        if current not in other:
+            for alt in other:
+                if alt[0] == current[0]:
+                    return "extension" if alt[2] != current[2] else "label"
+        if len(current[0]) >= 7 and not current[2]:
+            for units in passes:
+                for text, _ in units:
+                    if re.search(r"(?i)\d\s*(?:ex(?:t(?:ension)?)?|x|#)[.:]?\s*$", text) and digits(text).endswith(
+                        current[0]
+                    ):
+                        return "extension"
         s = _Seen(digits(p.get("number")), passes, _match_digits)
         if s.disputed and s.wavers:
-            return True
-    return False
+            return "digits"
 
 
 def _site(url):
     return re.sub(r"(?i)^(https?://)?(www\.)?|/+$", "", url or "")
 
 
-def doubts(f, passes, cropped=None):
+def _checks(f, passes, cropped):
     """The fields the readers do not back up. passes: the lines of each pass (ocr.hybrid_ocr); cropped: the fields parsed
-    from the second pass. [] with an OCR engine that has no second reader."""
+    from the second pass. Empty with an OCR engine that has no second reader."""
     passes = [u for u in map(_units, passes) if u]
     if not passes:
-        return []
+        return {}
     # "northfieldpolymers.com" is not another reading of the company line "Northfield Polymers"
     prose = [[u for u in units if not re.search(r"(?i)@|www", u[0]) and not P.URL.search(u[0])] for units in passes]
 
@@ -173,7 +186,7 @@ def doubts(f, passes, cropped=None):
 
     cropped = cropped or {}
     site, other = _site(f.get("website")), _site(cropped.get("website"))
-    found = {
+    return {
         "name": _name_doubt(f, prose),
         "title": disputed((f.get("title") or "").split(",")) or differs(f.get("title"), cropped.get("title")),
         "company": disputed([f.get("company")]),
@@ -182,10 +195,27 @@ def doubts(f, passes, cropped=None):
         "website": disputed([site], passes=passes) or differs(site, other),
         "address": disputed(_address_parts(f.get("address")), _match_street),
     }
-    return [k for k, doubt in found.items() if doubt]
 
 
-def apply(f, passes, cropped=None, skip=()):
+def doubts(f, passes, cropped=None):
+    """Field names only, without changing the form."""
+    return [k for k, doubt in _checks(f, passes, cropped).items() if doubt]
+
+
+def apply(f, passes, cropped=None, skip=(), *, clipped=False):
     """Mark the fields in doubt "Check". skip: fields whose value the readers did not supply (a QR code, the AI: a field the
     AI set is "Check" anyway). Returns f (changed in place)."""
-    return lower(f, [k for k in doubts(f, passes, cropped) if k not in skip])
+    checks = _checks(f, passes, cropped)
+    if clipped and passes:
+        from .ocr import near_right_edge
+
+        # Both readers can agree on a fragment when the rest is outside the original image.
+        edge = [line["text"] for line in passes[0] or [] if near_right_edge(line)]
+        for k in ("company", "title", "department", "website", "address"):
+            if f.get(k) and any(_match_text(f[k], text) == 100 for text in edge):
+                checks[k] = True
+        if f.get("last_name") and any("@" not in text and _match_text(f["last_name"], text) == 100 for text in edge):
+            checks["name"] = True
+    if checks.get("phones") and "phones" not in skip:
+        f["phone_note"] = checks["phones"]
+    return lower(f, [k for k, doubt in checks.items() if doubt and k not in skip])

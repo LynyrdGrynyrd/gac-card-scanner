@@ -1925,6 +1925,13 @@ PHOTO_NOTES = {  # f["photo"]["note"] (app/ocr.py): advice, it never blocks anyt
     "empty": "Hardly any text could be read on this photo. Take it again if you still have the card.",
 }
 
+PHONE_NOTES = {
+    "extension": "Check the extension on the card. It may be missing or the readings may disagree.",
+    "number": "The cropped photo gave a different phone number. Check every number on the card.",
+    "label": "The phone labels disagree. Check which number is for work, mobile or fax.",
+    "digits": "The phone readings disagree. Compare the digits with the original card.",
+}
+
 
 def attention(c, d, cards=None, names=None):
     f = c["fields"]
@@ -1989,30 +1996,29 @@ def attention(c, d, cards=None, names=None):
             r.append(
                 {"code": "hint", "field": k, "text": f"Suggestion: the AI read “{x}” for {LABEL[k]}. Check the photo."}
             )
+    if "phones" in lows_ and (note := PHONE_NOTES.get(f.get("phone_note"))):
+        r.append({"code": "hint", "field": "phones", "text": note})
+        lows_.remove("phones")
     # round 7 (coordinator r1 #4): 'Looks good' needs company, email and website
     miss = [
-        LABEL[k]
+        k
         for k in ("company", "emails", "website")
         if not (f.get(k) if k != "emails" else [e for e in f.get("emails") or [] if e])
     ]
     if not [p_ for p_ in f.get("phones") or [] if (p_.get("number") or "").strip()]:
-        miss.append(LABEL.get("phones", "Phone"))  # round 14 (coordinator r6 #5)
-    parts_ = ([f"Hard to read: {', '.join(LABEL.get(k, k) for k in lows_)}"] if lows_ else []) + (
-        ["Missing: " + ", ".join(miss)] if miss else []
-    )
+        miss.append("phones")
+    # Mention an empty field once. Keep its Check and attach the hint to the first field named.
+    uncertain = [k for k in lows_ if k not in miss]
+    parts_ = []
+    if uncertain:
+        parts_.append("Hard to read: " + ", ".join(LABEL.get(k, k) for k in uncertain))
+    if miss:
+        parts_.append("Missing: " + ", ".join(LABEL[k] for k in miss))
     if parts_:
-        if lows_:
-            first_ = lows_[0]
-        elif "Company" in miss:
-            first_ = "company"
-        elif "Email" in miss:
-            first_ = "emails"
-        else:
-            first_ = "website"
         r.append(
             {
                 "code": "low" if lows_ else "missing",
-                "field": first_,
+                "field": (uncertain or miss)[0],
                 "fields": lows_,
                 "text": " · ".join(parts_) + ". Check the photo.",
             }

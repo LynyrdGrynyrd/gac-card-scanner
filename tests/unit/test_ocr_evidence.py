@@ -9,6 +9,63 @@ from PIL import Image
 from app import email_evidence, ocr, pipeline, qr
 
 
+def _ink(local_dot=True, *, extra=False, high=False):
+    """A text row with uniform letter bars and a printed period before the domain ending."""
+    import numpy as np
+
+    value = "sara.river@example.org"
+    row = np.full((60, len(value) * 18 + 12), 255, dtype=np.uint8)
+    for i, c in enumerate(value):
+        x = 6 + 18 * i
+        if c != ".":
+            row[15:45, x + 3 : x + 15] = 0
+        elif i != 4 or local_dot:
+            y = 19 if high and i == 4 else 39
+            row[y : y + 6, x + 6 : x + 12] = 0
+    if extra:
+        row[39:45, 3:8] = 0
+    return Image.fromarray(row)
+
+
+@pytest.mark.parametrize("punctuation", [",", ". ", "."])
+def test_mailbox_period_requires_both_a_reader_and_a_matching_mark_on_the_baseline(monkeypatch, punctuation):
+    flat = "sarariver@example.org"
+    other = "sara" + punctuation + "river@example.org"
+    monkeypatch.setattr(ocr, "_read_batch", lambda images: [other] * len(images))
+    assert ocr._recognize_lines([({"alt": flat}, _ink())])[0]["email_dot"] == 4
+    for image in (_ink(False), _ink(high=True), _ink(extra=True)):
+        assert not ocr._recognize_lines([({"alt": flat}, image)])[0].get("email_dot")
+    for alt in ("sara river@example.org", "sara-river@example.org", "sara.river@different.org", flat):
+        monkeypatch.setattr(ocr, "_read_batch", lambda images: [alt] * len(images))
+        assert not ocr._recognize_lines([({"alt": flat}, _ink())])[0].get("email_dot")
+
+
+def test_a_period_requires_independent_name_domain_and_unambiguous_mailbox():
+    flat = "sarariver@example.org"
+    mail = {"text": flat, "readings": [flat, "sara,river@example.org"], "email_dot": 4}
+    name = {"text": "Sara River", "second": ["Sara River"]}
+    website = {"text": "www.example.org", "readings": ["www.example.org"]}
+
+    def restore(lines, addresses=None):
+        f = dict(first_name="Sara", last_name="River", emails=addresses or [flat], confidence={"emails": 0.96})
+        email_evidence.apply(f, lines, [], "\n".join(l["text"] for l in lines))
+        return f
+
+    fixed = restore([mail, name, website])
+    assert fixed["emails"] == ["sara.river@example.org"] and "emails" in fixed["needs_review"]
+    assert fixed["email_evidence"][0]["readings"] == mail["readings"]
+    for lines in (
+        [mail, name],
+        [mail, website],
+        [dict(mail, email_dot=5), name, website],
+        [mail, dict(name, second=["Sara Rivers"]), website],
+        [dict(mail, readings=[*mail["readings"], "sara_river@example.org"]), name, website],
+    ):
+        assert restore(lines)["emails"] == [flat]
+    addresses = [flat, "support@example.org"]
+    assert restore([mail, name, website], addresses)["emails"] == addresses
+
+
 @pytest.mark.parametrize(
     ("first", "last", "expected"),
     [

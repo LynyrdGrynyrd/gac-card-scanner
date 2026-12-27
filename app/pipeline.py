@@ -201,7 +201,13 @@ def scan(data: bytes, engine=None, use_vlm=None, vlm_result=None):
     if os.getenv("READ_CHECK", "1") == "1":  # the two readers (or the two passes) do not agree (values untouched)
         from . import readcheck
 
-        readcheck.apply(f, (lines0, crop_lines), cropped, skip=qr_fields | set(f.get("vlm_fields") or {}))
+        readcheck.apply(
+            f,
+            (lines0, crop_lines),
+            cropped,
+            skip=qr_fields | set(f.get("vlm_fields") or {}),
+            clipped=photo.get("note") == "clipped",
+        )
     # Fields where the AI read something else. Compared last: the clean-up can rewrite a value after the merge, and the checks
     # above raise a field again when the rewritten values fit each other. A QR code's values are exact.
     if f["sources"].get("vlm"):

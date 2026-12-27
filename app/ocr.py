@@ -279,6 +279,56 @@ def _email_candidate(line):
     return bool(re.search(r"@|[a-z0-9][a-z0-9._+-]{4,}\.(?:com|net|org|edu|gov|co|io)\b", line, re.I))
 
 
+def _email_dot(image, primary, secondary):
+    """A tiny dot between letters can disappear on one read and become a comma on another.
+    Look for two period-sized marks at the baseline, using the domain's dot as a reference.
+    No new OCR pass. Return only the supported character position, never a guessed mailbox."""
+    if not re.fullmatch(r"[a-z]{4,64}@[a-z0-9-]+\.[a-z]{2,}", primary) or image.width > 4096 or image.height > 256:
+        return
+    positions = set()
+    for other in secondary:
+        m = re.fullmatch(r"([a-z]{2,})[.,]\s*([a-z]{2,}@\S+)", other.casefold().strip())
+        if m and m[1] + m[2] == primary:
+            positions.add(len(m[1]))
+    if len(positions) != 1:
+        return
+    import cv2
+    import numpy as np
+
+    gray = np.asarray(image)
+    if gray.ndim != 2 or gray.size == 0:
+        return
+    _, ink = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)
+    boxes = cv2.connectedComponentsWithStats(ink)[2][1:]
+    if len(boxes) > 256:
+        return  # a noisy background, not isolated punctuation
+    letters = boxes[boxes[:, 3] > image.height / 4]
+    if len(letters) < 6:
+        return
+    height = np.median(letters[:, 3])
+    baseline = np.median(letters[:, 1] + letters[:, 3])
+    dots = sorted(
+        (x + w / 2, area)
+        for x, y, w, h, area in boxes
+        if abs(y + h - baseline) <= height * 0.22
+        and height * 0.11 <= min(w, h) <= max(w, h) <= height * 0.35
+        and min(w, h) >= max(w, h) * 0.7
+        and area >= w * h * 0.5
+    )
+    if len(dots) != 2:
+        return
+    (left, area), (right, reference) = dots
+    at = positions.pop()
+    step = image.width / (len(primary) + 1)
+    if (
+        0.5 <= area / reference <= 2
+        and abs(left / step - (at + 0.5)) <= 1.1
+        # Wide endings such as .com can start a little earlier in a proportional font.
+        and abs(right / step - (primary.rindex(".") + 1.5)) <= 1.5
+    ):
+        return at
+
+
 def _recognize_lines(batch):
     from difflib import SequenceMatcher
 
@@ -306,6 +356,11 @@ def _recognize_lines(batch):
     if retries:
         for (line, _), text in zip(retries, _read_batch([im for _, im in retries]), strict=True):
             line["reread"] = text
+        for line, image in batch:
+            if line.get("reread") is not None and (
+                dot := _email_dot(image, line["alt"].casefold(), [line["tess"], line["reread"]])
+            ):
+                line["email_dot"] = dot
     return out
 
 
@@ -338,22 +393,41 @@ def _photo_note(lines, scale):
     return "small" if median(l["hm"] for l in lines) / scale < TEXT_MIN_PX else None
 
 
+def near_right_edge(line):
+    box = line.get("box")
+    return bool(box and box[0] + box[2] >= 0.945)
+
+
 def _clipped(lines):
     """Contact text trails off near the edge of the original photo. Right alignment alone is normal."""
     right = []
+    fragments = 0
     for line in lines:
-        box = line.get("box")
-        if not box or box[0] + box[2] < 0.965:
+        if not near_right_edge(line):
             continue
         text = line["text"].strip().lower()
+        # The detector can stop a few percent short of the edge on a slightly tilted photo.
+        # Several different contact fragments are stronger evidence than alignment alone.
+        if re.search(
+            r"\w@[^.\s]*$|^www\.[a-z0-9-]+$|^(?:tel|phone|cell?|mobile|direct|fax)\s*[:.]?\s*\(?\d{2,4}\)?$", text
+        ):
+            fragments += 1
+        box = line["box"]
+        if box[0] + box[2] < 0.965:
+            continue
         right.append(text)
         # A valid short ending can be the start of a longer one. Never guess which was intended.
         if box[0] + box[2] >= 0.99 and (mail := re.fullmatch(r"[^@\s]+@([\w.-]+\.[a-z]{2,})", text)):
             domain = re.escape(mail[1])
             if any(re.fullmatch(rf"(?:https?://)?(?:www\.)?{domain}[a-z]+/?", l["text"].strip(), re.I) for l in lines):
                 return True
-    return len(right) >= 3 and any(
-        re.search(r"\w@[^.\s]*$|^www\.?$|^(?:tel|phone|cell|mobile|direct|fax)[:. ]+[+()0-9 -]{2,7}$", t) for t in right
+    return (
+        fragments >= 3
+        or len(right) >= 3
+        and any(
+            re.search(r"\w@[^.\s]*$|^www\.?$|^(?:tel|phone|cell|mobile|direct|fax)[:. ]+[+()0-9 -]{2,7}$", t)
+            for t in right
+        )
     )
 
 
@@ -489,6 +563,8 @@ def _finish(img, lines, engine):
         readings = [original[k] for k in ("alt", "tess", "reread") if original.get(k)]
         if any(_email_candidate(t) for t in readings):
             line["readings"] = readings
+            if original.get("email_dot"):
+                line["email_dot"] = original["email_dot"]
         if "tess" in original:  # what the second reader (Tesseract) saw on this line: evidence for readcheck
             line["second"] = [original[k] for k in ("tess", "reread") if original.get(k)]
     return {"engine": engine, "text": text, "lines": meta, "ocr_conf": round(conf, 2)}
