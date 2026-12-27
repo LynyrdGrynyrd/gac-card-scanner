@@ -816,7 +816,9 @@ def test_only_uploads_on_their_way_are_stopped_by_cancel(q):
     # a photo whose sending began before Cancel: the start of the request counts, not the moment the last byte came in
     who = c.get("/api/me").json()["initials"]
     t = ui.CANCELLED_BATCH[(who, "qs-c8")]
-    assert ui._cancelled_since(who, "qs-c8", t - 30) and not ui._cancelled_since(who, "qs-c8", t + 1)
+    assert ui._cancelled_since(who, "qs-c8", t - 30)
+    assert ui._cancelled_since(who, "qs-c8", t + 0.5)  # sent alongside Cancel
+    assert not ui._cancelled_since(who, "qs-c8", t + 0.501)
     seen = {}
 
     async def handler(scope, receive, send_):
