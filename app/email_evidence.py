@@ -61,6 +61,27 @@ def _possible_login(fields, site, lines):
     return bool(matches) and not any(site in t.lower() for line in matches for t in line["second"])
 
 
+def _lost_host_dot(company, domains, lines):
+    """Both reads of a standalone www line can lose the last dot. Require the printed
+    mailbox twice, an unambiguous company match and all www lines to agree."""
+    if len(domains) != 1:
+        return
+    host = next(iter(domains))
+    if not re.fullmatch(r"[a-z0-9-]{4,}\.[a-z]{2,}", host) or _public_mail(host) or not _spells(company, host):
+        return
+    compact = "www." + host.replace(".", "")
+    website = email = False
+    for line in lines:
+        readings = line.get("readings") or [line.get("text", ""), *(line.get("second") or [])]
+        row = [s.strip().casefold() for s in readings]
+        if any(s.startswith("www.") and s != compact for s in row):
+            return
+        website |= row.count(compact) >= 2
+        email |= sum(s.endswith("@" + host) for s in row) >= 2
+    if website and email:
+        return "www." + host
+
+
 def restore_website(fields, full, cropped):
     """An email missing its @ can take the website slot. A space in a URL can leave only its tail.
     Never infer a site from just an email or change a different, independently printed URL."""
@@ -82,6 +103,10 @@ def restore_website(fields, full, cropped):
         return
     printed = list(_printed_sites(lines))
     sites = {url for url, _ in printed}
+    if not old and not sites and (repaired := _lost_host_dot(company, domains, lines)):
+        fields["website"] = repaired
+        fields.setdefault("confidence", {})["website"] = 0.45
+        return
     if len(sites) != 1:
         return
     url = sites.pop()
@@ -142,6 +167,19 @@ def _repair_guess(fields, groups, domains):
         mark_for_review(fields)
 
 
+def _printed_name(first, last, lines):
+    """Both readers saw the name on a line separate from the mailbox."""
+    if not first or not last:
+        return False
+    printed = re.compile(r"\b" + re.escape(first) + r"\s+" + re.escape(last) + r"\b", re.I)
+    return any(
+        "@" not in line.get("text", "")
+        and printed.search(line.get("text", ""))
+        and any("@" not in t and printed.search(t) for t in line.get("second", ()))
+        for line in lines
+    )
+
+
 def _personal_mailbox(fields, choices, lines, reads):
     """Two spellings of one login. Trust a complete reading that matches a separately printed
     name, only when both readers agree on that name. Never resolve an ambiguous separator."""
@@ -163,15 +201,28 @@ def _personal_mailbox(fields, choices, lines, reads):
         or not any(other == t.strip().casefold() for t in reads)
     ):
         return None
-    printed = re.compile(r"\b" + re.escape(first) + r"\s+" + re.escape(last) + r"\b", re.I)
-    if any(
-        "@" not in line.get("text", "")
-        and printed.search(line.get("text", ""))
-        and any("@" not in t and printed.search(t) for t in line.get("second", ()))
-        for line in lines
-    ):
+    if _printed_name(first, last, lines):
         return other
-    return None
+
+
+def _restore_dot(fields, lines, domains):
+    """A reader and the pixels support a dot. Require the exact name and host on separate lines too."""
+    addresses = fields.get("emails") or []
+    if len(addresses) != 1 or not any(l.get("email_dot") for l in lines):
+        return
+    first, last = ((fields.get(k) or "").casefold() for k in ("first_name", "last_name"))
+    login, _, host = addresses[0].partition("@")
+    if login != first + last or host not in domains or not _printed_name(first, last, lines):
+        return
+    dotted = f"{first}.{last}@{host}"
+    if not any(l.get("email_dot") == len(first) and l["readings"][0].casefold() == addresses[0] for l in lines):
+        return
+    for line in lines:
+        for reading in line.get("readings", ()):
+            value = reading.casefold().strip()
+            if EMAIL.fullmatch(value) and value not in (addresses[0], dotted):
+                return
+    fields["emails"] = [dotted]
 
 
 def _boundary_addresses(reads):
@@ -297,16 +348,24 @@ def apply(fields, full, cropped, text):
                 fields["emails"] = [*existing, addr]
             elif len(existing) == 1 and existing[0] not in elsewhere:
                 # Transferring spaces between readers can turn alexsmith@ into just smith@.
-                # Require two intact reads and both names before restoring the dropped letters.
+                # A split inside a surname can leave as little as a single letter.
                 login = addr.split("@")[0]
+                first, last = ((fields.get(k) or "").casefold() for k in ("first_name", "last_name"))
+                initial = (
+                    login == first[:1] + last
+                    and len(last) >= 3
+                    and len(addr) - len(existing[0]) >= 2  # "E smith@" could be a label.
+                    and _printed_name(first, last, lines)
+                )
+                transferred = [l.get("text", "") for l in lines if addr in l.get("readings", ())]
                 split = (
-                    fields.get("first_name")
-                    and fields.get("last_name")
-                    and login == (fields["first_name"] + fields["last_name"]).casefold()
+                    first
+                    and last
+                    and (login == first + last or initial)
                     and sum(t.strip().casefold() == addr for t in reads) >= 2
                     and any(
                         t.strip().casefold().endswith(" " + existing[0]) and t.replace(" ", "").casefold() == addr
-                        for t in reads
+                        for t in reads + transferred
                     )
                 )
                 if (
@@ -318,6 +377,7 @@ def apply(fields, full, cropped, text):
                     fields["emails"] = [addr]
         evidence.append({"readings": list(dict.fromkeys(reads)), "box": group["box"]})
     if evidence:
+        _restore_dot(fields, lines, domains)
         fields["email_evidence"] = evidence
         mark_for_review(fields)
 

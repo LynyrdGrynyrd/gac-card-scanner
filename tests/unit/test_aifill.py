@@ -367,12 +367,14 @@ def test_f5_dropped_keys_are_recorded_and_a_core_less_reread_is_not_stored(env, 
     cid = scanned(env)
     f = st.get(cid)["fields"]
     f["custom_x"] = "kept me"
+    f["phone_note"] = "extension"
     st.update(cid, fields=f)  # a stored key outside the review form that the re-read does not have
     stub(monkeypatch, ui, ans3())
     m, det = run(ui, cid)
     assert det["applied"] and "custom_x" not in st.get(cid)["fields"]
     h = [x for x in ui.history(cid) if x["action"] == "ai_checked"][-1]["detail"]["changed"]
     assert h["custom_x"]["from"] == "kept me" and "title" in h and "confidence" not in h and "boxes" not in h
+    assert "phone_note" not in h  # a reason to double-check the phone, not an edit to the contact
     c2 = scanned(env)
     c = st.get(c2)
     ui.set_meta(c2, ai_status="checking")

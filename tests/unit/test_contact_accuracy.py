@@ -65,6 +65,27 @@ def test_do_not_combine_a_label_with_the_printed_mailbox(scan):
     assert f["emails"] == ["sanchez@birchwood.org"]
 
 
+def test_restore_a_split_initial_and_surname_only_from_two_intact_reads():
+    addr = "nsanchez@birchwood.org"
+    short = "z@birchwood.org"
+    name = {"text": "Nina Sanchez", "second": ["Nina Sanchez"]}
+    website = line("www.birchwood.org")
+    split = line("nsanche z@birchwood.org", addr, "nsa z@birchwood org")
+
+    def restore(full, crop):
+        f = dict(first_name="Nina", last_name="Sanchez", emails=[short], confidence={"emails": 0.95})
+        email_evidence.apply(f, full, crop, "\n".join(x["text"] for x in full))
+        return f
+
+    fixed = restore([name, split, website], [split])
+    assert fixed["emails"] == [addr] and "emails" in fixed["needs_review"]
+    assert restore([name, split, website], [])["emails"] == [short]
+    assert restore([name, split], [split])["emails"] == [short]
+    assert restore([split, website], [split])["emails"] == [short]
+    # A separate line confirms the shorter mailbox in its own right. Keep both.
+    assert restore([name, split, website, line(short)], [split])["emails"] == [short, addr]
+
+
 def test_a_reader_can_lose_the_middle_of_a_name_in_a_guessed_mailbox(scan):
     damaged = line("nina .sanchezesanchz.org", "nina.sanchezesanchz.org", "nina sanchez esanchz org")
     f = scan(damaged, line("www.sanchez.org"), company="Sanchez Services")
@@ -166,6 +187,19 @@ def test_a_domain_seen_only_in_a_code_cannot_move_a_missing_at_sign():
 def test_neither_missing_dot_nor_known_ending_alone_supplies_a_website(scan):
     f = scan(line("wwwbirchwood org"), line("nsanchez abirchwood org"))
     assert not f["website"] and not f["emails"]
+
+
+def test_an_explicit_website_with_the_last_dot_lost_needs_a_second_source(scan):
+    website = line("www.birchwoodorg")
+    email = line("nsanchez@birchwood.org")
+    f = scan(email, website)
+    assert f["website"] == "www.birchwood.org" and f["confidence"]["website"] < 0.6
+    assert not scan(website)["website"]
+    assert not scan(email, website, company="Willow Products")["website"]
+    assert not scan(email, line("www.birchwoodorg", "www.birchwoodorg", "www.birchw0odorg"))["website"]
+    assert not scan(email, line("birchwoodorg"))["website"]
+    assert not scan(line("sam@gmail.com"), line("www.gmailcom"), company="Gmail Sales")["website"]
+    assert scan(email, website, line("www.willow.org"))["website"] == "www.willow.org"
 
 
 def test_readers_cannot_corroborate_a_name_from_a_mailbox_alone():

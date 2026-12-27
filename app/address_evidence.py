@@ -120,9 +120,48 @@ def _street_box(fields, lines):
     return box
 
 
+def _separated_street(f, cropped, full_lines, crop_lines):
+    """The original can interleave a website between a street and its city. Require a single
+    street with identical digits and a single locality in each pass before putting them together."""
+    city = f.get("address") or ""
+    if (
+        f.get("other_address")
+        or cropped.get("other_address")
+        or not P.CITY_ST_ZIP.fullmatch(city)
+        or not P.US_ZIP.search(city)
+    ):
+        return
+    end = ", " + city
+    address = cropped.get("address") or ""
+    if not address.endswith(end):
+        return
+    street = address[: -len(end)]
+    if not re.match(r"\d{1,6} ", street) or not _STREET.search(street):
+        return
+    for original, lines in ((True, full_lines), (False, crop_lines)):
+        streets = [l for l in lines if P.STREET.search(l["text"])]
+        cities = [l for l in lines if P.US_ZIP.search(l["text"])]
+        if len(streets) != 1 or len(cities) != 1:
+            return
+        road, town = streets[0], cities[0]
+        if road.get("col") is None or road["col"] != town.get("col"):
+            return
+        if _compact(road["text"]) != _compact(street) or _compact(town["text"]) != _compact(city):
+            return
+        if original and not any(_compact(t) == _compact(street) for t in road.get("second", ())):
+            return
+    return address
+
+
 def restore_street(f, cropped, full_lines, crop_lines):
-    """One letter only, when both second readings independently agree with the crop."""
+    """Recover a separated street or a disputed letter using both passes."""
     if not cropped or f.get("address") == cropped.get("address"):
+        return
+    separated = _separated_street(f, cropped, full_lines, crop_lines)
+    if separated:
+        f["address"] = separated
+        confidence = f.setdefault("confidence", {})
+        confidence["address"] = min(0.4, confidence.get("address") or 0)
         return
     full = _street_box(f, full_lines)
     crop = _street_box(cropped, crop_lines)

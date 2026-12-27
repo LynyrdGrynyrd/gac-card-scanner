@@ -253,7 +253,7 @@ JOB_SURNAMES = {"baker", "clerk", "coach", "dean", "head", "mayor", "nurse"}  # 
 
 PTYPES = [
     ("fax", r"\b(f|fax|facsimile|telefax)\b"),
-    ("mobile", r"\b(c|cell|cel[li1]|cellular|m|mob|mobil|mobile|hp|handy|portable)\b"),
+    ("mobile", r"\b(c|cel[li1]?|cellular|m|mob|mobil|mobile|hp|handy|portable)\b"),
     ("home", r"\b(h|home|resid|residence|res)\b"),
     ("work", r"\b(o|off|office|p|ph|phone|t|tel|telephone|w|work|direct|d|main|toll[- ]?free)\b"),
 ]
@@ -591,11 +591,12 @@ def _name_reading(line, seconds, logins):
 
 
 def _heading_spaces(line, seconds):
-    """Restore a word boundary in an all-caps heading only when both readers agree on every character."""
-    if line.isupper() and "@" not in line and not re.search(r"\d", line):
+    """Restore a heading or role boundary when both readers agree on every character."""
+    if "@" not in line and not re.search(r"\d", line):
         for second in seconds:
             if len(second.split()) > len(line.split()) and "".join(second.split()) == line.replace(" ", ""):
-                if any(rx.search(second) and not rx.search(line) for rx in (COMPANY, _ROLE, DEPT)):
+                checks = (COMPANY, _ROLE, DEPT) if line.isupper() else (_ROLE,)
+                if any(rx.search(second) and not rx.search(line) for rx in checks):
                     return " ".join(second.split())
     return line
 
@@ -713,7 +714,7 @@ def fix_phone_lookalikes(ln):
     return _LOOK.sub(f, ln)
 
 
-PHONE_LABEL = re.compile(r"(?:tele)?phone|tel|fax|facsimile|cell(?:ular)?|mobile|office|direct|work|home", re.I)
+PHONE_LABEL = re.compile(r"(?:tele)?phone|tel|fax|facsimile|cel(?:l(?:ular)?)?|mobile|office|direct|work|home", re.I)
 
 
 def _phones(lines, used):
@@ -862,6 +863,12 @@ def parse(text: str, meta=None) -> dict:
             continue
         m = mtop.get(l, {})
         if m.get("top", 1) < 0.25 and not re.search(r"[\d@]", l) and l.isupper():
+            # Keep the rest of an employer's name when the logo reader attached '&' to a word.
+            if "&" in l:
+                for alt in m.get("second") or []:
+                    if " & " in alt and alt.replace(" ", "") == l.replace(" ", ""):
+                        l = alt
+                        break
             l = (
                 " ".join(
                     t for t in l.split() if re.fullmatch(r"[A-Z][A-Z&.'-]*,?|&", t) and not re.fullmatch(r"EST\.?", t)
@@ -910,6 +917,10 @@ def parse(text: str, meta=None) -> dict:
             used.add(i)
     web_cut = web_odd = False
     for i, l in enumerate(lines):
+        # A host missing its last dot must not become the company that confirms that same host.
+        if re.fullmatch(r"(?i)www\.[a-z0-9-]{4,}", l) and not URL.fullmatch(l):
+            used.add(i)
+            continue
         lc = SOCIAL.sub("", EMAIL.sub("", l))
         m = URL.search(lc)
         host = re.sub(r"^https?://", "", m.group(0), flags=re.I).split("/")[0] if m else ""
@@ -1009,6 +1020,7 @@ def parse(text: str, meta=None) -> dict:
             kinds[i] == 0
             and i in used
             and "@" not in lines[i]
+            and not re.match(r"(?i)^direct\b[:. ]*\+?\(?\d", lines[i])  # Direct ends in "ct", like Court.
             and (US_ZIP.search(lines[i]) or STREET.search(lines[i]))
             and not LABEL.match(lines[i])
         ):
@@ -1113,10 +1125,19 @@ def parse(text: str, meta=None) -> dict:
         if i not in used and info[i].get("second"):
             lines[i] = _heading_spaces(l, info[i]["second"])
     # department
+    repaired_department = False
     for i, l in enumerate(lines):
         if i in used:
             continue
         cand, span = l, [i]
+        # Thin adjacent strokes can merge in "Office" or "College". Require an exact
+        # second reading of the rest of the unit, including the name of the department.
+        if re.match(r"(?i)^\w+ (?:of|for) ", l) and not DEPT.match(l):
+            for alt in info[i].get("second") or []:
+                head, _, rest = alt.partition(" ")
+                if DEPT.match(alt) and re.sub(r"(\w)\1", r"\1", head, count=1) + " " + rest == l:
+                    cand = alt
+                    break
         if DEPT_HEAD.search(l) and i + 1 < n and lines[i + 1].lower().startswith(("of ", "for ")) and i + 1 not in used:
             cand, span = f"{l} {lines[i + 1]}", [i, i + 1]
         # "Office of the President" is a unit. "Director, Office of Grants"
@@ -1128,9 +1149,10 @@ def parse(text: str, meta=None) -> dict:
             and not re.search(r"\d", cand)
         ):
             f["department"] = cand
+            repaired_department = len(span) == 1 and cand != l
             used |= set(span)
             break
-    conf["department"] = 0.7 if f["department"] else 0
+    conf["department"] = 0.5 if repaired_department else 0.7 if f["department"] else 0
     # ---- name
     locals_ = [re.sub(r"[^a-z]", "", e.split("@")[0]) for e in f["emails"]]
     logins = {e.split("@")[0] for e in f["emails"]} - SHARED
@@ -1205,6 +1227,8 @@ def parse(text: str, meta=None) -> dict:
         if m and [_first_name(x) for x in m.groups()] != [False, True, True]:
             continue  # 2026-12: 'Ellis, Bray and Anderson' is a firm, not Ellis Bray ('Smith, John & Jane' stays a name)
         core, it_, mu, cr_, ok_ = name_parts(l)
+        if re.match(r"(?i)^(?:(?:senior|executive|regional)\s+)?vice\s+president\b", core):
+            continue  # A position and its area of responsibility can look like a person's name.
         w = name_tokens(core)
         # An extra space after a surname's first letter ("S later"). A real
         # middle initial with a full stop or a capital after it stays separate.

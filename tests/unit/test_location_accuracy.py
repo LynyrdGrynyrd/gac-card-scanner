@@ -45,6 +45,41 @@ def test_extension_is_retained_even_when_a_shorter_copy_appears_first():
         assert phones(sequence) == [("work", "216-555-0103 x91")]
 
 
+def test_short_cell_label_and_distinct_call_verb():
+    for label in ("Cel", "CEL.", "Cel:", "Cel\n"):
+        assert phones(label + " 330-555-0104") == [("mobile", "330-555-0104")]
+    assert phones("Call 330-555-0104") == [("work", "330-555-0104")]
+
+
+def test_direct_phone_label_is_not_an_address_ending_in_ct():
+    for town in ("P.O. Box 348\nKent, OH 44240", "12 Pine Rd\nKent, OH 44240"):
+        f = card(town + "\n\nDirect 216-555-0109")
+        assert f["address"] == town.replace("\n", ", ")
+        assert f["phones"][0]["number"] == "216-555-0109"
+    assert "15 South Ct" in card("15 South Ct\nKent, OH 44240")["address"]
+
+
+def test_interleaved_website_does_not_separate_the_street_from_its_city():
+    street, town = "123 Birch Rd, Suite 456", "Kent, OH 44240"
+    line = lambda t, col=0: {"text": t, "second": [t], "col": col}
+    full = [line(street), line("forest.example"), line(town)]
+    crop = [line(street), line(town)]
+
+    def restore(lines, other=crop, candidate=street + ", " + town):
+        f = {"address": town, "confidence": {"address": 0.9}}
+        address_evidence.restore_street(f, {"address": candidate}, lines, other)
+        return f
+
+    fixed = restore(full)
+    assert fixed["address"] == street + ", " + town
+    assert fixed["confidence"]["address"] < 0.45
+    assert restore([line(street, 1), *full[1:]])["address"] == town
+    assert restore([line("98 Main Ave"), *full])["address"] == town
+    assert restore([*full, line("Madison, WI 53703")])["address"] == town
+    assert restore([line("122 Birch Rd, Suite 456"), *full[1:]])["address"] == town
+    assert restore(full, candidate=street + ", Madison, WI 53703")["address"] == town
+
+
 def test_a_line_break_before_the_zip_does_not_remove_it_from_the_export():
     f = card("4514 Hill Lane\nBoulder, CO\n80302-4551")
     assert f["address"] == "4514 Hill Lane, Boulder, CO 80302-4551"

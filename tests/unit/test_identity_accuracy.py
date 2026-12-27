@@ -5,6 +5,43 @@ import pytest
 from app import parser
 
 
+def test_keep_an_attached_ampersand_in_a_heading():
+    for head in ("WILLOW &ASSOCIATES", "WILLOW& ASSOCIATES", "WILLOW & ASSOCIATES"):
+        f = parser.parse(
+            head + "\nMorgan Green\nDirector\nmg@willow.example",
+            [{"text": head, "top": 0.05, "second": ["WILLOW & ASSOCIATES"]}],
+        )
+        assert f["company"].casefold() == "willow & associates"
+
+
+def test_a_mixed_case_role_can_recover_its_word_boundary():
+    line = "Attorneyat Law"
+    f = parser.parse("Willow LLC\nMorgan Green\n" + line, [{"text": line, "second": ["Attorney at Law"]}])
+    assert f["title"] == "Attorney at Law"
+    assert parser._heading_spaces("Investments", ["Invest Mentors"]) == "Investments"
+
+
+def test_a_leading_job_phrase_is_not_a_first_and_last_name():
+    f = parser.parse("Willow LLC\nVice President, Regional Sales\ninfo@willow.example")
+    assert not f["first_name"] and not f["last_name"]
+    assert f["title"] == "Vice President, Regional Sales"
+
+
+def test_a_dropped_double_letter_in_an_organization_label():
+    def read(other):
+        s = "Ofice of Student Affairs"
+        return parser.parse(
+            "Willow College\nMorgan Green\nDirector\n" + s,
+            [{"text": s, "second": [other]}],
+        )
+
+    f = read("Office of Student Affairs")
+    assert f["department"] == "Office of Student Affairs" and f["title"] == "Director"
+    assert f["confidence"]["department"] < 0.6
+    for other in ("Office of Public Affairs", "", "Officer of Student Affairs"):
+        assert read(other)["department"] != "Office of Student Affairs"
+
+
 def _read(name, login, *readings):
     return parser.parse(
         f"Maple Glen LLC\n{name}\nAccount Executive\n{login}@mapleglen.example",

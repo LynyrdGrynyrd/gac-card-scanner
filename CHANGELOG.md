@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Reading business cards
+- The review screen explains when a phone extension appears cut off, a label is in doubt or the cropped photo shows a different number. A field at the edge of a clipped photo can need a check even when both readers agree.
+- Missing contact details appear once in the review summary. A missing phone reminder now appears beside the phone field.
+- The scanner checks tiny email periods against the photo. It can restore a split mailbox or a missing website dot when other text on the card confirms the reading. Recovered contact details stay marked for review.
+- The scanner keeps more company names with ampersands intact, separates more job titles from names and departments, and keeps phone labels out of postal addresses. A cropped reading can restore a street separated from its city by a website.
 - When a stylized name is hard to read, the scanner can try the name line again at two sizes. A different spelling needs support from the card and its email. The form marks recovered names for review. A clear name confirmed by both readers takes priority over a conflicting mailbox.
 - The scanner separates more job titles from departments and recognizes additional cases where a space cuts an email or a web address in two. A second reading can also help recover a street, phone extension or phone label. Check these fields against the original photo.
 - A warning asks for a wider photo when contact text appears to run off the edge. Differences between the full photo and the cropped card can now flag job titles, website endings, phone types and extensions.
