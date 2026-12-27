@@ -11,6 +11,8 @@
 - The photo reader uses fewer processing threads by default on supported systems to reduce the time spent waiting for a scan.
 
 ### Reading business cards
+- The scanner recognizes more job titles printed separately from a name. It leaves uncertain readings for review and skips some advertising phrases and domain-matched company names when looking for a job title.
+- A vCard QR code can now supply a phone extension from a telephone link. Different extensions on the same main number stay separate, and conflicting printed numbers remain available for review.
 - If the scanner misses a small QR code, it can retry on a sharpened close-up. Clear codes read on the first pass skip the extra processing. Retake a photo if part of the code is outside the frame.
 - The review screen explains when a phone extension appears cut off, a label is in doubt or the cropped photo shows a different number. A field at the edge of a clipped photo can need a check even when both readers agree.
 - Missing contact details appear once in the review summary. A missing phone reminder now appears beside the phone field.

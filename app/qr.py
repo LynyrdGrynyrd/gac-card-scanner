@@ -141,6 +141,15 @@ def _tel_type(K):
     return "work"
 
 
+def _tel(v):
+    # RFC 6350 §6.4.1. Use the extension spelling understood by review and export.
+    # Leave unsupported URI parameters intact instead of dropping part of the number.
+    number = _un(v)
+    if m := re.fullmatch(r"tel:(\+[0-9][0-9().-]*);ext=([0-9]{1,6})", number, re.I):
+        return f"{m[1]} x{m[2]}"
+    return re.sub(r"(?i)^tel:", "", number)
+
+
 def _fit(v, n=TEXT_MAX):
     """One value from the code as card text: no control or broken characters (quoted-printable and CHARSET can hide them
     from decode()'s own clean), blanks collapsed, length capped."""
@@ -231,7 +240,7 @@ def _parse_vcard(t: str):
         elif key == "URL":
             f["website"] = _un(v)
         elif key == "TEL":
-            f["phones"].append({"type": _tel_type(K), "number": re.sub(r"(?i)^tel:", "", _un(v))})
+            f["phones"].append({"type": _tel_type(K), "number": _tel(v)})
         elif key == "ADR" and (not f["address"] or ("WORK" in K and not adr_work)):
             f["address"] = _adr(_split(v))
             adr_work = "WORK" in K
@@ -244,7 +253,12 @@ def _digits(n):
 
 
 def _key(k, x):
-    return _digits(x.get("number")) if k == "phones" else str(x).lower()
+    if k != "phones":
+        return str(x).lower()
+    number = str(x.get("number") or "")
+    digits = _digits(number)
+    ext = EXT.search(number)
+    return digits + "x" + ext[1] if digits and ext else digits
 
 
 def carries(v, f, k):
@@ -281,21 +295,42 @@ def _misread(k, x, q):
 
     a, b = _key(k, x), _key(k, q)
     if k == "phones":
-        return x["type"] == q["type"] != "work" and _ed(a, b) <= 1
+        return "x" not in a + b and x["type"] == q["type"] != "work" and _ed(a, b) <= 1
     (la, _, da), (lb, _, db) = a.partition("@"), b.partition("@")
     return la == lb and _ed(da, db) <= 2 and not _public_mail(da) or da == db and _ed(la, lb) <= min(len(lb) // 4, 2)
+
+
+def _extension_match(printed, coded_keys, q, key):
+    """Only fill a missing extension when both sources have one line on this number."""
+    base, _, ext = key.partition("x")
+    # Use the original lists. A previously matched line still makes this switchboard ambiguous.
+    if any(other != key and other.partition("x")[0] == base for other in coded_keys):
+        return None
+    same = [x for x in printed if _digits(x["number"]) == base]
+    if len(same) != 1:
+        return None
+    x = same[0]
+    if x["type"] != q["type"] and "work" not in (x["type"], q["type"]):
+        return None
+    return x if bool(ext) != bool(EXT.search(x["number"])) else None
 
 
 def _merge_list(k, printed, coded, company):
     """2026-12: the code's phones or emails together with the printed ones -> (list, every value of the code is printed too).
     The printed list used to be replaced: a code with only the cell made the printed office and fax numbers vanish."""
     have = {_key(k, x) for x in printed}
-    keep, out = list(printed), []
+    coded_keys = {_key(k, q) for q in coded}
+    keep, out, seen = list(printed), [], set()
     for q in coded:
         d = _key(k, q)
-        if not d or d in {_key(k, x) for x in out}:
+        if not d or d in seen:
             continue
+        seen.add(d)
         hit = next((x for x in keep if _key(k, x) == d), None)
+        if k == "phones" and not hit:
+            candidate = _extension_match(printed, coded_keys, q, d)
+            if candidate in keep:
+                hit = candidate
         if hit and k == "phones":
             # printed the same: keep the printed label, and the printed form when the code has bare digits or no extension
             num = q["number"]
@@ -314,7 +349,7 @@ def _merge_list(k, printed, coded, company):
         else:
             keep.remove(hit)
             out.append(q)
-    return (keep + out if company else out + keep), all(_key(k, q) in have for q in coded)
+    return (keep + out if company else out + keep), coded_keys <= have
 
 
 def merge(f, v):
@@ -329,7 +364,9 @@ def merge(f, v):
         if k in ("emails", "phones"):
             printed = f.get(k) or []
             f[k], known = _merge_list(k, printed, val, company)
-            if len(f[k]) == len(val):
+            # A repeated TEL must not hide an extra printed extension from review.
+            count = len({_key(k, x) for x in val} - {""}) if k == "phones" else len(val)
+            if len(f[k]) == count:
                 conf[k] = 0.99
             elif not known and not company:
                 conf[k] = 0.5  # the card and the code do not say the same: a person has to look

@@ -186,6 +186,16 @@ DEPT_HEAD = re.compile(r"\b(school|college|department|institute|center|centre|di
 # A role can name its unit ("Dean of the College of Nursing"). Other words
 # in TITLE, such as "marketing" or "admissions", can be units in their own right.
 _ROLE = re.compile(rf"\b(?!(?:sales|marketing|recruitment|admissions|vice|member)\b)(?:{TITLE_WORDS})\b", re.I)
+# A profession is stronger evidence immediately after a full name than anywhere
+# else on a card. Don't add these words to TITLE, which also rejects names.
+_OCCUPATION = re.compile(
+    r"\b(?:adjuster|apprentice|archivist|assembler|attendant|auctioneer|biologist|bookkeeper|buyer|"
+    r"captain|carpenter|cashier|chemist|contractor|custodian|dispatcher|economist|educator|estimator|"
+    r"examiner|fabricator|fellow|geologist|historian|investigator|lecturer|machinist|musician|operator|"
+    r"optometrist|pharmacist|pilot|psychologist|receptionist|researcher|scientist|surgeon|surveyor|"
+    r"teller|trader|translator|tutor|veterinarian|welder)$",
+    re.I,
+)
 _WRAP = re.compile(r"(?:\bof|\bfor|[,&:-])$", re.I)
 _UNIT = re.compile(
     r"^(?:bureau|unit|team|program|centre|school|division) (?:of|for) |\b(?:affairs|relations|resources|"
@@ -1313,10 +1323,14 @@ def parse(text: str, meta=None) -> dict:
     # 2026-12: 'Tika Adhikari / Owner / Himal Grocery' with himalgrocery@ or himalgrocery.com: the best scoring line is the
     # shop. The capitalised line right above the job title is the person then (marked, because neither the list of first names
     # nor the email backs it).
-    shop = {_letters(re.sub(r"^(https?://)?(www\.)?", "", f["website"].lower()).split("/")[0].rsplit(".", 1)[0])}
+    site = _letters(re.sub(r"^(https?://)?(www\.)?", "", f["website"].lower()).split("/")[0].rsplit(".", 1)[0])
+    domains = {site}
+    shop = {site}
     for e in f["emails"]:
         box, dom = e.split("@")[0], e.split("@")[1].rsplit(".", 1)[0]
         shop.add(_letters(box if dom in WEBMAIL else dom))
+        if dom not in WEBMAIL:
+            domains.add(_letters(dom))
     is_shop = lambda i: bool(shop - {""}) and _letters(lines[i]) in shop
     if cands and is_shop(max(cands)[1]):
         above = [
@@ -1390,6 +1404,20 @@ def parse(text: str, meta=None) -> dict:
             name_i = bi + (1 if sj else 0)
             name_title = inline_t.get(bi, "")
 
+    # An unlabelled line below a name can be the employer or advertising copy.
+    # A personal mailbox at a public provider does not identify an employer.
+    def domain_label(j):
+        key = _letters(lines[j])
+        return len(key) >= 4 and key in domains and not _ROLE.search(lines[j])
+
+    def promotional(j):
+        s = lines[j]
+        return (
+            len(s.split()) >= 3
+            and re.search(r"\b(?:we|our|you|your|yours)\b", s, re.I)
+            and not (TITLE.search(s) or COMPANY.search(s) or is_shop(j))
+        )
+
     # ---- title: lexicon line near the name, else the line right after the name
     def title_ok(j, strict):
         if j < 0 or j >= n or j in used:
@@ -1397,7 +1425,7 @@ def parse(text: str, meta=None) -> dict:
         l = lines[j]
         if re.search(r"[\d@]", l) or len(l.split()) > 9 or LABEL.match(l):
             return False
-        if COMPANY.search(l) and not TITLE.search(l):
+        if domain_label(j) or promotional(j) or (COMPANY.search(l) and not TITLE.search(l)):
             return False
         return bool(TITLE.search(l)) or not strict
 
@@ -1423,6 +1451,25 @@ def parse(text: str, meta=None) -> dict:
             if title_ok(j, True) and not hdr(j) and len(lines[j].split()) <= 7:
                 ti = j
                 break
+    # A band can separate a role from the name. Check only the same
+    # column, excluding oversized headings and domain-backed employers.
+    separated_role = False
+    if ti is None and not f["title"] and name_i is not None and f["last_name"]:
+        for j, anchor in ((name_i + 1, name_i), (bi - 1, bi)):
+            if not title_ok(j, False) or is_shop(j) or COMPANY.search(lines[j]):
+                continue
+            if relh(j) > relh(anchor) or info[j].get("col") != info[anchor].get("col"):
+                continue
+            label = lines[j]
+            if j > anchor:
+                if not _OCCUPATION.search(label) or len(label.split()) > 4:
+                    continue
+                if re.search(r"(?i)[!?&]|\b(?:the|for|every|with|and|of)\b", label):
+                    continue
+            elif not (hdr(j) and _ROLE.search(label) and not _WRAP.search(label) and 2 <= len(label.split()) <= 5):
+                continue
+            ti, separated_role = j, True
+            break
     if ti is not None:
         f["title"] = lines[ti]
         used.add(ti)
@@ -1453,6 +1500,7 @@ def parse(text: str, meta=None) -> dict:
             j < n
             and j not in used
             and not is_shop(j)
+            and not promotional(j)
             and block[j] == block[ti]
             and len(lines[j].split()) <= 6
             and not re.search(r"[\d@]", lines[j])
@@ -1479,10 +1527,14 @@ def parse(text: str, meta=None) -> dict:
         f["title"] = re.sub(r"\s*\((.*)\)", r" (\1)", f["title"]).strip()
     if not f["title"]:
         conf["title"] = 0
-    elif TITLE.search(f["title"]):
+    elif not separated_role and TITLE.search(f["title"]):
         conf["title"] = 0.75
     else:
         conf["title"] = 0.5
+    # Skipped copy in the identity block is not an employer either.
+    for anchor in (name_i, ti):
+        if anchor is not None and anchor + 1 < n and promotional(anchor + 1):
+            used.add(anchor + 1)
     # ---- company: score candidates
     doms = []
     for src in ([f["website"]] if f["website"] else []) + f["emails"]:
@@ -1767,6 +1819,10 @@ def parse(text: str, meta=None) -> dict:
         if not f["company"] and near(f["title"]) >= 0.8:  # the firm below the name was read as the job title
             f["company"], f["title"] = f["title"], ""
             conf["company"] = 0.5
+        elif best == name_i + 1 and domain_label(best):
+            # The domain found the employer directly, but the apparent person's
+            # name could itself be a shop. Have the reviewer confirm both lines.
+            conf["company"] = min(conf["company"], 0.5)
         firm = COMPANY.search(f["company"]) or near(f["company"]) >= 0.8
         names_shop = near(whole) == 1 or not firm
     else:

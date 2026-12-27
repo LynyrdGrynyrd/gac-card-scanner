@@ -122,12 +122,20 @@ Finding: no well-maintained, popular OSS business-card parser exists. The useful
 ## 13. Public business-card datasets
 | Dataset | Link | Size | License | Notes |
 |---|---|---|---|---|
-| EATEN business-card set | github.com/beacandler/EATEN | 200k **synthetic** Chinese cards | research | entity labels; Chinese, so not representative |
-| ilovelevi/business_card_dataset | huggingface.co/datasets/ilovelevi/business_card_dataset | small, images only | not stated ⛔ | no field labels |
+| [EATEN](https://github.com/beacandler/EATEN) | [Paper](https://arxiv.org/abs/1909.09380) | 200k synthetic including 2k test | check terms | The authors withheld real cards for privacy. |
+| [JoyboyBrian](https://huggingface.co/datasets/JoyboyBrian/structured_images) | business-cards subset | 94 scans | unspecified | Six fields, partial labels. The easy version keeps only the first value per field. |
+| [Stanford MVS](https://web.cs.wpi.edu/~claypool/mmsys-dataset/2011/stanford/) | [Business cards](https://web.cs.wpi.edu/~claypool/mmsys-dataset/2011/stanford/mvs_images/business_cards.html) | 100 reference scans × 5 views | cite source, check terms | All 94 JoyboyBrian scans match reference images by SHA-256. Group them together. |
+| [Camera-filmed documents](https://github.com/Ttibo/A-new-database-for-image-retrieval-of-camera-filmed-printed-documents) | IDs 380–458 | 79 cards × 6 views | MIT repository, check image terms | One English layout, a reference and five camera photos each. Needs value labels. |
+| [ilovelevi](https://huggingface.co/datasets/ilovelevi/business_card_dataset) | labels/labels.json | 500 Korean cards | unspecified | Structured values include names, job titles and contact details. The department field is empty throughout. |
 | Ultralytics "business-cards" | platform.ultralytics.com/development-stride/datasets/business-cards | 400 images | not stated | box-detection labels only, not fields |
 | SROIE / CORD (receipts) | github.com/zzzDavid/ICDAR-2019-SROIE, github.com/clovaai/cord | 1k each | MIT / CC-BY-4.0 | receipts, not cards; useful only for OCR sanity checks |
 | Wikimedia Commons "Business cards" category (current source of bench/real) | commons.wikimedia.org | ~100s | per-file CC licenses | best real source; extend `bench/fetch_commons.py` and label with Label Studio |
-Finding: there is no public, field-labeled, English business-card set. The best path to more benchmark data is (a) more Commons cards and (b) the pilot's own `bench/corrections` (reviewer-approved scans).
+
+Rechecked 2026-12-27. English labels are available, but a missing label can mean a missed annotation.
+Use the [paired benchmark](bench/README.md#compare-a-clean-card-with-camera-photos) to compare views.
+Keep public research images and transcripts out of git. Evaluate release performance on separately
+reviewed local samples. Retain template and source groups across alternate versions.
+
 
 ## Results of hands-on tests (details in ITERATIONS.md, iteration 10)
 Real set = 26 cards × 10 fields. Baseline in the project venv: 222/260 rules-only, 238/260 with the VLM. The OCR, crop and rembg experiments ran in a separate venv (`/workspace/ossvenv`, newer wheels) whose own unmodified baseline is **215/260**, so compare those rows with 215.
