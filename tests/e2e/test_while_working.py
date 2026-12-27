@@ -406,6 +406,27 @@ def test_a_draft_on_its_way_does_not_come_back_after_the_save(new_page, server):
     assert d["card"]["fields"]["title"] == "Vice President" and "my_draft" not in d
 
 
+def test_approve_is_available_only_when_the_edit_save_finishes(new_page, server):
+    page = signed_in_admin(new_page)
+    (a,) = _cards(page, server, "E2E save then approve", _person("Lena", "Hills", 89))
+    save = Held(page, f"**/api/cards/{a}", "POST")
+    page.locator("#title").fill("Editor")
+    page.locator("#bSave").click()
+    save.arrived()
+    try:
+        expect(page.locator("#bApprove")).to_be_disabled(timeout=1500)
+        expect(page.locator("#bReject")).to_be_disabled()
+        page.keyboard.press("r")
+    finally:
+        save.let_go()
+    expect(page.locator("#toast")).to_contain_text("Changes saved.")
+    # The server may acknowledge the save before the form finishes refreshing.
+    with page.expect_response(lambda r: r.url.endswith(f"/api/cards/{a}") and r.request.method == "POST"):
+        page.locator("#bApprove").click()
+    result = card_json(page, a)
+    assert result["status"] == "approved" and result["card"]["fields"]["title"] == "Editor"
+
+
 def test_the_cursor_stays_where_it_is_when_the_card_is_read_again(new_page, server):
     page = signed_in_admin(new_page)
     (a,) = _cards(page, server, "E2E cursor", _person("Pete", "Garner", 90))

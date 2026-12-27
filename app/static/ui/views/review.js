@@ -220,6 +220,7 @@ async function openCard(id, opts = {}) {
     fm.classList.add("flip");
   }
   S.cur = d;
+  syncDecisionButtons();
   const c = d.card,
     f = c.fields,
     k = f.confidence || {};
@@ -1752,6 +1753,15 @@ const dlgStopped = r => {
 }; // round 14
 let DECIDING = 0; // round 17 (reviewer r16 N3, part-timer r16 #1): one decision at a time; the AI poll never re-renders under it
 let decidingId = null;
+let savingEditsFor = null;
+function syncDecisionButtons() {
+  // A successful Save can redraw this card before its busy indicator finishes.
+  // Keep the actions unavailable for the full interval in which decide would ignore them.
+  const waiting = savingEditsFor !== null && savingEditsFor === S.cur?.id;
+  $$("#bApprove, #bReject, #bPending").forEach(b => {
+    b.disabled = !S.CARD_READY || waiting || b.getAttribute("aria-busy") === "true";
+  });
+}
 async function decide(status, btn) {
   if (!S.cur || $("#dlg").open) return;
   if (DECIDING && status) {
@@ -1761,10 +1771,18 @@ async function decide(status, btn) {
   }
   decidingId = S.cur.id;
   DECIDING++;
+  if (!status) {
+    savingEditsFor = S.cur.id;
+    syncDecisionButtons();
+  }
   try {
     return await decide_(status, btn);
   } finally {
     DECIDING--;
+    if (!status) {
+      savingEditsFor = null;
+      syncDecisionButtons();
+    }
   }
 }
 async function decide_(status, btn) {

@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Review and pilot results
+- After you save a card, Approve and Reject stay disabled until the card is ready. A quick click can no longer land on a button that looks ready but ignores the decision.
 - Select a field in **To check** to move to it and zoom in when the photo has a matching crop. Editing one field leaves the other reminders in place. Restoring the original value brings its reminder back.
 - **Admin → Quality** shows where staff edited approved cards, how many bulk approvals carried a Check and how long individual approvals took. Choose an active or archived batch and calculate verified contacts per staff-hour.
 - Open an accuracy report in the Quality tab to compare the scanner with local AI. The report stays in your browser. Edit counts alone cannot tell you how many cards were right.
