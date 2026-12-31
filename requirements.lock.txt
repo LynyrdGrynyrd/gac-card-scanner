@@ -14,7 +14,7 @@ click==8.5.1              # via uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'  # via qrcode
 cryptography==51.0.1      # via -r requirements.txt
 et-xmlfile==2.0.0         # via openpyxl
-fastapi==0.168.4          # via -r requirements.txt
+fastapi==0.169.1          # via -r requirements.txt
 flatbuffers==26.12.11     # via onnxruntime
 gender-guesser==0.4.0     # via -r requirements.txt
 h11==0.16.0               # via uvicorn
